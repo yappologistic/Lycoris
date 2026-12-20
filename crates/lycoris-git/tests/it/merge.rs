@@ -187,3 +187,163 @@ fn local_changes_in_the_way_are_named_and_nothing_changes() {
         assert_eq!(open(&repo).operation().unwrap(), Operation::None, "{name}");
     }
 }
+
+// ---- taking back the commit that concluded a merge ----
+
+/// `main` and `feature` both edit `a.txt`; the merge stops on it. `feature` also adds a file.
+const MERGE_STOPPED: &str = "
+    write a.txt base
+    commit first
+    switch -c feature
+    write a.txt feature
+    write f.txt feature
+    commit feature work
+    switch main
+    write a.txt main
+    commit main work
+    git! merge --no-edit feature
+";
+
+/// Resolves the stopped merge of [`MERGE_STOPPED`] and concludes it with a commit recorded
+/// in the oplog; returns the record.
+fn conclude_recorded(repo: &TestRepo) -> lycoris_git::OpRecord {
+    use lycoris_git::{CaptureScope, CommitOutcome, CommitRequest, OpKind};
+
+    repo.run("write a.txt merged\nadd a.txt");
+    let engine = open(repo);
+    let mut record = engine
+        .capture(OpKind::Commit, &CaptureScope::new())
+        .unwrap();
+    let outcome = engine
+        .create_commit(&CommitRequest {
+            message: "Merge feature by hand".to_owned(),
+            ..CommitRequest::default()
+        })
+        .unwrap();
+    assert!(matches!(outcome, CommitOutcome::Committed { .. }));
+    engine.finish_capture(&mut record).unwrap();
+    record
+}
+
+fn parent_count(repo: &TestRepo) -> usize {
+    repo.git(&["rev-list", "--parents", "-1", "HEAD"])
+        .split_whitespace()
+        .count()
+        - 1
+}
+
+/// Undoing the commit that concluded a merge leaves what the merge brought staged. Without
+/// the merge in progress again, the next commit would have one parent: the merge would
+/// silently become a squash, and `feature` would never count as merged.
+#[test]
+fn undoing_the_commit_that_concluded_a_merge_puts_the_merge_back_in_progress() {
+    use lycoris_git::{CommitRequest, UndoBlocked};
+
+    let repo = TestRepo::script(MERGE_STOPPED);
+    let (main, feature) = (oid(&repo, "main"), oid(&repo, "feature"));
+    let record = conclude_recorded(&repo);
+    let merged = oid(&repo, "HEAD");
+    assert_eq!(parent_count(&repo), 2);
+
+    let engine = open(&repo);
+    let plan = engine.plan_undo(&record).unwrap();
+    engine.run_undo(&plan).unwrap();
+    assert_eq!(oid(&repo, "HEAD"), main, "the branch is back");
+    assert_eq!(
+        engine.operation().unwrap(),
+        Operation::Merge {
+            heads: vec![feature],
+            message: Some("Merge feature by hand".into()),
+        },
+        "the merge is in progress again, with the message of the commit taken back"
+    );
+    assert_eq!(
+        repo.git(&["status", "--porcelain"]),
+        "M  a.txt\nA  f.txt\n",
+        "the resolution is still staged"
+    );
+
+    // Committing again is the merge again, with both parents.
+    engine
+        .create_commit(&CommitRequest {
+            message: "Merge feature, second try".to_owned(),
+            ..CommitRequest::default()
+        })
+        .unwrap();
+    assert_eq!(parent_count(&repo), 2);
+    assert_eq!(
+        repo.git(&["rev-parse", "HEAD^1", "HEAD^2"]),
+        format!("{main}\n{feature}\n")
+    );
+    assert_eq!(engine.operation().unwrap(), Operation::None);
+    // The first merge commit was replaced: its undo no longer applies.
+    assert!(matches!(
+        engine.plan_undo(&record),
+        Err(UndoBlocked::HeadMoved)
+    ));
+    assert_ne!(oid(&repo, "HEAD"), merged);
+}
+
+/// Redo (the undo of the undo) makes the merge commit `HEAD` again and ends the merge the
+/// undo put back, instead of refusing because an operation is in progress.
+#[test]
+fn redoing_the_commit_that_concluded_a_merge_ends_the_merge_again() {
+    use lycoris_git::{CaptureScope, OpKind};
+
+    let repo = TestRepo::script(MERGE_STOPPED);
+    let record = conclude_recorded(&repo);
+    let merged = oid(&repo, "HEAD");
+    let engine = open(&repo);
+
+    let mut undo = engine
+        .capture(OpKind::Undo, &CaptureScope::undo_of(&record))
+        .unwrap();
+    engine
+        .run_undo(&engine.plan_undo(&record).unwrap())
+        .unwrap();
+    engine.finish_capture(&mut undo).unwrap();
+    assert!(matches!(
+        engine.operation().unwrap(),
+        Operation::Merge { .. }
+    ));
+
+    let redo = engine.plan_undo(&undo).unwrap();
+    engine.run_undo(&redo).unwrap();
+    assert_eq!(oid(&repo, "HEAD"), merged, "the merge commit is back");
+    assert_eq!(engine.operation().unwrap(), Operation::None);
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}
+
+/// "Undo last commit" on a merge commit is a soft reset to its first parent; `resume_merge`
+/// then puts the merge back, and refuses anything that is not that state.
+#[test]
+fn resume_merge_follows_a_soft_reset_of_a_merge_commit_and_refuses_anything_else() {
+    use lycoris_git::ResetMode;
+
+    let repo = fixture(CLEAN);
+    let (main, topic) = (oid(&repo, "main"), oid(&repo, "topic"));
+    let engine = open(&repo);
+    // Not a merge commit.
+    assert!(engine.resume_merge(main).is_err());
+    engine.merge(&request("topic", true)).unwrap();
+    let merged = oid(&repo, "HEAD");
+    // `HEAD` is still the merge commit, not its first parent.
+    assert!(engine.resume_merge(merged).is_err());
+    assert_eq!(engine.operation().unwrap(), Operation::None);
+
+    engine.reset(main, ResetMode::Soft).unwrap();
+    engine.resume_merge(merged).unwrap();
+    assert_eq!(
+        engine.operation().unwrap(),
+        Operation::Merge {
+            heads: vec![topic],
+            message: Some("Merge branch 'topic'".into()),
+        }
+    );
+    // A merge is already in progress.
+    assert!(engine.resume_merge(merged).is_err());
+    // git agrees it is a merge, and aborting it returns to `main` with nothing staged.
+    repo.git(&["merge", "--abort"]);
+    assert_eq!(oid(&repo, "HEAD"), main);
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}

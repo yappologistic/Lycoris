@@ -654,6 +654,9 @@ impl IssueListView {
         if !present {
             let first = self.rows(cx).next().map(|issue| issue.number);
             self.selected = first;
+            // A row menu was opened on the issue that was selected. Its entries act on the
+            // selection, now another row: the menu goes with its issue.
+            self.row_menu = None;
         }
     }
 

@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bstr::{BString, ByteSlice as _};
+use bstr::{BStr, BString, ByteSlice as _};
 
-use crate::{GitError, Interrupt, Oid, RefError, Repository};
+use crate::{Change, GitError, Interrupt, Oid, RefError, Repository};
 
 /// What a stash asked for before the first commit is refused with.
 const NO_COMMIT_TO_STASH_ON: &str = "This repository has no commits yet, so there is nothing to stash onto. Make the first \
@@ -21,6 +21,26 @@ const NO_COMMIT_TO_STASH_ON: &str = "This repository has no commits yet, so ther
 /// What a stash asked for while files have unresolved conflicts is refused with.
 const CONFLICTS_BEFORE_STASH: &str = "Files with unresolved conflicts cannot be stashed. Resolve the conflicts or abort the \
      operation, then stash.";
+
+/// What a stash asked for while `paths` are only marked to be added (`git add -N`) is refused
+/// with: the first path by name, the others counted. `None` when there is no such path.
+fn marked_to_add(paths: &[&BStr]) -> Option<String> {
+    let (first, others) = paths.split_first()?;
+    Some(match others.len() {
+        0 => format!(
+            "Can't stash while {first} is only marked to be added (git add -N). Stage it or \
+             discard it, then stash."
+        ),
+        1 => format!(
+            "Can't stash while {first} and 1 more file are only marked to be added (git add \
+             -N). Stage or discard them, then stash."
+        ),
+        more => format!(
+            "Can't stash while {first} and {more} more files are only marked to be added (git \
+             add -N). Stage or discard them, then stash."
+        ),
+    })
+}
 
 /// Whether [`Repository::stash_apply`] keeps the entry it applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,18 +267,32 @@ impl Repository {
     /// - while the branch has no commit yet ([`NO_COMMIT_TO_STASH_ON`]): a stash entry is a
     ///   commit on top of `HEAD`, and under `--quiet` git fails there without a word;
     /// - while files have unresolved conflicts ([`CONFLICTS_BEFORE_STASH`]): git cannot write
-    ///   an index with unmerged entries as a tree and only says "could not write index".
+    ///   an index with unmerged entries as a tree and only says "could not write index";
+    /// - while a file is only marked to be added (`git add -N`, [`marked_to_add`]): git then
+    ///   fails with "Entry 'new.txt' not uptodate. Cannot merge.", whichever paths the stash
+    ///   was asked for.
     fn stash_is_possible(&self) -> Result<(), GitError> {
-        let reason = if self.head()?.oid().is_none() {
-            NO_COMMIT_TO_STASH_ON
-        } else if !self.conflicted_paths()?.is_empty() {
-            CONFLICTS_BEFORE_STASH
-        } else {
-            return Ok(());
-        };
-        Err(GitError::Refused {
-            reason: reason.to_owned(),
-        })
+        if self.head()?.oid().is_none() {
+            return Err(GitError::Refused {
+                reason: NO_COMMIT_TO_STASH_ON.to_owned(),
+            });
+        }
+        let status = self.status(&Interrupt::new())?;
+        if status.entries.iter().any(|entry| entry.conflict.is_some()) {
+            return Err(GitError::Refused {
+                reason: CONFLICTS_BEFORE_STASH.to_owned(),
+            });
+        }
+        let marked: Vec<&BStr> = status
+            .entries
+            .iter()
+            .filter(|entry| entry.worktree == Some(Change::Added))
+            .map(|entry| entry.path.as_bstr())
+            .collect();
+        match marked_to_add(&marked) {
+            Some(reason) => Err(GitError::Refused { reason }),
+            None => Ok(()),
+        }
     }
 
     /// Runs a `git stash push` and returns the entry it made, if any.

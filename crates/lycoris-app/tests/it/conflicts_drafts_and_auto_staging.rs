@@ -1003,6 +1003,137 @@ fn amend_during_a_merge_is_refused_and_the_commit_concludes_the_merge(cx: &mut T
     );
 }
 
+/// Undoing the commit that concluded a merge (here one started in a terminal, so the commit is
+/// the newest entry) leaves what the merge brought staged. The merge must be in progress
+/// again: committing once more is then the merge, with both parents, not a one-parent commit
+/// of everything the other branch had.
+#[gpui::test]
+fn undoing_the_commit_that_concluded_a_merge_puts_the_merge_back(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(MERGE_STOPPED, cx);
+    let main = app.repo().rev_parse("HEAD");
+    app.repo().write("a.txt", "merged by hand\n");
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+    write_summary(cx, "Merge feature by hand");
+    keys(cx, "ctrl-enter");
+    assert!(!app.repo().path().join(".git/MERGE_HEAD").exists());
+    assert_ne!(
+        app.repo().rev_parse("HEAD"),
+        main,
+        "the merge was concluded"
+    );
+
+    // Undo as an action: the composer keeps the focus (its field takes Ctrl+Z itself).
+    cx.dispatch_action(lycoris_app::undo::Undo);
+    cx.run_until_parked();
+    assert_eq!(
+        app.repo().rev_parse("HEAD"),
+        main,
+        "the commit is taken back"
+    );
+    assert!(
+        app.repo().path().join(".git/MERGE_HEAD").exists(),
+        "the merge is in progress again"
+    );
+    assert_eq!(
+        xy(app.repo(), "a.txt"),
+        "M.",
+        "the resolution is still staged"
+    );
+
+    write_summary(cx, "Merge feature, second try");
+    keys(cx, "ctrl-enter");
+    assert_eq!(subject(app.repo()), "Merge feature, second try");
+    assert_eq!(
+        app.repo()
+            .git(&["rev-list", "--parents", "-1", "HEAD"])
+            .split_whitespace()
+            .count(),
+        3,
+        "a merge commit with both parents"
+    );
+}
+
+/// `feature` and `main` both edit `a.txt`; rebasing `feature` onto `main` stops on the
+/// conflict with `HEAD` at "main work", the commit rebased onto.
+const REBASE_STOPPED: &str = "write a.txt base
+commit first
+branch feature
+switch feature
+write a.txt feature
+commit feature work
+switch main
+write a.txt main
+commit main work
+switch feature
+git! rebase main";
+
+/// A rebase stopped on conflicts has not made the commit of its step yet: `HEAD` is still the
+/// commit below it, and git would amend that one without a word, folding the step into it.
+/// "Amend last commit" says why it did nothing and ticks nothing, so the commit that follows
+/// is the step's own, on top of the commit rebased onto.
+#[gpui::test]
+fn amend_during_a_rebase_stopped_on_conflicts_is_refused_and_the_commit_is_the_steps_own(
+    cx: &mut TestAppContext,
+) {
+    let (app, cx) = TestApp::with_repo(REBASE_STOPPED, cx);
+    let rebased_onto = app.repo().rev_parse("HEAD");
+    assert_eq!(subject(app.repo()), "main work");
+    app.repo().write("a.txt", "rebased by hand\n");
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+
+    amend_last_commit(cx);
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| notice.title.as_ref() == "Continue or abort the rebase before amending"),
+        "the command says why it did nothing"
+    );
+
+    write_summary(cx, "Feature work, rebased by hand");
+    keys(cx, "ctrl-enter");
+    assert_eq!(subject(app.repo()), "Feature work, rebased by hand");
+    assert_eq!(
+        app.repo().rev_parse("HEAD~1"),
+        rebased_onto,
+        "the commit rebased onto is untouched, below the new commit"
+    );
+}
+
+/// git amends during a stopped revert as if nothing were in progress: the revert would be
+/// folded into the last commit, which is not what "Amend last commit" means there.
+#[gpui::test]
+fn amend_during_a_stopped_revert_is_refused_and_the_commit_is_the_revert(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write a.txt one\ncommit first\nwrite a.txt two\ncommit second\n\
+         write a.txt three\ncommit third\ngit! revert --no-edit HEAD~1",
+        cx,
+    );
+    let third = app.repo().rev_parse("HEAD");
+    assert!(app.repo().path().join(".git/REVERT_HEAD").exists());
+    app.repo().write("a.txt", "reverted by hand\n");
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+
+    amend_last_commit(cx);
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| notice.title.as_ref() == "Finish or abort the revert before amending"),
+        "the command says why it did nothing"
+    );
+
+    write_summary(cx, "Revert second by hand");
+    keys(cx, "ctrl-enter");
+    assert_eq!(subject(app.repo()), "Revert second by hand");
+    assert_eq!(
+        app.repo().rev_parse("HEAD~1"),
+        third,
+        "the last commit is untouched, below the revert"
+    );
+}
+
 /// A rebase stopped between two steps (an `edit` step; here a failed `exec`, which leaves git
 /// in the same state without an editor) is where a commit is amended: the gate above must not
 /// reach it.

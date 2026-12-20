@@ -87,7 +87,9 @@ impl Repository {
     }
 
     /// The first parent of commit `oid` (the side a commit's diff starts from), or `None`
-    /// for a root commit. A missing commit is [`GitError::NotFound`]. Blocks.
+    /// for a root commit and for a commit a shallow clone's history is cut at, whose parents
+    /// were never downloaded (git treats it as a root). A missing commit is
+    /// [`GitError::NotFound`]. Blocks.
     pub fn first_parent(&self, oid: Oid) -> Result<Option<Oid>, GitError> {
         let repo = self.gix();
         let commit =
@@ -95,6 +97,9 @@ impl Repository {
                 .map_err(|_| GitError::NotFound {
                     what: format!("commit {oid}"),
                 })?;
+        if crate::diff::is_shallow_boundary(&repo, oid)? {
+            return Ok(None);
+        }
         Ok(commit.parent_ids().next().map(Oid::from))
     }
 }

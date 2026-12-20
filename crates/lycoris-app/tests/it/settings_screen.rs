@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use gpui::WindowAppearance;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use lycoris_app::settings_screen::{
-    DesktopFonts, FontPicker, FontQueries, FontRole, GitPage, Page, Pull, SettingsScreen,
+    DesktopFonts, FontPicker, FontQueries, FontRole, GitPage, Page, Pull, SettingsScreen, Signing,
 };
 use lycoris_app::{AppState, DesktopAccent, Screen};
 use lycoris_git::GitEnv;
@@ -310,11 +310,21 @@ fn clear_undo_history_deletes_the_recorded_states(cx: &mut TestAppContext) {
 
     let screen = open_settings(&app, cx);
     show_page(&screen, Page::Advanced, cx);
-    let clear = cx
+    let row = cx
         .debug_bounds("settings-row-advanced-undo")
         .expect("the row shows with an active repository");
-    assert!(clear.size.width > gpui::Pixels::ZERO);
-    screen.update(cx, SettingsScreen::clear_undo_history);
+    assert!(row.size.width > gpui::Pixels::ZERO);
+    // Clear asks first: what it deletes can hold the only copy of discarded work.
+    let clear = cx.debug_bounds("advanced-clear-undo").unwrap();
+    cx.simulate_click(clear.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("confirm-dialog").is_some(), "it asks first");
+    assert!(
+        !oplog(&app).is_empty(),
+        "nothing is deleted before the answer"
+    );
+    let accept = cx.debug_bounds("confirm-accept").unwrap();
+    cx.simulate_click(accept.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(oplog(&app), "", "no recorded state is left");
     assert_eq!(last_toast(cx).unwrap().title, "Cleared the undo history");
@@ -568,6 +578,27 @@ fn the_arrows_choose_a_page_on_open_and_after_a_search(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
     assert_ne!(page(cx), second, "↓ after Esc closed the search");
+}
+
+/// A global `gpgsign` written with no value (git signs every commit) and a bare `rebase`
+/// (git rebases) show as on, not as unset.
+#[gpui::test]
+fn a_bare_gpgsign_or_rebase_in_the_global_configuration_shows_as_on(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt base\ncommit first", cx);
+    // Written by hand: `git config` cannot write a key with no value.
+    let mut global = std::fs::OpenOptions::new()
+        .append(true)
+        .open(app.repo().home().join(".gitconfig"))
+        .unwrap();
+    std::io::Write::write_all(&mut global, b"[commit]\n\tgpgsign\n[pull]\n\trebase\n").unwrap();
+    let screen = open_settings(&app, cx);
+    show_page(&screen, Page::Git, cx);
+    cx.run_until_parked();
+    let git = screen.read_with(cx, |screen, _| screen.git_page().clone());
+    let config = git.read_with(cx, |git, _| git.config().cloned());
+    let config = config.expect("the configuration was read");
+    assert_eq!(config.signing, Signing::Gpg);
+    assert_eq!(config.pull, Pull::Rebase);
 }
 
 /// A reload of the Git configuration (another field's save rewrites it) leaves a field the

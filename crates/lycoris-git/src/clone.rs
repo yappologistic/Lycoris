@@ -122,7 +122,8 @@ impl Repository {
     /// in a shell; git itself would take it literally.
     ///
     /// `dest` must not exist or be an empty directory ([`CloneError::DestinationNotEmpty`]
-    /// otherwise, checked before anything runs). Missing parent folders are created. When the
+    /// otherwise, checked before anything runs). Missing parent folders are created; a file
+    /// where one of them would be is a [`CloneError::Io`] naming that file. When the
     /// clone fails or is cancelled, what it left behind is removed: the whole folder if the
     /// clone created it, only its contents if the folder was there (empty) before, and the
     /// parent folders it created, as long as they are still empty. A folder that existed
@@ -156,8 +157,16 @@ impl Repository {
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
-                return Err(CloneError::DestinationNotEmpty {
-                    path: dest.to_owned(),
+                // Either the destination is a file, or a folder above it is: only the first
+                // "already exists".
+                return Err(match file_above(dest) {
+                    Some(file) => CloneError::Io {
+                        path: file.to_owned(),
+                        source: error,
+                    },
+                    None => CloneError::DestinationNotEmpty {
+                        path: dest.to_owned(),
+                    },
                 });
             }
             Err(source) => {
@@ -288,6 +297,15 @@ pub(crate) fn expand_home<'a>(text: &'a str, env: &GitEnv) -> std::borrow::Cow<'
         Some(home) if !home.is_empty() => format!("{}/{rest}", home.trim_end_matches('/')).into(),
         _ => text.into(),
     }
+}
+
+/// The file that stands where a folder above `dest` would have to be, if there is one:
+/// nothing can be created below it. `None` when every folder above `dest` that exists is a
+/// folder (so it is `dest` itself that is in the way).
+fn file_above(dest: &Path) -> Option<&Path> {
+    dest.ancestors()
+        .skip(1)
+        .find(|ancestor| fs::metadata(ancestor).is_ok_and(|metadata| !metadata.is_dir()))
 }
 
 /// The ancestors of `dir` (itself included) that do not exist yet, deepest first: the folders

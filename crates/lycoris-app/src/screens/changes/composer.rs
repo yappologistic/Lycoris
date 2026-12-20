@@ -12,7 +12,8 @@
 //!   committing.
 //! - **Amend**: the checkbox loads the last commit's message (the draft comes back when it
 //!   is unchecked), the button turns into "Amend last commit", and a `warning` line says when
-//!   the commit is already on the upstream.
+//!   the commit is already on the upstream. The amend replaces only the commit whose message
+//!   was loaded: when another commit was made since, it is refused in a sentence.
 //! - **Options** (the more menu): Bypass hooks, Add Signed-off-by, Allow empty commit.
 //! - **Notes** above the summary ([`super::notes`]): what GitHub will make of the commit
 //!   (a protected branch, an unlinked email, an unknown co-author, an unverified signature, a
@@ -106,6 +107,10 @@ const SUMMARY_HARD_LIMIT: usize = 72;
 const HISTORY_DEPTH: usize = 500;
 /// How many suggestions the co-author popover lists.
 const SUGGESTIONS_SHOWN: usize = 6;
+/// Why an amend was not made: the last commit is no longer the one whose message Amend loaded.
+const AMEND_TARGET_MOVED: &str = "The last commit changed after Amend was turned on, so the \
+    message shown belongs to an older commit. Nothing was amended; turn Amend off and on again \
+    to amend the new last commit.";
 
 /// What the composer needs to know about the repository; the screen sets it from the
 /// snapshot with [`Composer::set_context`].
@@ -130,7 +135,11 @@ pub(crate) struct CommitContext {
     pub(crate) amend_blocked: Option<AmendBlock>,
 }
 
-/// An operation in progress during which git refuses `commit --amend`.
+/// An operation in progress during which amending is refused: git refuses `commit --amend`
+/// itself during a merge and a stopped cherry-pick, and would amend the wrong commit during
+/// a stopped revert or a rebase stopped on conflicts. There `HEAD` is still the commit below
+/// the one being made, so the amend would fold the revert, or the commit being rebased,
+/// into it without a word.
 ///
 /// A rebase stopped at an `edit` step is deliberately not here: amending the commit it
 /// stopped at is what the stop is for.
@@ -141,6 +150,11 @@ pub(crate) enum AmendBlock {
     /// A cherry-pick stopped on a commit that waits to be made ("You are in the middle of a
     /// cherry-pick -- cannot amend").
     CherryPick,
+    /// A rebase stopped on conflicts whose commit is not made yet
+    /// ([`Operation::Rebase::awaits_commit`]).
+    Rebase,
+    /// A revert stopped on a commit that waits to be made.
+    Revert,
 }
 
 impl AmendBlock {
@@ -150,10 +164,18 @@ impl AmendBlock {
             Operation::Merge { .. } => Some(Self::Merge),
             // Without a commit being picked (the sequence is between two picks) git amends.
             Operation::CherryPick { oid: Some(_), .. } => Some(Self::CherryPick),
+            Operation::Rebase {
+                awaits_commit: true,
+                ..
+            } => Some(Self::Rebase),
+            Operation::Revert { oid: Some(_), .. } => Some(Self::Revert),
             Operation::None
             | Operation::CherryPick { oid: None, .. }
-            | Operation::Rebase { .. }
-            | Operation::Revert { .. }
+            | Operation::Rebase {
+                awaits_commit: false,
+                ..
+            }
+            | Operation::Revert { oid: None, .. }
             | Operation::Bisect
             | Operation::ApplyMailbox => None,
         }
@@ -164,6 +186,8 @@ impl AmendBlock {
         match self {
             Self::Merge => "Finish or abort the merge before amending",
             Self::CherryPick => "Finish or abort the cherry-pick before amending",
+            Self::Rebase => "Continue or abort the rebase before amending",
+            Self::Revert => "Finish or abort the revert before amending",
         }
     }
 }
@@ -289,6 +313,8 @@ struct SavedDraft {
     options: Options,
     /// The draft from before Amend was checked.
     before_amend: Option<Draft>,
+    /// The commit whose message Amend loaded (`Composer::amend_of`).
+    amend_of: Option<Oid>,
     /// Why its last commit made no commit, also when that commit ended after the switch.
     problem: Option<Problem>,
     /// The commit its composer made last, for the Undo row, also when that commit ended
@@ -349,6 +375,11 @@ pub(crate) struct Composer {
     drafts: HashMap<RepoId, SavedDraft>,
     /// The draft from before Amend was checked, restored when it is unchecked.
     before_amend: Option<Draft>,
+    /// The commit whose message Amend loaded: the only commit the amend may replace, so a
+    /// commit made since (in a terminal, by a queued job) never gets this message. `None`
+    /// while Amend is unchecked, and for a draft kept across a restart, which amends `HEAD`
+    /// as the repository was last read.
+    amend_of: Option<Oid>,
     facts: RepoFacts,
     facts_task: Option<Task<()>>,
     /// The GitHub repository's collaborators, for suggestions; empty without GitHub.
@@ -456,6 +487,7 @@ impl Composer {
             model: None,
             drafts: HashMap::new(),
             before_amend: None,
+            amend_of: None,
             facts: RepoFacts::default(),
             facts_task: None,
             collaborators: Vec::new(),
@@ -509,6 +541,7 @@ impl Composer {
                     draft: self.draft(cx),
                     options: self.options,
                     before_amend: self.before_amend.take(),
+                    amend_of: self.amend_of.take(),
                     problem: self.problem.take(),
                     committed: self.committed.take(),
                     amend_pending: self.amend_task.take().is_some(),
@@ -521,6 +554,7 @@ impl Composer {
                 .unwrap_or_else(|| stored_draft(context.repo, cx));
             self.options = saved.options;
             self.before_amend = saved.before_amend;
+            self.amend_of = saved.amend_of;
             self.problem = saved.problem;
             self.committed = saved.committed;
             reload_amend = saved.amend_pending;
@@ -537,6 +571,7 @@ impl Composer {
         // Amend makes no sense without a commit to replace.
         if context.head.is_none() && self.options.amend {
             self.options.amend = false;
+            self.amend_of = None;
         }
         // The question about hidden files is about the count it named.
         if context.hidden_staged != self.context.hidden_staged
@@ -791,6 +826,7 @@ impl Composer {
     /// Puts a message back into the fields, as Undo last commit does.
     pub(crate) fn restore_message(&mut self, message: &str, cx: &mut Context<'_, Self>) {
         self.options.amend = false;
+        self.amend_of = None;
         self.before_amend = None;
         self.problem = None;
         self.set_draft(&message::split(message), cx);
@@ -1142,6 +1178,7 @@ impl Composer {
             self.load_amend_message(head, cx);
         } else {
             self.options.amend = false;
+            self.amend_of = None;
             self.amend_task = None;
             let draft = self.before_amend.take().unwrap_or_default();
             self.set_draft(&draft, cx);
@@ -1155,6 +1192,7 @@ impl Composer {
     /// load is kept in `amend_task` until it ends, so leaving the repository first marks it
     /// to be read again on return (`SavedDraft::amend_pending`).
     fn load_amend_message(&mut self, head: Oid, cx: &mut Context<'_, Self>) {
+        self.amend_of = Some(head);
         let message = self.read_message(head, cx);
         self.amend_task = Some(cx.spawn(async move |this, cx| {
             let text = message.await;
@@ -1721,8 +1759,20 @@ impl Composer {
         } else {
             ("Committing", OpKind::Commit)
         };
+        // The commit an amend replaces: the one whose message the fields were loaded from.
+        let amends = request
+            .amend
+            .then(|| self.amend_of.or(self.context.head))
+            .flatten();
         // Each line a hook prints shows as the job's progress while it runs.
         let job = Job::local(label, move |job| {
+            if let Some(loaded) = amends
+                && job.repository().head()?.oid() != Some(loaded)
+            {
+                return Err(GitError::Refused {
+                    reason: AMEND_TARGET_MOVED.to_owned(),
+                });
+            }
             job.repository().create_commit_reporting(&request, |line| {
                 job.report(lycoris_git::Progress {
                     phase: line.to_owned(),
@@ -1829,6 +1879,7 @@ impl Composer {
             ..Options::default()
         };
         self.before_amend = None;
+        self.amend_of = None;
         self.recalled = None;
         self.confirmed_hidden = None;
         self.set_draft(&Draft::default(), cx);
@@ -2440,7 +2491,7 @@ mod tests {
     }
 
     #[test]
-    fn amend_is_blocked_by_a_merge_and_a_stopped_pick_but_not_by_a_rebase() {
+    fn amend_is_blocked_while_a_commit_waits_to_be_made_but_not_at_an_edit_stop() {
         let oid: Oid = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".parse().unwrap();
         let merge = Operation::Merge {
             heads: vec![oid],
@@ -2456,15 +2507,25 @@ mod tests {
             Some(AmendBlock::CherryPick)
         );
         assert_eq!(AmendBlock::of(&pick(None)), None, "between two picks");
-        // An `edit` stop of a rebase is where a commit is amended.
-        let rebase = Operation::Rebase {
+        // An `edit` stop of a rebase is where a commit is amended; a stop on conflicts has
+        // not made its commit yet, so amending would rewrite the commit below it.
+        let rebase = |awaits_commit| Operation::Rebase {
             step: 1,
             total: 2,
             head_name: None,
             onto: Some(oid),
             stopped_at: Some(oid),
+            awaits_commit,
         };
-        assert_eq!(AmendBlock::of(&rebase), None);
+        assert_eq!(AmendBlock::of(&rebase(false)), None);
+        assert_eq!(AmendBlock::of(&rebase(true)), Some(AmendBlock::Rebase));
+        // git amends during a stopped revert too, folding the revert into the last commit.
+        let revert = |oid| Operation::Revert {
+            oid,
+            sequence: false,
+        };
+        assert_eq!(AmendBlock::of(&revert(Some(oid))), Some(AmendBlock::Revert));
+        assert_eq!(AmendBlock::of(&revert(None)), None, "between two reverts");
         assert_eq!(AmendBlock::of(&Operation::None), None);
         assert_ne!(AmendBlock::Merge.reason(), AmendBlock::CherryPick.reason());
     }

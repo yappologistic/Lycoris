@@ -9,7 +9,8 @@
 //!
 //! Every keystroke ranks the choices off the UI thread with the palette's fuzzy matcher,
 //! latest query wins, and the dialog shows the [`SHOWN`] best. Up and Down move the
-//! highlight, Enter picks, Esc closes.
+//! highlight, Enter picks, Esc closes. An Enter that comes before the latest text is ranked
+//! waits for that ranking and picks from it; typing again drops the wait.
 
 use std::sync::Arc;
 
@@ -132,6 +133,9 @@ pub struct CodePicker {
     failed: Option<SharedString>,
     read: Option<Task<()>>,
     rank: Option<Task<()>>,
+    /// Enter came while the choices were being read or the latest text ranked: the pick
+    /// waits for that ranking instead of taking a row of the text before it.
+    confirm_waiting: bool,
     on_pick: OnPick,
     _events: Subscription,
 }
@@ -162,21 +166,26 @@ impl CodePicker {
                 .search()
         });
         field.focus_handle(cx).focus(window, cx);
-        let events = cx.subscribe(&field, |this: &mut Self, _, event, cx| {
+        let events = cx.subscribe_in(&field, window, |this: &mut Self, _, event, window, cx| {
             if *event == TextInputEvent::Changed {
-                this.rank(cx);
+                // Typing after Enter means the text it waited on is no longer wanted.
+                this.confirm_waiting = false;
+                this.rank(window, cx);
             }
         });
-        let read = cx.spawn(async move |this, cx| {
+        let read = cx.spawn_in(window, async move |this, cx| {
             let choices = listing.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.read = None;
                 match choices {
                     Ok(choices) => {
                         this.choices = Some(choices);
-                        this.rank(cx);
+                        this.rank(window, cx);
                     }
-                    Err(reason) => this.failed = Some(reason),
+                    Err(reason) => {
+                        this.failed = Some(reason);
+                        this.confirm_waiting = false;
+                    }
                 }
                 cx.notify();
             })
@@ -192,6 +201,7 @@ impl CodePicker {
             failed: None,
             read: Some(read),
             rank: None,
+            confirm_waiting: false,
             on_pick: Box::new(on_pick),
             _events: events,
         }
@@ -234,7 +244,8 @@ impl CodePicker {
     }
 
     /// Ranks the choices against the field's text in the background; the latest query wins.
-    fn rank(&mut self, cx: &mut Context<'_, Self>) {
+    /// An Enter that waited for this ranking picks once it is in.
+    fn rank(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(choices) = self.choices.clone() else {
             return;
         };
@@ -247,13 +258,16 @@ impl CodePicker {
                 (kind == PickKind::Revision && !query.is_empty() && !exact).then_some(query);
             (matches, typed)
         });
-        self.rank = Some(cx.spawn(async move |this, cx| {
+        self.rank = Some(cx.spawn_in(window, async move |this, cx| {
             let (matches, typed) = ranking.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.matches = matches;
                 this.typed = typed;
                 this.highlighted = 0;
                 this.rank = None;
+                if std::mem::take(&mut this.confirm_waiting) {
+                    this.confirm(window, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -284,8 +298,20 @@ impl CodePicker {
         }
     }
 
-    /// Picks the highlighted row: the dialog closes, then the pick is carried out.
+    /// Enter: picks the highlighted row. Typed text whose matches are still being ranked (or
+    /// a list still being read) has no rows of its own yet; the pick waits for them, so a
+    /// name typed or pasted and confirmed at once opens what it names, not the row the text
+    /// before it had first.
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.rank.is_some() || self.read.is_some() {
+            self.confirm_waiting = true;
+            return;
+        }
+        self.pick_highlighted(window, cx);
+    }
+
+    /// Picks the highlighted row: the dialog closes, then the pick is carried out.
+    fn pick_highlighted(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(picked) = self.picked() else {
             return;
         };
@@ -293,9 +319,11 @@ impl CodePicker {
         (self.on_pick)(picked, window, cx);
     }
 
+    /// A click on a drawn row picks that row.
     fn pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.highlighted = row;
-        self.confirm(window, cx);
+        self.confirm_waiting = false;
+        self.pick_highlighted(window, cx);
     }
 }
 

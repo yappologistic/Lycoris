@@ -1,0 +1,448 @@
+{
+  "description": "A rollup cached while the token could not read the commit statuses (its validator has no status half), read again with a token that can: the check runs answer 304, the combined status is asked without a validator and answers 200, and the check runs are fetched again to rebuild the rollup.",
+  "source": "Assembled from the `check_rollup` recordings: the check runs 304, the status 200, then the check runs 200.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/go-gh/commits/711d6c84479fdb74cf51ca6b59265bbd16763ef8/check-runs?per_page=100",
+        "headers": {
+          "if-none-match": "W/\"012876fc7a1234f09d3a0bdbbaf857b8136c472e78109b66ed34712d7cb3baba\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:55 GMT",
+          "etag": "\"012876fc7a1234f09d3a0bdbbaf857b8136c472e78109b66ed34712d7cb3baba\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4966",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "34"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/go-gh/commits/711d6c84479fdb74cf51ca6b59265bbd16763ef8/status?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:28:54 GMT",
+          "etag": "W/\"b13e31ee380c4f7cdc4571be496112c39defbb9717633299855e203eb4a0a63c\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4986",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "14"
+        },
+        "body": {
+          "state": "pending",
+          "statuses": [],
+          "sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+          "total_count": 0,
+          "repository": {
+            "id": 401809473,
+            "name": "go-gh",
+            "full_name": "cli/go-gh"
+          },
+          "url": "https://api.github.com/repos/cli/go-gh/commits/711d6c84479fdb74cf51ca6b59265bbd16763ef8/status"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/go-gh/commits/711d6c84479fdb74cf51ca6b59265bbd16763ef8/check-runs?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:28:54 GMT",
+          "etag": "W/\"012876fc7a1234f09d3a0bdbbaf857b8136c472e78109b66ed34712d7cb3baba\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4987",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "13"
+        },
+        "body": {
+          "total_count": 11,
+          "check_runs": [
+            {
+              "id": 144702303468,
+              "name": "CodeQL",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsO3s7A",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144702303468",
+              "html_url": "https://github.com/cli/go-gh/runs/144702303468",
+              "details_url": "https://github.com/cli/go-gh/runs/144702303468",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:59:27Z",
+              "completed_at": "2026-12-03T23:59:31Z",
+              "output": {
+                "title": "No new alerts in code changed by this pull request",
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736696905
+              },
+              "app": {
+                "id": 57789,
+                "slug": "github-advanced-security",
+                "name": "GitHub Advanced Security"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701954156,
+              "name": "lint",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOiYbA",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "b1563cd0-6e8b-5606-af66-926bb7b2e855",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701954156",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232207697/job/144701954156",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232207697/job/144701954156",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:48Z",
+              "completed_at": "2026-12-03T23:58:59Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736428328
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701954031,
+              "name": "codeql (go)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOiX7w",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "9cc73b1e-56bf-5b41-b694-fd839e772fbc",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701954031",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232207680/job/144701954031",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232207680/job/144701954031",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:48Z",
+              "completed_at": "2026-12-03T23:59:37Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736428322
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701953897,
+              "name": "test (windows-latest)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOiXaQ",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "95f11e30-0071-5ab3-a15f-4f52e2c2d3f7",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701953897",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232207524/job/144701953897",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232207524/job/144701953897",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:48Z",
+              "completed_at": "2026-12-03T23:59:45Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736427895
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701953804,
+              "name": "test (ubuntu-latest)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOiXDA",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "c8adb824-ce56-568d-98f1-5f3795d580ff",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701953804",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232207524/job/144701953804",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232207524/job/144701953804",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:48Z",
+              "completed_at": "2026-12-03T23:59:01Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736427895
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701953485,
+              "name": "codeql (actions)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOiVzQ",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "0a55fb36-ad22-5354-a9d0-eeead982c967",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701953485",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232207680/job/144701953485",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232207680/job/144701953485",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:48Z",
+              "completed_at": "2026-12-03T23:59:36Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736428322
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701953344,
+              "name": "test (macos-latest)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOiVQA",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "b003987c-626d-5892-b4a1-2dd08cbd2ba1",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701953344",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232207524/job/144701953344",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232207524/job/144701953344",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:49Z",
+              "completed_at": "2026-12-03T23:59:13Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 1
+              },
+              "check_suite": {
+                "id": 127736427895
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701913539,
+              "name": "test (macos-latest)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOf5ww",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "b04f3ac4-4914-5bc9-a821-cc9968277573",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701913539",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232196221/job/144701913539",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232196221/job/144701913539",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:44Z",
+              "completed_at": "2026-12-03T23:59:07Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 1
+              },
+              "check_suite": {
+                "id": 127736397606
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701913407,
+              "name": "test (ubuntu-latest)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOf5Pw",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "0299e9cd-bb0e-5182-8e03-af3e23a401a9",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701913407",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232196221/job/144701913407",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232196221/job/144701913407",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:43Z",
+              "completed_at": "2026-12-03T23:58:50Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736397606
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701913090,
+              "name": "test (windows-latest)",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOf4Ag",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "ea0a9061-dc9a-5d3c-99d0-62b756870e39",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701913090",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232196221/job/144701913090",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232196221/job/144701913090",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:43Z",
+              "completed_at": "2026-12-03T23:59:51Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736397606
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            },
+            {
+              "id": 144701912182,
+              "name": "lint",
+              "node_id": "CR_kwDOF_MgQc8AAAAhsOf0dg",
+              "head_sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "external_id": "5f0ffd61-bb13-526a-8683-51ef094eb19c",
+              "url": "https://api.github.com/repos/cli/go-gh/check-runs/144701912182",
+              "html_url": "https://github.com/cli/go-gh/actions/runs/47232196153/job/144701912182",
+              "details_url": "https://github.com/cli/go-gh/actions/runs/47232196153/job/144701912182",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-03T23:58:42Z",
+              "completed_at": "2026-12-03T23:58:55Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127736397434
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 339
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

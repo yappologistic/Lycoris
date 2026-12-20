@@ -10,7 +10,8 @@
 //!   default, and the rest of the file still applies;
 //! - a number outside its range is clamped;
 //! - a file that is not valid TOML is renamed to `settings.toml.bad-<UTC timestamp>` and
-//!   all defaults load.
+//!   all defaults load at start ([`load_settings`]); a reload while the app runs
+//!   ([`read_settings`]) leaves it in place and reports it, so the caller keeps its settings.
 //!
 //! Saving keeps the user's file: it is parsed with `toml_edit` and only the values that
 //! differ from the settings being saved are rewritten in place, so comments, key order,
@@ -122,34 +123,48 @@ impl fmt::Display for SettingsWarning {
     }
 }
 
-/// Reads `paths.settings_file()`. A missing file gives the defaults with no warnings; the
-/// file is not created here.
+/// Reads `paths.settings_file()` at start. A missing file gives the defaults with no
+/// warnings; the file is not created here. A file that is not valid TOML is moved aside and
+/// the defaults load (see the module docs).
 pub fn load_settings(paths: &Paths) -> (Settings, Vec<SettingsWarning>) {
+    match read_settings(paths) {
+        Ok(loaded) => loaded,
+        Err(SettingsWarning::InvalidFile { message, .. }) => {
+            let backup = back_up_invalid(&paths.settings_file());
+            (
+                Settings::default(),
+                vec![SettingsWarning::InvalidFile { backup, message }],
+            )
+        }
+        Err(problem) => (Settings::default(), vec![problem]),
+    }
+}
+
+/// Reads `paths.settings_file()` and changes nothing on disk, for a reload while the app
+/// runs. A missing file gives the defaults, as in [`load_settings`]. A file that cannot be
+/// used at all, [`SettingsWarning::InvalidFile`] (with no backup) or
+/// [`SettingsWarning::Unreadable`], is the error: the caller keeps the settings it has,
+/// since the user is most likely still editing the file.
+pub fn read_settings(paths: &Paths) -> Result<(Settings, Vec<SettingsWarning>), SettingsWarning> {
     let path = paths.settings_file();
     let mut warnings = Vec::new();
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return (Settings::default(), warnings);
+            return Ok((Settings::default(), warnings));
         }
         Err(error) => {
-            warnings.push(SettingsWarning::Unreadable {
+            return Err(SettingsWarning::Unreadable {
                 message: error.to_string(),
             });
-            return (Settings::default(), warnings);
         }
     };
-    let table = match text.parse::<toml::Table>() {
-        Ok(table) => table,
-        Err(error) => {
-            let backup = back_up_invalid(&path);
-            warnings.push(SettingsWarning::InvalidFile {
-                backup,
-                message: error.message().to_owned(),
-            });
-            return (Settings::default(), warnings);
-        }
-    };
+    let table = text
+        .parse::<toml::Table>()
+        .map_err(|error| SettingsWarning::InvalidFile {
+            backup: None,
+            message: error.message().to_owned(),
+        })?;
 
     let mut settings = deserialize_lenient(table, &mut warnings);
     forget_retired(&mut settings);
@@ -165,7 +180,7 @@ pub fn load_settings(paths: &Paths) -> (Settings, Vec<SettingsWarning>) {
             .map(|key| SettingsWarning::UnknownKey { key }),
     );
     clamp_ranges(&mut settings, &mut warnings);
-    (settings, warnings)
+    Ok((settings, warnings))
 }
 
 /// Drops every [`RETIRED_KEYS`] entry from the unknown keys kept for its section.

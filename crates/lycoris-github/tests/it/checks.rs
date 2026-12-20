@@ -359,3 +359,50 @@ fn a_403_on_commit_statuses_is_remembered_for_the_token_and_not_asked_again() {
     assert!(is_refused(run(renewed.commit_statuses(&repo, SHA, None))));
     assert_finished(&replay);
 }
+
+#[test]
+fn a_403_on_the_statuses_leaves_the_rollup_its_check_runs() {
+    let (client, replay) = client("check_rollup_statuses_refused");
+    let Fetched::Fresh { value, etag, body } =
+        run(client.check_rollup(&go_gh(), GO_GH_SHA, None)).unwrap()
+    else {
+        panic!("the check runs were readable, so the rollup is fresh");
+    };
+    assert_eq!(value.checks.len(), 11);
+    assert_eq!(value.state(), Some(RollupState::Success));
+    assert_eq!(CheckRollup::from_body(&body).unwrap(), value);
+
+    // The refusal is remembered: the next poll revalidates the check runs alone (the fixture
+    // has no second status exchange), and the statuses listing answers from the same memory.
+    let etag = etag.expect("the check runs fit one page, so the rollup can be revalidated");
+    let again = run(client.check_rollup(&go_gh(), GO_GH_SHA, Some(&etag))).unwrap();
+    assert_eq!(again, Fetched::NotModified);
+    let statuses = run(client.commit_statuses(&go_gh(), GO_GH_SHA, None));
+    assert!(
+        matches!(&statuses, Err(ApiError::Http { status, .. }) if status.as_u16() == 403),
+        "{statuses:?}"
+    );
+    assert_finished(&replay);
+}
+
+#[test]
+fn a_rollup_cached_without_statuses_asks_for_them_again_with_a_new_token() {
+    // What a rollup read while the statuses were refused returns as its validator: the check
+    // runs' ETag and an empty status half.
+    let cached = "W/\"012876fc7a1234f09d3a0bdbbaf857b8136c472e78109b66ed34712d7cb3baba\"\n";
+    let (client, replay) = client("check_rollup_statuses_allowed_again");
+    let Fetched::Fresh { value, etag, .. } =
+        run(client.check_rollup(&go_gh(), GO_GH_SHA, Some(cached))).unwrap()
+    else {
+        panic!("the statuses are readable now, so the rollup is rebuilt");
+    };
+    assert_eq!(value.checks.len(), 11);
+    assert_eq!(
+        etag.as_deref(),
+        Some(
+            "W/\"012876fc7a1234f09d3a0bdbbaf857b8136c472e78109b66ed34712d7cb3baba\"\n\
+             W/\"b13e31ee380c4f7cdc4571be496112c39defbb9717633299855e203eb4a0a63c\""
+        )
+    );
+    assert_finished(&replay);
+}

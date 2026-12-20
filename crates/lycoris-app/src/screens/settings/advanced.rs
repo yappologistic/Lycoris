@@ -1,7 +1,7 @@
-//! Settings → Advanced: clearing the active repository's undo history, the GitHub cache (its
-//! size on disk, and "Clear"), the GitHub changes a previous run left unsent (Retry, Discard),
-//! opening the logs folder and the keymap file. The page ends in one quiet line with the app's
-//! version ([`VERSION_LINE`]), for a problem report.
+//! Settings → Advanced: clearing the active repository's undo history (after asking), the
+//! GitHub cache (its size on disk, and "Clear"), the GitHub changes a previous run left unsent
+//! (Retry, Discard), opening the logs folder and the keymap file. The page ends in one quiet
+//! line with the app's version ([`VERSION_LINE`]), for a problem report.
 //!
 //! A change Lycoris was sending when it quit may have reached GitHub, and its row says so. Retry
 //! sends such a change again only when a second copy is harmless or can be checked first
@@ -111,8 +111,24 @@ pub(crate) fn items(this: &SettingsScreen, screen: &Entity<SettingsScreen>, cx: 
             Row::new(
                 "advanced-undo",
                 "Undo history",
-                Button::new("advanced-clear-undo", "Clear").on_click(move |_, _, cx| {
-                    screen.update(cx, SettingsScreen::clear_undo_history);
+                // Asks first: the recorded states can hold the only copy of discarded work,
+                // and clearing them cannot be undone.
+                Button::new("advanced-clear-undo", "Clear").on_click({
+                    let repository = repository.clone();
+                    move |_, window, cx| {
+                        let screen = screen.clone();
+                        ConfirmDialog::open(
+                            "Clear the undo history?",
+                            format!(
+                                "Nothing done in {repository} so far can be undone afterwards, \
+                                 including changes you discarded."
+                            ),
+                            "Clear",
+                            move |_, cx| screen.update(cx, SettingsScreen::clear_undo_history),
+                            window,
+                            cx,
+                        );
+                    }
                 }),
             )
             .hint(format!(

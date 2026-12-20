@@ -321,7 +321,7 @@ pub struct DataDb {
 /// name is taken), and its `-wal` and `-shm` files beside it under the same new name, so
 /// SQLite never applies the old log to the new file. Returns the new path of the database, or
 /// `None` when it could not be moved.
-fn set_aside(file: &Path) -> Option<PathBuf> {
+pub(crate) fn set_aside(file: &Path) -> Option<PathBuf> {
     let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
     let name = file.file_name()?.to_string_lossy().into_owned();
     let mut aside = file.with_file_name(format!("{name}.bad-{stamp}"));
@@ -363,8 +363,8 @@ impl DataDb {
     }
 
     /// [`DataDb::open`], except that a file SQLite reads as damaged or as no database at all
-    /// is moved aside (with its `-wal` and `-shm` files) to `data.db.bad-<UTC time>` and a new,
-    /// empty database is started in its place. Returns the database and where the
+    /// is moved aside (with its `-wal` and `-shm` files) to `lycoris.sqlite3.bad-<UTC time>`
+    /// and a new, empty database is started in its place. Returns the database and where the
     /// damaged file went, so the caller can say so once; the next launch opens the new file.
     ///
     /// Every other failure is returned as it is and leaves the file alone: a database written

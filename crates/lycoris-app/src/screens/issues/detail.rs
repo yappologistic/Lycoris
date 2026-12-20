@@ -828,9 +828,11 @@ impl IssueDetailView {
 
     /// Once the issue was read again, hands back each held comment it does not show, all of
     /// them (one after the other in the box), with a warning when the read failed too.
+    /// A read GitHub failed that is about to be tried again quietly has not answered yet: the
+    /// timeline is still the one read before the comment went, so the comments stay held.
     fn settle_comments(&mut self, cx: &mut Context<'_, Self>) {
         let sync = self.sync.read(cx);
-        if self.unsure_comments.is_empty() || sync.is_fetching() {
+        if self.unsure_comments.is_empty() || sync.is_fetching() || sync.is_retrying_quietly() {
             return;
         }
         let read_failed = sync.problem().is_some();

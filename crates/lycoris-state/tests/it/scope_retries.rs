@@ -239,14 +239,21 @@ fn a_failing_scope_backs_off_and_resumes_its_cadence_once_github_answers(cx: &mu
 
 /// A 502 is retried after 2 s and 8 s without a word to the screen, which
 /// keeps loading; the third failure shows `Unavailable`, and the scope keeps trying (30 s, then
-/// doubling) until GitHub answers.
+/// doubling) until GitHub answers. Whoever waits for the read's answer can tell the quiet
+/// wait (`is_retrying_quietly`) from a read that ended.
 #[gpui::test]
 fn github_failing_on_its_side_is_retried_quietly_then_named(cx: &mut TestAppContext) {
     let fixture = fixture(cx, Answer::BadGateway);
     let loading =
         |cx: &mut TestAppContext| fixture.scope.read_with(cx, |scope, _| scope.is_loading());
+    let retrying = |cx: &mut TestAppContext| {
+        fixture
+            .scope
+            .read_with(cx, |scope, _| scope.is_retrying_quietly())
+    };
     assert_eq!(fixture.problem(cx), None, "one bad gateway is not news");
     assert!(loading(cx), "the screen keeps loading");
+    assert!(retrying(cx), "the read has not answered: it is tried again");
 
     advance_seconds(cx, 2);
     assert_eq!(fixture.github.probes(), 2, "retried after 2 s");
@@ -259,6 +266,7 @@ fn github_failing_on_its_side_is_retried_quietly_then_named(cx: &mut TestAppCont
     assert_eq!(fixture.github.probes(), 3);
     assert_eq!(fixture.problem(cx), Some(ScopeProblem::Unavailable));
     assert!(!loading(cx), "the screen says what is wrong instead");
+    assert!(!retrying(cx), "the failure is named: no longer quiet");
 
     // 30 s, then 60, 120: at 40, 100 and 220 s.
     advance_seconds(cx, 210);
@@ -270,6 +278,7 @@ fn github_failing_on_its_side_is_retried_quietly_then_named(cx: &mut TestAppCont
     advance_seconds(cx, 240);
     assert_eq!(fixture.github.probes(), 7);
     assert_eq!(fixture.problem(cx), None);
+    assert!(!retrying(cx));
     advance_seconds(cx, 10);
     assert_eq!(fixture.github.probes(), 9, "back to its cadence");
 }

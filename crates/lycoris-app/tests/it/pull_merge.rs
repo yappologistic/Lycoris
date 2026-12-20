@@ -1851,3 +1851,77 @@ fn the_remembered_tick_deletes_the_branch_without_ticking_again(cx: &mut TestApp
     assert_eq!(delete_tick(cx).as_deref(), Some("on"), "still the habit");
     assert_all_served(&gate);
 }
+
+/// The remembered tick belongs to pull requests whose head branch the viewer may delete. A
+/// pull request from a fork that is gone offers no "Delete the branch after merging", so its
+/// merge deletes nothing: the fork's branch name may well be a branch of this repository.
+#[gpui::test]
+fn the_remembered_tick_deletes_nothing_where_it_is_not_offered(cx: &mut TestAppContext) {
+    let remember = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let state = lycoris_app::ui_state::UiState::global(cx).expect("installed by init");
+            state.update(cx, |state, cx| {
+                state.set(
+                    lycoris_store::UiScope::App,
+                    DELETE_TICK,
+                    Some("on".to_owned()),
+                    cx,
+                );
+            });
+        });
+    };
+    let from_a_fork_that_is_gone = |repository: &mut Value| {
+        ready("SQUASH")(repository);
+        repository["deleteBranchOnMerge"] = false.into();
+        let pull = &mut repository["pullRequest"];
+        pull["isCrossRepository"] = true.into();
+        pull["headRepository"] = Value::Null;
+        pull["headRepositoryOwner"] = Value::Null;
+        pull["viewerCanDeleteHeadRef"] = false.into();
+    };
+    let merged_from_the_fork = |repository: &mut Value| {
+        from_a_fork_that_is_gone(repository);
+        merged(false)(repository);
+    };
+    let mut rest = opened(&from_a_fork_that_is_gone);
+    rest.push(merge_put(
+        &json!({ "sha": SHA, "merge_action": "direct_merge", "merge_method": "squash" }),
+        200,
+        &merged_answer(),
+    ));
+    rest.extend(after_write(&merged_from_the_fork));
+    let (app, gate, cx) = open_pull_after(&hello_world(), rest, remember, cx);
+    scroll_to_box(&app, cx);
+    click("pull-merge-button", cx);
+    assert!(
+        !drawn("pull-merge-delete-after", cx),
+        "the viewer may not delete a fork's branch: no tick to untick"
+    );
+    click("pull-merge-confirm", cx);
+    assert_eq!(
+        headline(&app, cx),
+        Some((MergeTone::Merged, "Merged into main by ada".to_owned()))
+    );
+    let deletes: Vec<String> = gate
+        .replay
+        .requests()
+        .iter()
+        .filter(|request| request.method().as_str() == "DELETE")
+        .map(|request| request.url().to_string())
+        .collect();
+    assert_eq!(
+        deletes,
+        Vec::<String>::new(),
+        "no branch is deleted behind a tick that was never shown"
+    );
+    assert_eq!(
+        detail(&app, cx).read_with(cx, PullRequestDetail::merge_error),
+        None
+    );
+    assert_all_served(&gate);
+    assert_eq!(
+        delete_tick(cx).as_deref(),
+        Some("on"),
+        "the habit of this repository's own branches is kept"
+    );
+}

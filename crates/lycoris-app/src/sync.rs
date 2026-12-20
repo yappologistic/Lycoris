@@ -81,6 +81,11 @@ pub(crate) fn init(cx: &mut App) {
         |_, _, _, cx| open_force_push(Start::Replace, cx),
         cx,
     );
+    notices::register(
+        HandlerKind::Custom(rejection::FORCE_PUSH_ACTION.into()),
+        |_, _, _, cx| open_force_push(Start::Review, cx),
+        cx,
+    );
     cx.observe_new(|shell: &mut Shell, window: Option<&mut Window>, cx| {
         let (Some(window), Some(controller)) = (window, SyncController::global(cx)) else {
             return;
@@ -142,11 +147,7 @@ fn open_force_push(start: Start, cx: &mut App) {
     let Some(model) = controller.read(cx).active_model(cx) else {
         return;
     };
-    let Some(plan) = model
-        .read(cx)
-        .snapshot()
-        .and_then(|snapshot| Plan::of(snapshot))
-    else {
+    let Some(plan) = Plan::for_model(&model, cx) else {
         return;
     };
     in_main_window(cx, move |window, cx| {
@@ -168,7 +169,14 @@ fn register_commands(cx: &mut App) {
         active_snapshot(cx).is_some_and(|snapshot| !snapshot.remotes.is_empty())
     }));
     let tracks: Availability = Availability::When(Rc::new(|_, cx| {
-        active_snapshot(cx).is_some_and(|snapshot| Plan::of(&snapshot).is_some())
+        active_snapshot(cx).is_some_and(|snapshot| button::tracks_upstream(&snapshot))
+    }));
+    // A force push replaces the branch a push goes to, which a fork keeps on another remote
+    // than the upstream.
+    let replaces: Availability = Availability::When(Rc::new(|_, cx| {
+        SyncController::global(cx)
+            .and_then(|controller| controller.read(cx).active_model(cx))
+            .is_some_and(|model| Plan::for_model(&model, cx).is_some())
     }));
     let on_branch: Availability = Availability::When(Rc::new(|_, cx| {
         active_snapshot(cx).is_some_and(|snapshot| {
@@ -196,7 +204,7 @@ fn register_commands(cx: &mut App) {
             .synonyms(&["update branch", "get changes"])
             .available(tracks.clone()),
         Command::new(PullMerge, "Pull (merge)", Category::Sync).available(tracks.clone()),
-        Command::new(PullRebase, "Pull (rebase)", Category::Sync).available(tracks.clone()),
+        Command::new(PullRebase, "Pull (rebase)", Category::Sync).available(tracks),
         Command::new(Push, "Push", Category::Sync)
             .synonyms(&["upload commits", "send changes"])
             .available(on_branch.clone()),
@@ -212,7 +220,7 @@ fn register_commands(cx: &mut App) {
             .available(on_branch),
         Command::new(ForcePush, "Force push with lease…", Category::Sync)
             .synonyms(&["push force", "overwrite remote branch"])
-            .available(tracks),
+            .available(replaces),
         Command::new(BranchOff, BRANCH_OFF, Category::Sync)
             .synonyms(&["protected branch", "branch rule"])
             .available(Availability::When(Rc::new(|_, cx| {

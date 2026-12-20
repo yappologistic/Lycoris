@@ -625,3 +625,157 @@ fn a_new_pull_request_draft_survives_a_restart_and_creating_clears_it(
     assert_eq!(kept(&key, cx), None, "creating clears the draft");
     assert_eq!(stored_drafts(&dirs), 0, "and its row");
 }
+
+/// Serves `replay`, except that a `POST` to a repository's `issues` waits until
+/// [`HeldCreate::release`]: the time between "Create issue" and GitHub's answer.
+struct HeldCreate {
+    replay: Arc<ReplayTransport>,
+    held: parking_lot::Mutex<Vec<HeldRequest>>,
+}
+
+/// A request [`HeldCreate`] holds, with where its answer goes.
+type HeldRequest = (
+    lycoris_github::Request,
+    futures::channel::oneshot::Sender<
+        Result<lycoris_github::Response, lycoris_github::TransportError>,
+    >,
+);
+
+impl HeldCreate {
+    /// Lets GitHub answer what was held.
+    fn release(&self) {
+        use futures::FutureExt as _;
+        use lycoris_github::Transport as _;
+        for (request, answer) in std::mem::take(&mut *self.held.lock()) {
+            let response =
+                self.replay.send(request).now_or_never().unwrap_or_else(|| {
+                    Err(lycoris_github::TransportError::Other("not ready".into()))
+                });
+            let _ = answer.send(response);
+        }
+    }
+}
+
+impl lycoris_github::Transport for HeldCreate {
+    fn send(
+        &self,
+        request: lycoris_github::Request,
+    ) -> futures::future::BoxFuture<
+        'static,
+        Result<lycoris_github::Response, lycoris_github::TransportError>,
+    > {
+        use futures::FutureExt as _;
+        let creates =
+            request.method().as_str() == "POST" && request.url().path().ends_with("/issues");
+        if !creates {
+            return self.replay.send(request);
+        }
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        self.held.lock().push((request, sender));
+        async move {
+            receiver
+                .await
+                .unwrap_or_else(|_| Err(lycoris_github::TransportError::Other("dropped".into())))
+        }
+        .boxed()
+    }
+}
+
+/// [`launch_serving`] over `repo`, signed in, with creating an issue held ([`HeldCreate`]).
+fn launch_holding_creates<'a>(
+    dirs: &Dirs,
+    repo: &TestRepo,
+    exchanges: &[String],
+    cx: &'a mut TestAppContext,
+) -> (Entity<Shell>, Arc<HeldCreate>, &'a mut VisualTestContext) {
+    let mut all = vec![viewer(), quiet_inbox()];
+    all.extend(exchanges.iter().cloned());
+    let exchanges = all.join(",");
+    let replay = Arc::new(
+        ReplayTransport::from_json(&format!(r#"{{ "exchanges": [{exchanges}] }}"#)).unwrap(),
+    );
+    let held = Arc::new(HeldCreate {
+        replay,
+        held: parking_lot::Mutex::new(Vec::new()),
+    });
+    let paths = dirs.paths.clone();
+    let home = repo.home().to_owned();
+    let served: Arc<dyn lycoris_github::Transport> = held.clone();
+    cx.update(|cx| {
+        let mut services = test_services(Some(paths), Some(&home), cx);
+        services.transport = served;
+        let id = services
+            .data
+            .add_repo(repo.path(), chrono::Utc::now())
+            .unwrap();
+        services.data.mark_opened(id, chrono::Utc::now()).unwrap();
+        lycoris_app::init(services, cx);
+    });
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    sign_in(cx);
+    cx.run_until_parked();
+    (shell, held, cx)
+}
+
+/// Cancelling the new-issue sheet while its request is on its way does not stop the request:
+/// GitHub still makes the issue. Its draft goes then, sheet or no sheet; left behind, the
+/// next "New issue" would show it again and offer a second copy of the issue.
+#[gpui::test]
+fn an_issue_created_after_its_sheet_was_cancelled_leaves_no_draft(cx: &mut TestAppContext) {
+    let key = github_key(widgets(), DraftItem::NewIssue, DraftSlot::Comment);
+    let dirs = Dirs::new();
+    let repo = crate::issues::widgets();
+    let create = "https://api.github.com/repos/ada/widgets/issues";
+    let mut served = issues_screen();
+    served.push(crate::pull_requests::exchange(
+        serde_json::json!({ "method": "POST", "url": create,
+            "body": { "title": "Crash on start" } }),
+        201,
+        serde_json::json!({
+            "id": 3_500_000_013_u64, "node_id": "I_widgets13", "number": 13,
+            "title": "Crash on start", "state": "open", "state_reason": null,
+            "html_url": "https://github.com/ada/widgets/issues/13",
+            "updated_at": "2026-12-04T09:00:00Z", "user": { "login": "ada", "id": 1 },
+            "labels": [], "assignees": []
+        }),
+    ));
+    // The list hears of the write, sheet or no sheet, and reads its first page again.
+    served.extend(crate::issues::list_after_creating_13());
+    let (shell, held, cx) = launch_holding_creates(&dirs, &repo, &served, cx);
+    assert_eq!(open_new_issue(&shell, cx), "");
+    cx.simulate_input("Crash on start");
+    cx.run_until_parked();
+    keys(cx, "enter");
+    keys(cx, "ctrl-enter");
+    assert_eq!(held.held.lock().len(), 1, "the request is on its way");
+    let waiting = kept(&key, cx);
+    assert!(
+        matches!(&waiting, Some(Draft::Titled { title, .. }) if title.trim() == "Crash on start"),
+        "the draft stays while GitHub has not answered: {waiting:?}"
+    );
+
+    click("issue-create-cancel", cx);
+    let screen = shell
+        .read_with(cx, |shell, _| {
+            shell
+                .screen_view(lycoris_app::Screen::Issues)
+                .and_then(|view| view.downcast::<lycoris_app::issues::IssuesScreen>().ok())
+        })
+        .expect("the Issues screen was built");
+    assert!(
+        screen.read_with(cx, |screen, _| screen.create_sheet().is_none()),
+        "Cancel closes the sheet"
+    );
+    held.release();
+    cx.run_until_parked();
+    assert!(
+        !held.replay.unused().contains(&format!("POST {create}")),
+        "GitHub made the issue"
+    );
+    assert_eq!(
+        kept(&key, cx),
+        None,
+        "an issue that exists has no draft left"
+    );
+}

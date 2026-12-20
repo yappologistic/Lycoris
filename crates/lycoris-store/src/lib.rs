@@ -5,10 +5,11 @@
 //!   directory, so nothing here ever needs the real home directory.
 //! - [`Settings`]: the typed `settings.toml` ([`load_settings`], [`save_settings`]). Every
 //!   field has a default; unknown keys are kept and reported; bad values fall back to their
-//!   defaults one key at a time; a file that is not TOML is backed up and defaults load.
-//!   Loading never fails, it returns [`SettingsWarning`]s. Saves are atomic and edit the
-//!   user's file in place (`toml_edit`): comments, key order and formatting survive, and
-//!   only changed values are rewritten.
+//!   defaults one key at a time; a file that is not TOML is backed up and defaults load at
+//!   start, while a reload ([`read_settings`]) changes nothing on disk. Loading never fails,
+//!   it returns [`SettingsWarning`]s. Saves are atomic and edit the user's file in place
+//!   (`toml_edit`): comments, key order and formatting survive, and only changed values are
+//!   rewritten.
 //! - [`rotate_log`]: one previous log is kept as `lycoris.log.1`.
 //! - [`DataDb`] (`data/lycoris.sqlite3`): the repository list ([`RepoId`]), the operation
 //!   journal behind undo, queued GitHub writes, unsent composer text ([`DraftRow`]) and
@@ -86,7 +87,9 @@ pub use settings::WorktreeSettings;
 pub use settings::{DateSetting, DensitySetting};
 // `[git] update_from_default`.
 pub use settings::UpdateFromDefault;
-pub use settings_file::{RETIRED_KEYS, SettingsWarning, load_settings, save_settings};
+pub use settings_file::{
+    RETIRED_KEYS, SettingsWarning, load_settings, read_settings, save_settings,
+};
 mod lease;
 pub use lease::Lease;
 pub use lease::{PrimaryLock, take_primary_in};

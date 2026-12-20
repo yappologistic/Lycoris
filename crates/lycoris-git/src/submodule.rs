@@ -4,7 +4,9 @@
 //! git does the work (`git submodule init|update|sync -- <path>`), so `.gitmodules`,
 //! `submodule.<name>.update`, credentials and hooks behave as on the command line. The list
 //! is `git submodule status` (git's own verdict per submodule) joined with the index (the
-//! recorded commit) and `.gitmodules` (name and URL).
+//! recorded commit) and `.gitmodules` (name and URL). A repository the index records
+//! without a `.gitmodules` entry (one added like a file) is listed too, read from its own
+//! folder: git knows no submodule there and would fail the whole list over it.
 //!
 //! # Oplog
 //!
@@ -66,18 +68,38 @@ pub struct Submodule {
 impl Repository {
     /// Every submodule the index records, in git's (path) order. An empty list costs one
     /// read of the index and no subprocess. Blocks.
+    ///
+    /// The index may also record a repository that `.gitmodules` does not declare: one
+    /// inside the working tree that was added like a file, or a submodule whose entry was
+    /// deleted by hand. git has no submodule there (`git submodule status` gives up on the
+    /// whole list at the first such path), so it is listed without name or URL and never
+    /// asked about: its state is read from the repository in that folder, and it is
+    /// [`SubmoduleState::NotInitialized`] when there is none. The declared submodules beside
+    /// it are listed as usual.
     pub fn submodules(&self) -> Result<Vec<Submodule>, GitError> {
         let recorded = self.recorded_submodules()?;
         if recorded.is_empty() {
             return Ok(Vec::new());
         }
-        let status = self
-            .git()
-            .args(["submodule", "status"])
-            .background_read()
-            .run(&Interrupt::new())?
-            .ensure_success()?;
         let declared = self.declared_submodules()?;
+        let is_declared = |path: &BString| declared.iter().any(|entry| entry.path == *path);
+        // Only the declared paths: git fails for all of them at one it has no mapping for.
+        let asked: Vec<&BString> = recorded
+            .iter()
+            .map(|(path, _)| path)
+            .filter(|path| is_declared(path))
+            .collect();
+        let status = if asked.is_empty() {
+            Vec::new()
+        } else {
+            self.literal_git()
+                .args(["submodule", "status", "--"])
+                .args(asked.iter().map(|path| path.to_os_str_lossy()))
+                .background_read()
+                .run(&Interrupt::new())?
+                .ensure_success()?
+                .stdout
+        };
         let mut submodules: Vec<Submodule> = recorded
             .into_iter()
             .map(|(path, recorded)| {
@@ -97,10 +119,52 @@ impl Repository {
                 }
             })
             .collect();
-        for line in status.stdout.lines() {
+        for line in status.lines() {
             apply_status_line(&mut submodules, line);
         }
+        for submodule in &mut submodules {
+            if !is_declared(&submodule.path) {
+                self.read_undeclared(submodule)?;
+            }
+        }
         Ok(submodules)
+    }
+
+    /// Sets the state of `submodule`, a gitlink `.gitmodules` does not declare, from the
+    /// repository in its folder: the commit checked out there against the recorded one. It
+    /// stays [`SubmoduleState::NotInitialized`] when the folder holds no repository of its
+    /// own or that repository has no commit yet, and a conflicted path is
+    /// [`SubmoduleState::Conflicted`] as for a declared submodule.
+    fn read_undeclared(&self, submodule: &mut Submodule) -> Result<(), GitError> {
+        let directory = self.work_dir().join(submodule.path.to_path_lossy());
+        // Without a `.git` of its own, git would answer for this repository instead.
+        if std::fs::symlink_metadata(directory.join(".git")).is_err() {
+            return Ok(());
+        }
+        // That repository's own configuration applies to this run and nobody vouched for
+        // it: no file monitor of its choosing is started (the run reads no index anyway).
+        let output = GitCommand::new(&directory)
+            .env(self.env())
+            .without_fsmonitor()
+            .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+            .background_read()
+            .run(&Interrupt::new())?;
+        let head = output
+            .stdout
+            .trim()
+            .to_str()
+            .ok()
+            .and_then(|hex| hex.parse::<Oid>().ok());
+        let Some(head) = head.filter(|_| output.success()) else {
+            return Ok(());
+        };
+        submodule.checked_out = Some(head);
+        submodule.state = match submodule.recorded {
+            Some(recorded) if recorded == head => SubmoduleState::UpToDate,
+            Some(_) => SubmoduleState::OutOfDate,
+            None => SubmoduleState::Conflicted,
+        };
+        Ok(())
     }
 
     /// Registers the submodule at `path` in the repository's configuration with the URL

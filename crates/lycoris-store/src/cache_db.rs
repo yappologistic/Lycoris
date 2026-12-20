@@ -493,6 +493,27 @@ impl CacheDb {
         })
     }
 
+    /// [`CacheDb::open`], except that a file SQLite reads as damaged or as no database at all
+    /// is moved aside (with its `-wal` and `-shm` files) to `github.sqlite3.bad-<UTC time>`
+    /// and a new, empty cache is started in its place, as
+    /// [`crate::DataDb::open_or_set_aside`] does: the cache is disposable, so a damaged one
+    /// costs only refetching, while keeping it would leave every launch on a session-only
+    /// cache. Returns where the damaged file went. Every other failure is returned as it is
+    /// and leaves the file alone.
+    pub fn open_or_set_aside(paths: &Paths) -> Result<(CacheDb, Option<PathBuf>), StoreError> {
+        match CacheDb::open(paths) {
+            Ok(cache) => Ok((cache, None)),
+            Err(error) if error.is_damaged_database() => {
+                let Some(aside) = crate::data_db::set_aside(&paths.cache_db_file()) else {
+                    return Err(error);
+                };
+                tracing::warn!(%error, aside = %aside.display(), "set the damaged GitHub cache aside");
+                Ok((CacheDb::open(paths)?, Some(aside)))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// The database file.
     pub fn path(&self) -> &Path {
         self.db.path()

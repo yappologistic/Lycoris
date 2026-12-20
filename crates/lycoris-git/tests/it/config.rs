@@ -1,7 +1,10 @@
 //! Configuration reads and writes, with `git config` itself as the oracle, and trusting a
 //! folder.
 
-use lycoris_git::{ConfigScope, GitError, config_get_global, config_set_global, trust_directory};
+use lycoris_git::{
+    ConfigScope, GitError, config_get_global, config_get_global_flag, config_set_global,
+    trust_directory,
+};
 use lycoris_testkit::TestRepo;
 
 use crate::support::{env, open};
@@ -176,4 +179,59 @@ fn trusting_a_folder_adds_it_to_safe_directory() {
             .trim_end(),
         folder.path().to_str().unwrap()
     );
+}
+
+/// A global file that keeps the identity in an included file (a common dotfiles layout): the
+/// global read sees what git uses, so first run and Settings show the identity instead of
+/// empty fields that ask for it again.
+#[test]
+fn a_global_read_follows_the_files_the_global_file_includes() {
+    let repo = TestRepo::new();
+    let env = env(&repo);
+    let identity = repo.home().join("identity.gitconfig");
+    std::fs::write(&identity, "[user]\n\tname = Included Name\n").unwrap();
+    repo.git(&[
+        "config",
+        "--global",
+        "include.path",
+        identity.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        git_get(&repo, Some("--includes"), "user.name"),
+        Some("Included Name".to_owned()),
+        "git uses the included name"
+    );
+
+    assert_eq!(
+        config_get_global("user.name", &env).unwrap(),
+        Some("Included Name".to_owned())
+    );
+}
+
+/// A flag read as git reads it: `gpgsign` with no `=` is on (git signs every commit), while
+/// `gpgsign =` is off; a word such as `rebase = merges` is kept as written.
+#[test]
+fn a_global_flag_with_no_value_reads_as_git_reads_it() {
+    let repo = TestRepo::new();
+    let env = env(&repo);
+    // Written by hand: `git config` cannot write a key with no value.
+    let mut global = std::fs::OpenOptions::new()
+        .append(true)
+        .open(repo.home().join(".gitconfig"))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut global,
+        b"[commit]\n\tgpgsign\n[pull]\n\trebase = merges\n\tff =\n",
+    )
+    .unwrap();
+    let flag = |key: &str| config_get_global_flag(key, &env).unwrap();
+
+    assert_eq!(
+        flag("commit.gpgsign").as_deref(),
+        Some("true"),
+        "a bare key"
+    );
+    assert_eq!(flag("pull.ff").as_deref(), Some("false"), "an empty value");
+    assert_eq!(flag("pull.rebase").as_deref(), Some("merges"));
+    assert_eq!(flag("does.not-exist"), None);
 }

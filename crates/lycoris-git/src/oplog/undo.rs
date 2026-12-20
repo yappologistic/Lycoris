@@ -120,6 +120,25 @@ enum Step {
     BranchConfig(BString, Vec<(BString, BString)>),
     Paths(Vec<(BString, PathState)>),
     Stashes(Vec<StashEntry>),
+    /// Put the merge this merge commit concluded back in progress, once `HEAD` is on its
+    /// first parent again ([`Repository::resume_merge`]).
+    ResumeMerge(Oid),
+    /// End the merge in progress without committing (`git merge --quit`): the merge commit
+    /// is about to be `HEAD` again.
+    EndMerge,
+}
+
+/// What an undo does to git's merge state, besides moving `HEAD` ([`Repository::merge_shift`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MergeShift {
+    /// Nothing.
+    None,
+    /// The undo takes back this merge commit, made by committing a stopped merge: the merge
+    /// is put back in progress.
+    Resume(Oid),
+    /// The undo makes `HEAD` the merge commit that the merge in progress is of: the merge
+    /// ends.
+    End,
 }
 
 /// How a kind's effect on the working tree is reversed.
@@ -186,6 +205,10 @@ impl Repository {
     /// A resolution ([`OpKind::Resolve`], or the undo of one) is undone only while the
     /// operation it was made in is still the one in progress ([`OpRecord::made_in`] equals the
     /// current [`Operation::identity`]); otherwise [`UndoBlocked::OperationEnded`].
+    ///
+    /// The commit that concluded a stopped merge is taken back with the merge in progress
+    /// again, and returning to that commit ends the merge, even though it is "an operation
+    /// in progress" (see `merge_shift`).
     pub fn plan_undo(&self, record: &OpRecord) -> Result<UndoPlan, UndoBlocked> {
         let Some(head_after) = &record.head_after else {
             return Err(UndoBlocked::Unfinished);
@@ -199,7 +222,11 @@ impl Repository {
         if kind == OpKind::Resolve && record.made_in.as_ref() != Some(&operation.identity()) {
             return Err(UndoBlocked::OperationEnded);
         }
-        if operation != Operation::None && !changed_only_paths(record) {
+        let merge_shift = self.merge_shift(record, recipe, &operation)?;
+        if operation != Operation::None
+            && !changed_only_paths(record)
+            && merge_shift != MergeShift::End
+        {
             return Err(UndoBlocked::OperationInProgress);
         }
         if self.head()? != *head_after {
@@ -234,12 +261,18 @@ impl Repository {
             .collect();
         match recipe {
             Recipe::Direct => {
+                if merge_shift == MergeShift::End {
+                    steps.push(Step::EndMerge);
+                }
                 steps.push(Step::Refs(ref_changes));
                 if pointer(head_before) != pointer(head_after) {
                     steps.push(Step::PointHead(head_before.clone()));
                 }
                 if let Some((before, _)) = stashes {
                     steps.push(Step::Stashes(before));
+                }
+                if let MergeShift::Resume(merge) = merge_shift {
+                    steps.push(Step::ResumeMerge(merge));
                 }
             }
             Recipe::Keep => {
@@ -303,6 +336,59 @@ impl Repository {
             steps.push(Step::Paths(paths));
         }
         Ok(UndoPlan { kind, steps })
+    }
+
+    /// What undoing `record` (reversed by `recipe`) does to git's merge state while
+    /// `operation` is in progress.
+    ///
+    /// Only an undo that moves `HEAD` between a merge commit and its first parent without
+    /// touching the index or the files (a direct recipe on the same branch) is concerned:
+    ///
+    /// - Taking back the commit that concluded a stopped merge ([`OpKind::Commit`]) leaves
+    ///   what the merge brought staged, so the merge goes back in progress; otherwise the
+    ///   next commit would have one parent and the merge would silently become a squash.
+    /// - Returning to a merge commit while the merge of exactly its other parents is in
+    ///   progress (the redo of the above, or the undo of an "Undo last commit" that
+    ///   [resumed](Repository::resume_merge) the merge) ends that merge: the commit it waits
+    ///   for is `HEAD` again.
+    fn merge_shift(
+        &self,
+        record: &OpRecord,
+        recipe: Recipe,
+        operation: &Operation,
+    ) -> Result<MergeShift, GitError> {
+        let (before, Some(after)) = (&record.head_before, &record.head_after) else {
+            return Ok(MergeShift::None);
+        };
+        if recipe != Recipe::Direct || pointer(before) != pointer(after) {
+            return Ok(MergeShift::None);
+        }
+        // The undo moves `HEAD` from `from` to `to`.
+        let (Some(from), Some(to)) = (after.oid(), before.oid()) else {
+            return Ok(MergeShift::None);
+        };
+        if from == to {
+            return Ok(MergeShift::None);
+        }
+        Ok(match operation {
+            Operation::None if record.recipe_kind() == OpKind::Commit => {
+                let parents = self.commit(from)?.parents;
+                if parents.len() > 1 && parents.first() == Some(&to) {
+                    MergeShift::Resume(from)
+                } else {
+                    MergeShift::None
+                }
+            }
+            Operation::Merge { heads, .. } => {
+                let parents = self.commit(to)?.parents;
+                if parents.split_first() == Some((&from, heads.as_slice())) {
+                    MergeShift::End
+                } else {
+                    MergeShift::None
+                }
+            }
+            _ => MergeShift::None,
+        })
     }
 
     /// Which of `tips` are **not** reachable from `from`, in one git process however many
@@ -370,6 +456,8 @@ impl Repository {
                 }
                 Step::Paths(states) => self.restore_paths(states)?,
                 Step::Stashes(entries) => self.restore_stash_list(entries)?,
+                Step::ResumeMerge(merge) => self.resume_merge(*merge)?,
+                Step::EndMerge => self.quit_merge()?,
             }
         }
         Ok(())

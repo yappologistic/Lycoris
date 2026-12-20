@@ -1002,3 +1002,199 @@ fn the_question_of_an_operation_that_ended_is_withdrawn_and_the_helper_released(
         cx
     )));
 }
+
+/// A network that drops the request numbered `fail_at` (from 0) without an answer, as a
+/// moment without Wi-Fi does, and serves the others from the replay.
+struct DropsOneRequest {
+    fail_at: usize,
+    sent: Mutex<usize>,
+    replay: Arc<lycoris_github::ReplayTransport>,
+}
+
+impl lycoris_github::Transport for DropsOneRequest {
+    fn send(
+        &self,
+        request: lycoris_github::Request,
+    ) -> futures::future::BoxFuture<'static, Result<lycoris_github::Response, TransportError>> {
+        let number = {
+            let mut sent = self.sent.lock();
+            *sent += 1;
+            *sent - 1
+        };
+        if number == self.fail_at {
+            return Box::pin(async {
+                Err(TransportError::Connect("network is unreachable".into()))
+            });
+        }
+        self.replay.send(request)
+    }
+}
+
+/// The user is on GitHub's page typing the code when one poll cannot reach GitHub: the
+/// sign-in keeps waiting and polls again at the interval, so approving still signs in, rather
+/// than failing and making the user start over with a new code.
+#[gpui::test]
+fn a_poll_that_cannot_reach_github_keeps_the_device_sign_in_waiting(cx: &mut TestAppContext) {
+    let secrets = Arc::new(MemoryStore::new());
+    let replay = replay(device_exchanges("gho_FAKEdevice"));
+    let network = Arc::new(DropsOneRequest {
+        fail_at: 1,
+        sent: Mutex::new(0),
+        replay: replay.clone(),
+    });
+    let (_, session) = session(cx, secrets, network, no_gh());
+    let sign_in = session.update(cx, |session, cx| {
+        session.start_device_sign_in(github(), CLIENT_ID.to_owned(), cx)
+    });
+    cx.run_until_parked();
+    // The first poll fails to connect.
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    sign_in.read_with(cx, |sign_in, _| {
+        assert!(
+            matches!(sign_in.state(), DeviceSignInState::Waiting { .. }),
+            "{:?}",
+            sign_in.state()
+        );
+    });
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+    }
+    sign_in.read_with(cx, |sign_in, _| {
+        assert!(
+            matches!(sign_in.state(), DeviceSignInState::SignedIn(signed_in) if signed_in.account == octocat()),
+            "{:?}",
+            sign_in.state()
+        );
+    });
+    assert_eq!(replay.unused(), Vec::<String>::new());
+}
+
+/// A keyring that reads but no longer writes (its collection locked again and the unlock
+/// prompt dismissed).
+#[derive(Debug)]
+struct ReadOnlyKeyring(MemoryStore);
+
+impl SecretStore for ReadOnlyKeyring {
+    fn get(&self, account: &AccountKey) -> Result<Option<StoredToken>, SecretError> {
+        self.0.get(account)
+    }
+
+    fn set(&self, _: &AccountKey, _: &StoredToken) -> Result<(), SecretError> {
+        Err(SecretError::Dismissed)
+    }
+
+    fn delete(&self, account: &AccountKey) -> Result<bool, SecretError> {
+        self.0.delete(account)
+    }
+
+    fn accounts(&self) -> Result<Vec<AccountKey>, SecretError> {
+        self.0.accounts()
+    }
+}
+
+/// A renewed token pair the keyring would not take: refresh tokens are single-use, so the
+/// pair kept there is spent and the next start will have to sign in again. The renewal still
+/// works for this run, and a banner says so now instead of a surprise "Signed out" later.
+#[gpui::test]
+fn a_renewed_token_the_keyring_would_not_keep_is_said_at_once(cx: &mut TestAppContext) {
+    let inner = MemoryStore::new();
+    let stored = serde_json::json!({
+        "kind": "token",
+        "token": "gho_FAKEold",
+        "client_id": CLIENT_ID,
+        "refresh_token": "ghr_FAKEoldrefreshtoken",
+        "expires_at": chrono::Utc::now() - chrono::TimeDelta::minutes(1),
+    });
+    inner
+        .set(&octocat(), &StoredToken::new(stored.to_string()))
+        .unwrap();
+    let transport = replay(serde_json::json!([
+        {
+            "request": {
+                "method": "POST",
+                "url": "https://github.com/login/oauth/access_token",
+                "form": { "grant_type": "refresh_token", "refresh_token": "ghr_FAKEoldrefreshtoken" }
+            },
+            "response": { "status": 200, "body": {
+                "access_token": "gho_FAKEnew",
+                "expires_in": 28800,
+                "refresh_token": "ghr_FAKEnewrefreshtoken",
+                "refresh_token_expires_in": 15_811_200,
+                "token_type": "bearer",
+                "scope": "repo"
+            } }
+        },
+        rejected_exchange("gho_FAKEold"),
+        viewer_exchange("gho_FAKEnew", "octocat"),
+    ]));
+    let (notices, session) = session(
+        cx,
+        Arc::new(ReadOnlyKeyring(inner)),
+        transport.clone(),
+        no_gh(),
+    );
+    session.update(cx, Session::discover);
+    cx.run_until_parked();
+    session.read_with(cx, |session, _| {
+        let account = session.account(&octocat()).unwrap();
+        assert_eq!(account.status, AccountStatus::Active);
+        assert_eq!(account.token_source, TokenSource::Session);
+    });
+    notices.read_with(cx, |notices, _| {
+        let titles: Vec<_> = notices
+            .notices()
+            .iter()
+            .map(|notice| notice.title.to_string())
+            .collect();
+        assert_eq!(
+            titles,
+            ["The keyring stayed locked. You'll need to sign in again next time"]
+        );
+    });
+    assert_eq!(transport.unused(), Vec::<String>::new());
+}
+
+/// "Add account" while the browser (or `gh`, or the pasted token) is still the account
+/// already signed in answers for that account again: the sign-in says so, so the dialog can
+/// tell the user that nothing was added. Signing in again after a "Signed out", or another
+/// login on the host, is not "already signed in".
+#[gpui::test]
+fn a_sign_in_as_an_account_already_signed_in_says_so(cx: &mut TestAppContext) {
+    let (_, session) = session(
+        cx,
+        Arc::new(MemoryStore::new()),
+        replay(serde_json::json!([
+            viewer_exchange(PASTED, "octocat"),
+            viewer_exchange(PASTED, "octocat"),
+            viewer_exchange(PASTED, "octocat"),
+            viewer_exchange("ghp_FAKEhubot", "hubot"),
+        ])),
+        no_gh(),
+    );
+    let sign_in = |token: &str, cx: &mut TestAppContext| {
+        let task = session.update(cx, |session, cx| {
+            session.sign_in_with_token(github(), Secret::new(token.to_owned()), cx)
+        });
+        cx.run_until_parked();
+        cx.foreground_executor().block_test(task).unwrap()
+    };
+    assert!(!sign_in(PASTED, cx).existing_account, "the first sign-in");
+    assert!(
+        sign_in(PASTED, cx).existing_account,
+        "the same account again"
+    );
+    session.update(cx, |session, cx| {
+        session.report_error(&octocat(), &ApiError::Unauthorized, cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        !sign_in(PASTED, cx).existing_account,
+        "signing in again after being signed out"
+    );
+    assert!(
+        !sign_in("ghp_FAKEhubot", cx).existing_account,
+        "another login on the host"
+    );
+}

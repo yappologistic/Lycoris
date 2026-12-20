@@ -173,6 +173,11 @@ pub struct QueueEntry {
 
 /// The head commit's checks counted by outcome, with the required ones apart: what the merge
 /// box summarises ("1 failing, 4 successful checks").
+///
+/// Only the first 100 checks are read with the pull request. A commit with more has the rest
+/// in [`CheckTally::unread`]: their outcomes are not known here, so the counts by outcome are
+/// then a part of the whole and GitHub's own rollup
+/// ([`PullDetail::checks`](crate::PullDetail)) says how the commit stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CheckTally {
     /// Passed (success, neutral).
@@ -187,12 +192,14 @@ pub struct CheckTally {
     pub required_failing: u32,
     /// Pending checks that branch protection requires.
     pub required_pending: u32,
+    /// Checks GitHub has for the commit beyond the ones read; their outcomes are unknown.
+    pub unread: u32,
 }
 
 impl CheckTally {
-    /// Checks of every outcome.
+    /// Every check GitHub has for the commit: those of each outcome and those not read.
     pub fn total(&self) -> u32 {
-        self.passing + self.failing + self.pending + self.skipped
+        self.passing + self.failing + self.pending + self.skipped + self.unread
     }
 }
 
@@ -374,7 +381,11 @@ struct WireMergeChecks {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WireContexts {
+    /// How many contexts the commit has; absent from bodies cached before it was read.
+    #[serde(default)]
+    total_count: Option<u32>,
     #[serde(default)]
     nodes: Vec<Option<WireContext>>,
 }
@@ -472,7 +483,13 @@ impl WireContext {
 
 fn tally(checks: Option<WireMergeChecks>) -> CheckTally {
     let mut tally = CheckTally::default();
-    let contexts = checks.map_or_else(Vec::new, |checks| checks.contexts.nodes);
+    let (total, contexts) = checks.map_or_else(
+        || (None, Vec::new()),
+        |checks| (checks.contexts.total_count, checks.contexts.nodes),
+    );
+    // Every node read counts as read, also one of a kind not tallied.
+    let read = u32::try_from(contexts.len()).unwrap_or(u32::MAX);
+    tally.unread = total.map_or(0, |total| total.saturating_sub(read));
     for (outcome, required) in contexts.iter().flatten().filter_map(WireContext::outcome) {
         match outcome {
             Outcome::Passing => tally.passing += 1,

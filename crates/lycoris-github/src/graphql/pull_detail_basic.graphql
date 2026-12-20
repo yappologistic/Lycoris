@@ -110,6 +110,7 @@ query PullDetailBasic($owner: String!, $name: String!, $number: Int!) {
       }
       mergeChecks: statusCheckRollup {
         contexts(first: 100) {
+          totalCount
           nodes {
             __typename
             ... on CheckRun { status conclusion isRequired(pullRequestNumber: $number) }

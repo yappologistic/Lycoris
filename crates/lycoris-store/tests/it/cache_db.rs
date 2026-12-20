@@ -548,3 +548,46 @@ fn pruning_issues_follows_the_same_rule() {
         .collect();
     assert_eq!((gone, left), (1, vec![3, 1]));
 }
+
+/// A cache database SQLite cannot read as a database is moved aside with its log and a new
+/// cache starts in its place, so the next launch has a cache on disk again; before, the file
+/// stayed and every launch ran on a session-only cache.
+#[test]
+fn a_damaged_cache_db_is_set_aside_once_and_a_new_one_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::under(root.path());
+    let file = paths.cache_db_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let garbage = vec![b'x'; 8192];
+    std::fs::write(&file, &garbage).unwrap();
+    let mut wal = file.as_os_str().to_owned();
+    wal.push("-wal");
+    std::fs::write(&wal, b"old log").unwrap();
+
+    let (cache, aside) = CacheDb::open_or_set_aside(&paths).unwrap();
+    let aside = aside.expect("the damaged file was set aside");
+    assert_eq!(std::fs::read(&aside).unwrap(), garbage, "kept as it was");
+    let name = aside.file_name().unwrap().to_string_lossy().into_owned();
+    let original = file.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with(&format!("{original}.bad-")), "{name}");
+    assert_ne!(
+        std::fs::read(&wal).ok().as_deref(),
+        Some(&b"old log"[..]),
+        "the old log is never left beside the new database"
+    );
+    assert_eq!(cache.path(), file.as_path());
+    cache
+        .put_response("https://api.github.com/user", &response(0, Some(b"{}")))
+        .unwrap();
+    drop(cache);
+
+    let (again, aside) = CacheDb::open_or_set_aside(&paths).unwrap();
+    assert_eq!(aside, None, "the new cache opens as it is");
+    assert!(
+        again
+            .get_response("https://api.github.com/user")
+            .unwrap()
+            .is_some(),
+        "what was cached in the new database is kept"
+    );
+}

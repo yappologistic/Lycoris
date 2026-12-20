@@ -489,6 +489,57 @@ fn a_comment_goes_out_and_the_composer_clears(cx: &mut TestAppContext) {
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// GitHub answers a comment with a server error (it may have been posted), and fails the
+/// timeline of the read that looks for it too. That read is tried again two seconds later
+/// without a word on screen; until it answers nothing is known, and the text stays held.
+/// Before, the failed read handed the text back at once with no warning, to be sent twice.
+#[gpui::test]
+fn a_comment_without_a_clear_answer_waits_for_a_read_tried_again(cx: &mut TestAppContext) {
+    let mut rest = conversation();
+    rest.push(exchange(
+        json!({ "method": "POST", "url": COMMENTS, "body": { "body": "On it." } }),
+        502,
+        json!({ "message": "Server Error" }),
+    ));
+    // The read that looks for the comment: the header answers, the timeline does not.
+    rest.push(probe_pull());
+    rest.extend(fixture(CONVERSATION, |exchange| {
+        if exchange["request"]["body"]["operationName"] == "PullTimeline" {
+            exchange["response"] =
+                json!({ "status": 502, "body_text": "<html>Bad Gateway</html>" });
+        }
+    }));
+    // Tried again: the conversation as it was, without the comment.
+    let again = conversation();
+    let still_to_come = again.len();
+    rest.extend(again);
+    let (app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    write_comment(&app, "On it.", cx);
+    click("composer-comment", cx);
+    assert_eq!(
+        transport.unused().len(),
+        still_to_come,
+        "the read failed once; the next try is still to come"
+    );
+    assert_eq!(
+        composer_text(&app, cx),
+        "",
+        "nothing is known yet: the text stays held"
+    );
+
+    cx.executor()
+        .advance_clock(lycoris_state::UNAVAILABLE_RETRIES[0]);
+    cx.run_until_parked();
+    assert_eq!(transport.unused(), Vec::<String>::new(), "read again");
+    assert_eq!(
+        composer_text(&app, cx),
+        "On it.",
+        "a read that answered does not show it: the text comes back"
+    );
+    assert_eq!(writes(&transport).len(), 1, "sent once");
+}
+
 #[gpui::test]
 fn close_with_comment_comments_first_then_closes(cx: &mut TestAppContext) {
     let mut rest = conversation();

@@ -83,6 +83,8 @@ mod support;
 #[cfg(test)]
 mod sync;
 #[cfg(test)]
+mod sync_and_history_edges;
+#[cfg(test)]
 mod tag;
 // Discarding in and around submodules.
 #[cfg(test)]

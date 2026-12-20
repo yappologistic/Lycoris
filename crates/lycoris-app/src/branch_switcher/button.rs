@@ -123,6 +123,9 @@ impl Render for SwitcherButton {
             .items_center()
             .gap_1p5()
             .h(metrics::CONTROL_HEIGHT)
+            // The title bar's sides never shrink below their content: a long branch name
+            // ends in an ellipsis here instead of pushing the controls out of the window.
+            .max_w(metrics::BRANCH_BUTTON_MAX_WIDTH)
             .px_2()
             .rounded(metrics::RADIUS_MD)
             .type_style(theme.typography.md_medium())
@@ -144,6 +147,7 @@ impl Render for SwitcherButton {
             )
             .child(
                 div()
+                    .min_w_0()
                     .truncate()
                     // A detached HEAD is named by its SHA, which is code.
                     .when(matches!(snapshot.head, Head::Detached { .. }), |label| {

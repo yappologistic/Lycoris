@@ -12,10 +12,11 @@
 //! with Lycoris's own OAuth App unless `settings.toml` names another client ID, and for a
 //! server only when `settings.toml` configures a client ID for it.
 //!
-//! On success the dialog closes, unless there is something to read first: classic scopes
-//! the token lacks (with what breaks without each), a fine-grained token's limits, or no
-//! Secret Service (the sign-in then lasts until Lycoris quits). Failures show under the method
-//! that failed, in plain words.
+//! On success the dialog closes, unless there is something to read first: the account was
+//! already signed in (nothing was added: the browser, `gh` or the token was that account),
+//! classic scopes the token lacks (with what breaks without each), a fine-grained token's
+//! limits, or no Secret Service (the sign-in then lasts until Lycoris quits). Failures show
+//! under the method that failed, in plain words.
 
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
@@ -248,6 +249,12 @@ impl SignInDialog {
             Stage::Done(signed_in) => Some(signed_in),
             Stage::Choose { .. } | Stage::Device(_) => None,
         }
+    }
+
+    /// What the Done stage tells the user about the sign-in, one line each; empty on the
+    /// other stages.
+    pub fn notes(&self) -> Vec<SharedString> {
+        self.signed_in().map_or_else(Vec::new, notes)
     }
 
     /// Signs in with the GitHub CLI's session.
@@ -702,11 +709,23 @@ fn display_url(url: &str) -> &str {
 
 /// What the user should know about a sign-in before the dialog closes.
 fn notes(signed_in: &SignedIn) -> Vec<SharedString> {
-    let mut notes: Vec<SharedString> = signed_in
-        .missing_scopes
-        .iter()
-        .map(|(scope, breaks)| format!("The token lacks {scope}: {breaks}.").into())
-        .collect();
+    let mut notes: Vec<SharedString> = Vec::new();
+    if signed_in.existing_account {
+        let (host, login) = (&signed_in.account.host, &signed_in.account.login);
+        notes.push(
+            format!(
+                "{login} was already signed in, so no account was added. To add another, switch \
+                 accounts on {host} in your browser (or sign out there) and sign in again."
+            )
+            .into(),
+        );
+    }
+    notes.extend(
+        signed_in
+            .missing_scopes
+            .iter()
+            .map(|(scope, breaks)| format!("The token lacks {scope}: {breaks}.").into()),
+    );
     if signed_in.fine_grained {
         notes.push(
             "This is a fine-grained token: repositories and pull requests work, notifications don't."

@@ -246,17 +246,22 @@ pub(crate) fn read_last_commit(
     })
 }
 
-/// Undoes `last`: a soft reset to its parent, so its changes stay staged; a root
-/// commit's branch becomes unborn again with the index as it was
-/// (`Repository::uncommit_root`). Recorded for undo, so Ctrl+Z makes the commit again.
+/// Undoes `last`: a soft reset to its parent, so its changes stay staged
+/// (`Repository::uncommit`). A merge commit's merge is in progress again afterwards, so
+/// committing once more makes the merge again rather than a one-parent commit of everything
+/// it brought; and when `HEAD` is no longer `last` (a commit made since the snapshot was
+/// read) the undo is refused instead of taking that commit back as well. A root commit's
+/// branch becomes unborn again with the index as it was (`Repository::uncommit_root`).
+/// Recorded for undo, so Ctrl+Z makes the commit again.
 pub(crate) fn undo_commit(
     model: &Entity<RepositoryModel>,
     last: &LastCommit,
     cx: &mut App,
 ) -> Pending<()> {
     let job: Job<(), GitError> = if let Some(parent) = last.parent {
+        let oid = last.oid;
         Job::local("Undoing the last commit", move |job| {
-            job.repository().reset(parent, ResetMode::Soft)
+            job.repository().uncommit(oid)
         })
         .destructive(OpKind::Reset, CaptureScope::reset(parent, ResetMode::Soft))
     } else {

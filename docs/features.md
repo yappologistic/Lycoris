@@ -174,6 +174,9 @@ For each file you get a diff that shows the conflict markers, one-click choices 
 The built-in conflict editor (`Enter` on a conflicted file) resolves a file block by block: the current side, the incoming side, both, or your own edit, with the base on request.
 
 While an operation is in progress, commands that would tangle with it say so instead of running: switching branches and "Undo last commit" ask you to finish or abort it first, and during a merge "Discard all changes" points to aborting the merge, since discarding everything would record the other branch as merged without its changes.
+"Amend last commit" is unavailable while a merge, a stopped cherry-pick or revert, or a rebase stopped on conflicts still waits for its commit: the commit below it is not the one you mean to amend. At a rebase's `edit` stop it works as usual. An amend replaces only the commit whose message the composer loaded when Amend was turned on: if another commit was made since (in a terminal, for instance), nothing is amended and a notice says to turn Amend off and on again.
+
+Undoing a merge commit ("Undo last commit", or `Ctrl+Z` after the commit that concluded a merge) puts the merge back in progress with its result staged, so committing again makes the merge again and Abort drops it.
 
 ## Stashes
 

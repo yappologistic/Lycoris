@@ -35,6 +35,18 @@ pub enum Operation {
         /// writes `rebase-merge/interactive` for every rebase, so git itself cannot tell a
         /// plain rebase from `rebase -i` once it has stopped.
         stopped_at: Option<Oid>,
+        /// Whether the step it stopped at still has its commit to make: a pick stopped on
+        /// conflicts, resolved or not, until the resolution is committed (by continuing, or
+        /// by hand). `false` at an `edit`, `break` or failed `exec` stop, where `HEAD` is a
+        /// commit of the rebase itself.
+        ///
+        /// While it is `true`, `HEAD` is still the commit the step is applied onto, so
+        /// `git commit --amend` would fold the step into that commit (the previous pick, or
+        /// the commit rebased onto) without a word from git. It is git's own test for "you
+        /// are currently rebasing" against "editing a commit": the prepared message
+        /// (`MERGE_MSG`) exists. The apply backend (`git rebase --apply`) has no `edit` stop,
+        /// so it is always `true` there.
+        awaits_commit: bool,
     },
     /// A cherry-pick stopped on a conflict.
     CherryPick {
@@ -138,9 +150,19 @@ impl Repository {
             InProgress::Rebase | InProgress::RebaseInteractive | InProgress::ApplyMailboxRebase => {
                 let apply = git_dir.join("rebase-apply");
                 if apply.is_dir() {
-                    rebase(&apply, RebaseFiles::APPLY)?
+                    rebase(&apply, RebaseFiles::APPLY, true)?
                 } else {
-                    rebase(&git_dir.join("rebase-merge"), RebaseFiles::MERGE)?
+                    let prepared = git_dir.join("MERGE_MSG");
+                    let awaits_commit =
+                        prepared.try_exists().map_err(|source| GitError::ReadFile {
+                            path: prepared,
+                            source,
+                        })?;
+                    rebase(
+                        &git_dir.join("rebase-merge"),
+                        RebaseFiles::MERGE,
+                        awaits_commit,
+                    )?
                 }
             }
             InProgress::ApplyMailbox => Operation::ApplyMailbox,
@@ -215,7 +237,9 @@ impl RebaseFiles {
     };
 }
 
-fn rebase(dir: &Path, files: RebaseFiles) -> Result<Operation, GitError> {
+/// Reads a stopped rebase from its state directory `dir`; `awaits_commit` is
+/// [`Operation::Rebase::awaits_commit`], which the files of `dir` do not tell.
+fn rebase(dir: &Path, files: RebaseFiles, awaits_commit: bool) -> Result<Operation, GitError> {
     let number = |name: &str| -> Result<usize, GitError> {
         Ok(read_optional(&dir.join(name))?
             .and_then(|text| text.trim().to_str().ok()?.parse().ok())
@@ -234,6 +258,7 @@ fn rebase(dir: &Path, files: RebaseFiles) -> Result<Operation, GitError> {
         head_name,
         onto: read_oids(&dir.join("onto"))?.into_iter().next(),
         stopped_at: read_oids(&dir.join("stopped-sha"))?.into_iter().next(),
+        awaits_commit,
     })
 }
 

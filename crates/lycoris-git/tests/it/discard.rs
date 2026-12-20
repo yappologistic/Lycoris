@@ -213,3 +213,35 @@ fn discarding_a_path_without_changes_leaves_it_alone() {
         assert!(outside.exists(), "a file outside the working tree is kept");
     }
 }
+
+/// A file added with `git add -N` (intent-to-add) is new in the working tree and holds
+/// nothing in the index. Discarding its unstaged changes removes it, placeholder included;
+/// `git restore --worktree` would instead leave an emptied file behind, still listed as new.
+#[test]
+fn discarding_the_unstaged_changes_of_an_intent_to_add_file_removes_it() {
+    use lycoris_git::{CaptureScope, OpKind};
+
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    repo.write("new.txt", "work in progress\n");
+    repo.git(&["add", "--intent-to-add", "new.txt"]);
+    assert_eq!(repo.git(&["status", "--porcelain"]), " A new.txt\n");
+
+    let engine = open(&repo);
+    let what = Discard::Unstaged(paths(&["new.txt"]));
+    let mut record = engine
+        .capture(OpKind::Discard, &CaptureScope::discard(&what))
+        .unwrap();
+    engine.discard(&what).unwrap();
+    engine.finish_capture(&mut record).unwrap();
+    assert!(
+        !repo.path().join("new.txt").exists(),
+        "the file is removed, not left empty: {:?}",
+        std::fs::read_to_string(repo.path().join("new.txt"))
+    );
+    assert_eq!(repo.git(&["status", "--porcelain"]), "", "no row is left");
+
+    // Undo brings the content back.
+    let plan = engine.plan_undo(&record).unwrap();
+    engine.run_undo(&plan).unwrap();
+    assert_eq!(repo.read("new.txt"), b"work in progress\n");
+}

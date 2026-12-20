@@ -222,6 +222,7 @@ fn the_merge_facts_decode_with_the_pull_request_and_old_bodies_read_as_unknown()
             skipped: 1,
             required_failing: 1,
             required_pending: 1,
+            unread: 0,
         }
     );
     assert_eq!(
@@ -310,4 +311,33 @@ fn suggested_reviewers_code_owners_and_deployments_come_with_the_pull_request() 
             .iter()
             .all(|reviewer| !reviewer.code_owner)
     );
+}
+
+/// A head commit with more checks than one page holds: the tally says how many were not read,
+/// so nothing downstream takes the first hundred for all of them.
+#[test]
+fn checks_past_the_first_page_are_counted_as_not_read() {
+    use lycoris_github::{Conversation, FromBody as _};
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/merge_pull_detail.json")).unwrap();
+    let data = |index: usize| fixture["exchanges"][index]["response"]["body"]["data"].clone();
+    let mut pull = data(0);
+    let passed = serde_json::json!({
+        "__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS",
+        "isRequired": false
+    });
+    pull["repository"]["pullRequest"]["mergeChecks"] = serde_json::json!({
+        "contexts": { "totalCount": 130, "nodes": vec![passed; 100] }
+    });
+    let body = serde_json::json!({ "pull": pull, "timeline": [data(1)] });
+    let checks = Conversation::from_body(body.to_string().as_bytes())
+        .unwrap()
+        .pull
+        .merge
+        .checks;
+    assert_eq!(
+        (checks.passing, checks.failing, checks.pending),
+        (100, 0, 0)
+    );
+    assert_eq!(checks.total(), 130, "every check GitHub has");
 }

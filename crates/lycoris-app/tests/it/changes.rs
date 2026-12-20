@@ -524,6 +524,36 @@ fn amend_prefills_the_message_and_keeps_the_author(cx: &mut TestAppContext) {
     assert_eq!(repo.git(&["show", "HEAD:a.txt"]), "three\n");
 }
 
+/// Amend loads the last commit's message when it is ticked. A commit made after that (in a
+/// terminal, say) is a different commit: amending must not give it the older message and
+/// the staged changes.
+#[gpui::test]
+fn amend_never_replaces_a_commit_made_after_its_message_was_loaded(cx: &mut TestAppContext) {
+    let (app, cx) = open(
+        "write a.txt one\nwrite b.txt one\ncommit initial\nwrite a.txt two\ncommit Second\n\
+         write a.txt three\nwrite b.txt two",
+        cx,
+    );
+    let repo = app.repo();
+    dispatch(cx, "changes::StageAll");
+    dispatch(cx, "changes::AmendLastCommit");
+    // Made outside while Amend is ticked; only `b.txt` goes into it.
+    repo.git(&["commit", "-q", "-m", "Third, made outside", "b.txt"]);
+    let third = repo.rev_parse("HEAD");
+    keys(cx, "ctrl-enter");
+    assert_eq!(
+        repo.rev_parse("HEAD"),
+        third,
+        "the commit made outside is still the last one, untouched"
+    );
+    assert_eq!(head_message(repo), "Third, made outside\n\n");
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-only"]).trim(),
+        "a.txt",
+        "what was staged for the amend still waits"
+    );
+}
+
 #[gpui::test]
 fn co_authors_from_history_become_trailers(cx: &mut TestAppContext) {
     let (app, cx) = open(
@@ -631,6 +661,65 @@ fn undo_last_commit_resets_softly_and_restores_the_message(cx: &mut TestAppConte
     // The message is back in the composer: committing again reproduces it.
     keys(cx, "ctrl-enter");
     assert_eq!(head_message(repo), "Second\n\nBody\n\n");
+}
+
+/// Taking a merge commit back leaves everything it merged staged. With no merge in progress
+/// the next commit would have one parent (the merge silently becomes a squash), so the merge
+/// is put back: committing again makes the merge commit again.
+#[gpui::test]
+fn undo_last_commit_on_a_merge_commit_puts_the_merge_back_in_progress(cx: &mut TestAppContext) {
+    let (app, cx) = open(
+        "write a.txt base\ncommit first\nswitch -c feature\nwrite f.txt feature\n\
+         commit feature work\nswitch main\nwrite m.txt main\ncommit main work\n\
+         git merge -q --no-ff --no-edit feature",
+        cx,
+    );
+    let repo = app.repo();
+    let (main, feature) = (repo.rev_parse("HEAD^1"), repo.rev_parse("HEAD^2"));
+    dispatch(cx, "changes::UndoLastCommit");
+    assert_eq!(repo.rev_parse("HEAD"), main);
+    assert_eq!(
+        xy(repo, "f.txt"),
+        "A.",
+        "what the merge brought stays staged"
+    );
+    assert!(
+        repo.path().join(".git/MERGE_HEAD").exists(),
+        "the merge is in progress again"
+    );
+    // The message is back in the composer: committing again is the merge, with both parents.
+    keys(cx, "ctrl-enter");
+    assert_eq!(
+        repo.git(&["rev-parse", "HEAD^1", "HEAD^2"]),
+        format!("{main}\n{feature}\n")
+    );
+    assert!(!repo.path().join(".git/MERGE_HEAD").exists());
+}
+
+/// A commit made since the app last read the repository (in a terminal, a moment ago) is not
+/// the one "Undo last commit" was asked about. Resetting to the parent of the commit the app
+/// still shows would take both back; the commit below the new one must survive.
+#[gpui::test]
+fn undo_last_commit_never_takes_back_a_commit_below_one_made_since(cx: &mut TestAppContext) {
+    let (app, cx) = open(
+        "write a.txt one\ncommit initial\nwrite a.txt two\ncommit second",
+        cx,
+    );
+    let repo = app.repo();
+    let second = repo.rev_parse("HEAD");
+    // Made outside; the app has not read the repository again.
+    repo.write("b.txt", "outside\n");
+    repo.git(&["add", "b.txt"]);
+    repo.git(&["commit", "-q", "-m", "third, made outside"]);
+    dispatch(cx, "changes::UndoLastCommit");
+    assert_eq!(
+        repo.git_output(&["merge-base", "--is-ancestor", &second, "HEAD"])
+            .status
+            .code(),
+        Some(0),
+        "`second` is still in the branch: HEAD is {}",
+        repo.git(&["log", "-1", "--format=%s"])
+    );
 }
 
 #[gpui::test]

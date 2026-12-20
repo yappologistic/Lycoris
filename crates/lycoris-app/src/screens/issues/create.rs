@@ -20,7 +20,9 @@
 //! - **Draft**: the title and body typed are kept per repository in the
 //!   [`DraftStore`](lycoris_state::DraftStore) and fill the sheet again when it reopens, also
 //!   after a restart, in its first frame (the body wins over the first template's). A sheet
-//!   still showing only its template keeps nothing. Creating the issue clears the draft.
+//!   still showing only its template keeps nothing. Creating the issue clears the draft, also
+//!   when the sheet was cancelled while the request was on its way: the write queue still
+//!   sends it.
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -619,19 +621,33 @@ impl IssueCreateView {
         let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
         let write = NewWrite::new(account, "Open an issue", issue.write(&repo));
         let writes = state.github.writes.clone();
+        let drafts = state.drafts.clone();
+        let draft = self.draft.clone();
         let submitted = writes.update(cx, |writes, cx| writes.submit(write, cx));
+        // The write goes on in the queue when the sheet is cancelled meanwhile, so the answer
+        // is awaited apart from the sheet: an issue GitHub made has no draft left, sheet or no
+        // sheet. Left behind, the next "New issue" would offer the same issue a second time.
+        let (answer, answered) = futures::channel::oneshot::channel();
+        cx.spawn(async move |_, cx| {
+            let result = submitted
+                .result
+                .await
+                .map(|body| CreatedIssue::from_response(&body));
+            if let (Ok(Ok(_)), Some(key)) = (&result, &draft) {
+                cx.update(|cx| drafts.update(cx, |store, cx| store.clear(key, cx)));
+            }
+            // Nobody listens once the sheet is gone.
+            let _ = answer.send(result);
+        })
+        .detach();
         self.sending = Some(cx.spawn(async move |this, cx| {
-            let result = submitted.result.await;
+            let Ok(result) = answered.await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 this.sending = None;
-                match result.map(|body| CreatedIssue::from_response(&body)) {
-                    Ok(Ok(created)) => {
-                        if let Some(key) = &this.draft {
-                            let store = AppState::global(cx).drafts.clone();
-                            store.update(cx, |store, cx| store.clear(key, cx));
-                        }
-                        cx.emit(CreateEvent::Created(created.number));
-                    }
+                match result {
+                    Ok(Ok(created)) => cx.emit(CreateEvent::Created(created.number)),
                     Ok(Err(error)) => this.error = Some(error.to_string().into()),
                     Err(error) => this.error = Some(create_error(&error)),
                 }

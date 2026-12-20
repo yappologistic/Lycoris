@@ -13,7 +13,10 @@
 //!    towards white, as the design does.
 //! 3. **Accent and state tints** (selection, success chip, diff lines, conflict blocks,
 //!    find matches) are the theme's hue laid over its editor background at fixed strengths,
-//!    the way the editor themes themselves draw diffs: an alpha overlay.
+//!    the way the editor themes themselves draw diffs: an alpha overlay. A tint too strong
+//!    for the theme's own text is weakened; a changed line and the other find matches then
+//!    keep their design share of the changed word and the current match drawn on them, so
+//!    the two never weaken into one colour (`tint_pair`).
 //! 4. **Text and marks** are the palette's, checked against every fill they are drawn on.
 //!    A colour below its floor (4.5:1 for text, 3.5:1 for syntax on highlights, 3:1 for
 //!    focus rings, control outlines and graph lanes) is moved along its own hue and
@@ -300,6 +303,16 @@ impl Deriver {
         let tint = |hue: Hsla, strength: (f32, f32), this: &Self| {
             tint_under(sheet, hue, this.pick(strength), &readers, TEXT)
         };
+        // A mark inside a fill of its own hue: `(fill, mark)`, never one colour (`tint_pair`).
+        let pair = |hue: Hsla, weak: (f32, f32), strong: (f32, f32), this: &Self| {
+            tint_pair(
+                sheet,
+                hue,
+                (this.pick(weak), this.pick(strong)),
+                &readers,
+                TEXT,
+            )
+        };
         // Both diff palettes' fills: text is checked against both, so switching to the
         // colour-blind palette changes diff and state colours only.
         // Gutters carry line numbers in secondary text.
@@ -314,13 +327,15 @@ impl Deriver {
             )
         };
         let diff_set = |add: Hsla, del: Hsla, this: &Self| {
+            let (add_line, add_word) = pair(add, tints::DIFF_LINE, tints::DIFF_WORD, this);
+            let (del_line, del_word) = pair(del, tints::DIFF_LINE, tints::DIFF_WORD, this);
             [
-                tint(add, tints::DIFF_LINE, this),
+                add_line,
                 gutter(add, this),
-                tint(add, tints::DIFF_WORD, this),
-                tint(del, tints::DIFF_LINE, this),
+                add_word,
+                del_line,
                 gutter(del, this),
-                tint(del, tints::DIFF_WORD, this),
+                del_word,
             ]
         };
         let red_green = diff_set(hex(p.green), hex(p.red), &self);
@@ -360,8 +375,8 @@ impl Deriver {
         let warning_subtle = tint(hex(p.yellow), tints::STATE_SUBTLE, &self);
         let merged_subtle = tint(hex(p.purple), tints::STATE_SUBTLE, &self);
         let diff_hunk_bg = tint(hex(p.blue), tints::HUNK, &self);
-        let find_match = tint(hex(p.yellow), tints::FIND, &self);
-        let find_match_current = tint(hex(p.yellow), tints::FIND_CURRENT, &self);
+        let (find_match, find_match_current) =
+            pair(hex(p.yellow), tints::FIND, tints::FIND_CURRENT, &self);
         let conflict_ours_bg = tint(hex(p.blue), tints::CONFLICT_OURS, &self);
         let conflict_theirs_bg = tint(hex(p.yellow), tints::CONFLICT_THEIRS, &self);
         let diff_empty = mix(sheet, desk, 0.4);
@@ -766,6 +781,36 @@ fn step_either(base: Hsla, preferred: Hsla, fallback: Hsla, ratio: f32) -> Hsla 
 /// `mix(base, hue, strength)`, weakened as little as needed for every one of `readers` to keep
 /// `floor` on it.
 fn tint_under(base: Hsla, hue: Hsla, strength: f32, readers: &[Hsla], floor: f32) -> Hsla {
+    mix(
+        base,
+        hue,
+        readable_amount(base, hue, strength, readers, floor),
+    )
+}
+
+/// Two overlays of one hue where the stronger marks a part of the weaker (a changed word in
+/// its changed line, the current find match among the matches), as `(weak, strong)`.
+///
+/// The stronger is weakened as [`tint_under`] weakens it; the weaker then keeps its design
+/// share of what the stronger got (`weak / strong` of it). Weakening each alone would cap
+/// both at the same strength in a theme whose text leaves little room (Solarized), and the
+/// mark would vanish into the fill around it.
+fn tint_pair(
+    base: Hsla,
+    hue: Hsla,
+    (weak, strong): (f32, f32),
+    readers: &[Hsla],
+    floor: f32,
+) -> (Hsla, Hsla) {
+    let strong_amount = readable_amount(base, hue, strong, readers, floor);
+    let share = if strong > 0. { weak / strong } else { 1. };
+    let weak_amount = readable_amount(base, hue, weak.min(strong_amount * share), readers, floor);
+    (mix(base, hue, weak_amount), mix(base, hue, strong_amount))
+}
+
+/// The share of `hue` in [`tint_under`]'s mix: `strength`, or less, as little as needed for
+/// every one of `readers` to keep `floor` on it.
+fn readable_amount(base: Hsla, hue: Hsla, strength: f32, readers: &[Hsla], floor: f32) -> f32 {
     let passes = |amount: f32| {
         let fill = mix(base, hue, amount);
         readers
@@ -773,7 +818,7 @@ fn tint_under(base: Hsla, hue: Hsla, strength: f32, readers: &[Hsla], floor: f32
             .all(|&reader| contrast_ratio(reader, fill) >= floor)
     };
     if passes(strength) {
-        return mix(base, hue, strength);
+        return strength;
     }
     let (mut low, mut high) = (0_f32, strength);
     for _ in 0..24 {
@@ -784,7 +829,7 @@ fn tint_under(base: Hsla, hue: Hsla, strength: f32, readers: &[Hsla], floor: f32
             high = middle;
         }
     }
-    mix(base, hue, low)
+    low
 }
 
 /// Whether two colours are the same 8-bit sRGB colour: a move smaller than one step of
