@@ -86,6 +86,9 @@ pub(crate) fn git(dir: &Path, home: Home<'_>, time: u64, ceiling: Option<&Path>)
     let date = format!("@{time} +0000");
     command
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // NOSYSTEM skips the system file for ordinary reads, but `git config --system` still
+        // reads it; pointing it at /dev/null keeps a machine's /etc/gitconfig out entirely.
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_AUTHOR_NAME", NAME)
         .env("GIT_AUTHOR_EMAIL", EMAIL)
         .env("GIT_AUTHOR_DATE", &date)

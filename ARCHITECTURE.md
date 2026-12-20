@@ -214,7 +214,7 @@ Key screens are also rendered at the minimum window size and at 1280, 1920 and 2
 A request-budget test replays a simulated hour over every GitHub screen and fails if the app asks GitHub for more than its schedule allows.
 Scenario suites replay whole working sessions, alone and with several people sharing a remote.
 `cargo xtask bench` measures the performance budgets against generated large repositories.
-Everything runs locally: the project has no hosted CI.
+CI runs the tests on every pull request; the screenshot tests skip there, since they need a GPU, and run on the contributor's machine.
 [docs/development.md](docs/development.md#the-checks) lists the checks and their commands.
 
 ## Glossary

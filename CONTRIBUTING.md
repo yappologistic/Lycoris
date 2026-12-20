@@ -98,8 +98,9 @@ Without a GPU adapter the screenshot tests print `SKIPPED: no GPU adapter` and p
 
 ## Before sending a change
 
-Testing is local only: the project has no hosted CI, so nothing checks a change after you send it.
-All of these must pass on your machine, with zero warnings:
+CI runs these checks on every pull request, except the screenshot tests, which need a GPU ([docs/development.md](docs/development.md#ci-and-test-isolation)).
+It does not replace your own runs or your evidence.
+All of these must pass on your machine, with zero warnings, before you send the change:
 
 1. `cargo fmt --all --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
@@ -129,10 +130,13 @@ Nobody pushes to `main` directly.
    A section that does not apply says why in a few words; it is never deleted.
 4. **Agree to the [CLA](#the-cla).**
    The CLA Assistant check on the pull request shows whether your agreement is recorded.
-5. **Review.**
+5. **CI.**
+   The CI checks run on the pull request; a run from an outside contributor's fork waits until the maintainer approves it.
+   A pull request whose checks fail is not merged.
+6. **Review.**
    The maintainer reviews every pull request and may ask for changes, re-run anything and reject what cannot be verified.
    Push follow-up commits to the same branch; do not force-push over a review in progress.
-6. **Merge.**
+7. **Merge.**
    Pull requests are squash-merged: the pull request's title becomes the commit summary, so write it as a [commit message](#commit-messages).
 
 A pull request that follows every rule can still be declined: because it does not fit the project, or because it costs more to review and maintain than it gives.
@@ -258,7 +262,7 @@ A change the maintainer cannot verify is rejected, however good it looks.
 - **Threading.** Never block the UI thread. Engine calls go to background tasks; never call `std::thread::sleep`.
 - **Dependencies.** Declare every dependency once in the root `Cargo.toml` under `[workspace.dependencies]`, with a comment saying why, and use `foo.workspace = true` in crates. Prefer crates that are already in the dependency tree. A dependency's license must be on the allowlist in [`xtask/src/licenses.rs`](xtask/src/licenses.rs), which also names the few crates allowed as exceptions; every license on it is compatible with the project's GPL, and `cargo xtask licenses --check` enforces it.
 - **Design.** Colours, type styles and sizes come from `lycoris-theme`. Controls are told apart by fill, not outlines: strokes are for the focus ring, errors, raised surfaces such as menus and dialogs, and dividers. Components in `lycoris-ui` take plain data, never domain types. A region's loading, empty or error state goes through `lycoris_ui::Placeholder`, centred where the content will be (skeleton rows stand in the content's own column instead); a test fails on a hand-made one.
-- **Tests.** Test behaviour at crate boundaries. Every bug fix comes with a test that fails without the fix, and an assertion must be able to fail: one that only repeats the implementation, or checks nothing that matters, is not a test. Never disable or `#[ignore]` a test, or relax a lint, without a reason stated in the code and in the pull request. Use real temporary repositories with git as the oracle, recorded HTTP for GitHub (each fixture names the GitHub documentation page it follows; compare request bodies as parsed JSON, since key order can differ between builds), and GPUI's test context for views; application tests drive the real window through `TestApp` and press keys rather than calling handlers. A test that needs an outside tool gets it from `lycoris_testkit::ToolPath`, a `PATH` with a stand-in `git-lfs` or with none, so Git LFS tests never need the real tool; a large file in a test is a sparse file (`set_len`), never written out. Tests never touch the network, your git config or your home directory. Replay is strict: a request the recording does not answer, or a recorded answer nobody asked for, fails the test unless it opts out with a reason ([docs/development.md](docs/development.md#testing-is-local-only)).
+- **Tests.** Test behaviour at crate boundaries. Every bug fix comes with a test that fails without the fix, and an assertion must be able to fail: one that only repeats the implementation, or checks nothing that matters, is not a test. Never disable or `#[ignore]` a test, or relax a lint, without a reason stated in the code and in the pull request. Use real temporary repositories with git as the oracle, recorded HTTP for GitHub (each fixture names the GitHub documentation page it follows; compare request bodies as parsed JSON, since key order can differ between builds), and GPUI's test context for views; application tests drive the real window through `TestApp` and press keys rather than calling handlers. A test that needs an outside tool gets it from `lycoris_testkit::ToolPath`, a `PATH` with a stand-in `git-lfs` or with none, so Git LFS tests never need the real tool; a large file in a test is a sparse file (`set_len`), never written out. Tests never touch the network, your git config or your home directory. Replay is strict: a request the recording does not answer, or a recorded answer nobody asked for, fails the test unless it opts out with a reason ([docs/development.md](docs/development.md#ci-and-test-isolation)).
 - **Fixtures.** Recorded responses and test data hold no secrets, tokens or real personal data: scrub names, emails, addresses and account details from a recording before it is committed.
 - **Writing.** Describe Lycoris's behaviour on its own terms rather than by comparison with other products. In Markdown, write one sentence per line.
 - **User documentation.** The pages in [docs/](docs/) describe what exists. A change to a default key binding updates [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md); a change to a setting, [docs/configuration.md](docs/configuration.md); a change to the command line, [docs/command-line.md](docs/command-line.md).

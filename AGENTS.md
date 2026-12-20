@@ -44,8 +44,9 @@ cargo xtask licenses --check                             # license policy, when 
   If you have no GPU, say so in the pull request; never report these tests as passed.
 - Tests never use the network, the user's git configuration or their home folder.
   Never start the app on the user's display, and never run `cargo xtask install` into their real home.
-- There is no hosted CI.
-  Nothing checks your change after it is pushed, so what you run locally is the only gate.
+- CI runs the gate on every pull request, but it has no GPU, so it cannot run the screenshot tests.
+  It is a second check: run the gate yourself before the pull request and paste your own output.
+  A green CI run is not a reproduction, and not a test failing on the base commit and passing with the change.
 
 ## Quality bar
 
