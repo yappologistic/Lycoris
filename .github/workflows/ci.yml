@@ -161,8 +161,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # `--profile ci` (.config/nextest.toml): every core, and no fail-fast, so one run shows
-      # every failure. The GPU tests still run one at a time.
+      # `--profile ci` (.config/nextest.toml): no fail-fast, so one run shows every failure.
+      # Two test processes at a time, as locally: the timing tests' budgets assume that load.
       - run: cargo nextest run --workspace --locked --profile ci
       - run: cargo test --workspace --doc --locked
       - name: Disk usage

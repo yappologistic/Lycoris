@@ -1,5 +1,6 @@
 [profile.default]
-# Two test processes at a time, so a run leaves a laptop usable; `--profile ci` uses every core.
+# Two test processes at a time, so a run leaves a laptop usable. The timing tests' budgets
+# ("within 50 ms") are set for this load, so CI runs the same number.
 test-threads = 2
 slow-timeout = { period = "30s", terminate-after = 4 }
 retries = 0
@@ -20,5 +21,5 @@ filter = 'test(=t3code_media::survey_t3code_media)'
 slow-timeout = { period = "60s", terminate-after = 4 }
 
 [profile.ci]
-test-threads = "num-cpus"
+# The default profile, but a failure does not stop the run, so one run shows every failure.
 fail-fast = false
