@@ -328,8 +328,8 @@ fn adjustments_are_the_documented_ones() {
         GitHub Dark: text_tertiary #6e7681 -> #808893
         One Dark: text_secondary #7f848e -> #a8abb2
         One Dark: text_tertiary #636b78 -> #979ea9
-        One Dark: danger #e06c75 -> #e78d94
-        One Dark: state_merged #c678dd -> #cf8ee2
+        One Dark: danger #e06c75 -> #e5848b
+        One Dark: state_merged #c678dd -> #cc86e1
         One Dark: syn_keyword #c678dd -> #d191e3
         One Dark: syn_number #d19a66 -> #d39e6c
         One Dark: syn_constant #d19a66 -> #d39e6c
@@ -337,7 +337,6 @@ fn adjustments_are_the_documented_ones() {
         One Dark: syn_comment #7f848e -> #a5a9b0
         One Dark: syn_tag #e06c75 -> #e89097
         One Dark: syn_heading #e06c75 -> #e89097
-        One Dark: danger (colour-blind) #d19a66 -> #d19b67 (colour-blind only)
         Catppuccin Mocha: text_secondary #a6adc8 -> #b1b8cf
         Catppuccin Mocha: text_tertiary #7f849c -> #969aae
         Catppuccin Mocha: syn_punct #9399b2 -> #a8adc1
@@ -361,7 +360,7 @@ fn adjustments_are_the_documented_ones() {
         Solarized Dark: text_tertiary #586e75 -> #849ca3
         Solarized Dark: accent_text #268bd2 -> #3d9adc
         Solarized Dark: success #859900 -> #869a00
-        Solarized Dark: danger #dc322f -> #e66b68
+        Solarized Dark: danger #dc322f -> #e66a68
         Solarized Dark: warning #b58900 -> #b68a00
         Solarized Dark: state_merged #6c71c4 -> #878bcf
         Solarized Dark: syn_text #839496 -> #92a1a3
@@ -380,7 +379,7 @@ fn adjustments_are_the_documented_ones() {
         Solarized Dark: danger (colour-blind) #cb4b16 -> #e96b37 (colour-blind only)
         Ayu Mirage: text_secondary #9a9a98 -> #c0c0bf
         Ayu Mirage: text_tertiary #7b7d7f -> #adafb0
-        Ayu Mirage: danger #f18779 -> #f29083
+        Ayu Mirage: danger #f18779 -> #f18a7d
         Ayu Mirage: syn_comment #5c6773 -> #abb3bc
         Tokyo Night: bg_app #16161e -> #15151e
         Tokyo Night: text_secondary #787c99 -> #9699af
@@ -410,8 +409,8 @@ fn adjustments_are_the_documented_ones() {
         Kanagawa Wave: syn_heading #7e9cd8 -> #809ed9
         Everforest Dark: text_secondary #9da9a0 -> #b2bcb5
         Everforest Dark: text_tertiary #7a8478 -> #a2a9a0
-        Everforest Dark: danger #e67e80 -> #eb9a9b
-        Everforest Dark: state_merged #d699b6 -> #d99fbb
+        Everforest Dark: danger #e67e80 -> #eb989a
+        Everforest Dark: state_merged #d699b6 -> #d89eb9
         Everforest Dark: syn_keyword #e67e80 -> #ec9fa1
         Everforest Dark: syn_string #83c092 -> #85c194
         Everforest Dark: syn_number #d699b6 -> #dba4be
@@ -421,7 +420,7 @@ fn adjustments_are_the_documented_ones() {
         Everforest Dark: syn_comment #859289 -> #adb6b0
         Everforest Dark: syn_tag #e69875 -> #e9a484
         Everforest Dark: syn_heading #e67e80 -> #ec9fa1
-        Everforest Dark: danger (colour-blind) #e69875 -> #e89e7d (colour-blind only)
+        Everforest Dark: danger (colour-blind) #e69875 -> #e79d7b (colour-blind only)
         Flexoki Dark: text_secondary #878580 -> #a09e9a
         Flexoki Dark: text_tertiary #575653 -> #8f8e8a
         Flexoki Dark: danger #d14d41 -> #d66156
@@ -718,9 +717,9 @@ fn adjustments_are_the_documented_ones() {
         Everforest Light: accent_focus #93b259 -> #759043
         Everforest Light: accent_text #3a94c5 -> #2c7196
         Everforest Light: success #8da101 -> #637101
-        Everforest Light: danger #f85552 -> #d40c09
-        Everforest Light: warning #dfa000 -> #8a6300
-        Everforest Light: state_merged #df69ba -> #bd288f
+        Everforest Light: danger #f85552 -> #d50c09
+        Everforest Light: warning #dfa000 -> #8b6300
+        Everforest Light: state_merged #df69ba -> #be288f
         Everforest Light: syn_keyword #f85552 -> #d60c09
         Everforest Light: syn_function #8da101 -> #637101
         Everforest Light: syn_type #dfa000 -> #8b6400
@@ -737,7 +736,7 @@ fn adjustments_are_the_documented_ones() {
         Everforest Light: graph_lane_4 #dfa000 -> #ba8600
         Everforest Light: graph_lane_5 #df69ba -> #dd61b6
         Everforest Light: graph_lane_6 #35a77c -> #33a177
-        Everforest Light: success (colour-blind) #3a94c5 -> #2c7095 (colour-blind only)
+        Everforest Light: success (colour-blind) #3a94c5 -> #2c7196 (colour-blind only)
         Everforest Light: danger (colour-blind) #f57d26 -> #ae4e08 (colour-blind only)
         Flexoki Light: text_secondary #6f6e69 -> #63625e
         Flexoki Light: text_tertiary #b7b5ac -> #6c695d
@@ -1038,3 +1037,35 @@ fn accents_on_named_themes() {
     let ratio = |c: &Colors| contrast_ratio(c.accent_text, c.bg_panel);
     assert!((ratio(&teal) - ratio(&dracula)).abs() < 0.05);
 }
+
+/// A mark drawn inside another of its hue stays visible on it in every theme: a changed
+/// word on its changed line, and the current find match among the other matches. A theme
+/// whose text leaves little room for tints gets fainter pairs, never two equal fills.
+#[test]
+fn a_highlight_inside_another_stands_off_it_in_every_theme() {
+    let mut failures = Vec::new();
+    for (theme, c) in every_theme() {
+        for (name, inner, outer) in [
+            ("added word on its line", c.diff_add_word, c.diff_add_bg),
+            ("removed word on its line", c.diff_del_word, c.diff_del_bg),
+            (
+                "current find match among the matches",
+                c.find_match_current,
+                c.find_match,
+            ),
+        ] {
+            let ratio = contrast_ratio(inner, outer);
+            if ratio < HIGHLIGHT_STEP {
+                failures.push(format!(
+                    "{theme}: {name} steps {ratio:.3}, needs {HIGHLIGHT_STEP}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The least step between a highlight and the highlight it sits in: about three 8-bit steps
+/// of the fill. Solarized's body text sits so close to its floor on the editor that every
+/// tint stays faint; its current find match is the tightest pair (1.021 in the dark theme).
+const HIGHLIGHT_STEP: f32 = 1.02;

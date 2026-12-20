@@ -1,7 +1,7 @@
 //! Stash writes against git's stash list, index and files.
 
 use bstr::BString;
-use lycoris_git::{Oid, RefError, StashOutcome, StashUse};
+use lycoris_git::{GitError, Oid, RefError, StashOutcome, StashUse};
 use lycoris_testkit::TestRepo;
 
 use crate::support::open;
@@ -308,4 +308,47 @@ fn a_branch_from_a_stash_starts_at_its_base_with_the_changes_applied() {
         engine.stash_branch(oid(&repo, "stash@{0}"), "main"),
         Err(RefError::Exists { .. })
     ));
+}
+
+/// git cannot stash while a file is only marked to be added (`git add -N`): every form of
+/// `git stash push` fails with "Entry 'new.txt' not uptodate. Cannot merge.", whichever
+/// paths were asked for. The engine refuses first, in a sentence that names the file.
+#[test]
+fn a_stash_with_an_intent_to_add_file_is_refused_in_a_sentence_that_names_it() {
+    let repo = TestRepo::script(
+        "write a.txt one\ncommit first\nwrite a.txt two\nwrite new.txt new\nwrite more.txt more",
+    );
+    repo.git(&["add", "-N", "new.txt"]);
+    let engine = open(&repo);
+    let status = repo.git(&["status", "--porcelain"]);
+    for refused in [
+        engine.stash_push(None, true),
+        engine.stash_paths(None, &[BString::from("a.txt")]),
+    ] {
+        match refused {
+            Err(GitError::Refused { reason }) => assert_eq!(
+                reason,
+                "Can't stash while new.txt is only marked to be added (git add -N). Stage it \
+                 or discard it, then stash."
+            ),
+            other => panic!("expected a refusal that names the file, got {other:?}"),
+        }
+    }
+    assert_eq!(repo.git(&["status", "--porcelain"]), status);
+    assert_eq!(stash_list(&repo), "");
+
+    repo.git(&["add", "-N", "more.txt"]);
+    match engine.stash_push(None, true) {
+        Err(GitError::Refused { reason }) => assert_eq!(
+            reason,
+            "Can't stash while more.txt and 1 more file are only marked to be added (git add \
+             -N). Stage or discard them, then stash."
+        ),
+        other => panic!("expected a refusal that counts the files, got {other:?}"),
+    }
+
+    // Staged with their content, the same files stash like any other.
+    repo.git(&["add", "new.txt", "more.txt"]);
+    assert!(engine.stash_push(None, true).unwrap().is_some());
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }

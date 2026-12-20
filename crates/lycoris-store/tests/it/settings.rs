@@ -1263,3 +1263,32 @@ fn saving_settings_never_writes_the_built_in_client_id() {
     assert!(!text.contains(GITHUB_COM_CLIENT_ID), "{text}");
     assert_eq!(load_settings(&paths).0.github.hosts[0].client_id, "");
 }
+
+/// A `settings.toml` kept by a dotfiles manager is a symbolic link to a file elsewhere. A
+/// change made in the app goes to that file and the link stays a link; replacing the link
+/// with a plain file would cut the settings off from the user's dotfiles without a word.
+#[test]
+fn saving_through_a_symbolic_link_writes_the_linked_file_and_keeps_the_link() {
+    let (root, paths) = temp_paths();
+    let dotfiles = root.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    let kept = dotfiles.join("settings.toml");
+    fs::write(&kept, "# mine\n[appearance]\ntheme = \"dark\"\n").unwrap();
+    fs::create_dir_all(&paths.config).unwrap();
+    std::os::unix::fs::symlink(&kept, paths.settings_file()).unwrap();
+
+    let (mut settings, _) = load_settings(&paths);
+    settings.appearance.theme = ThemeSetting::Light;
+    save_settings(&paths, &settings).unwrap();
+
+    let link = fs::symlink_metadata(paths.settings_file()).unwrap();
+    assert!(link.file_type().is_symlink(), "the link is kept");
+    assert_eq!(fs::read_link(paths.settings_file()).unwrap(), kept);
+    let text = fs::read_to_string(&kept).unwrap();
+    assert_eq!(text, "# mine\n[appearance]\ntheme = \"light\"\n");
+    assert_eq!(
+        dir_names(&dotfiles),
+        ["settings.toml"],
+        "no temporary file left"
+    );
+}

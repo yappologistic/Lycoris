@@ -772,6 +772,9 @@ impl PullRequestList {
         self.remember_total(cx);
         if self.selected_index(cx).is_none() {
             self.selected = None;
+            // A row menu was opened on the selected row. Its entries act on the selection,
+            // which now falls back to the first row: the menu goes with its pull request.
+            self.row_menu = None;
         }
         let total = self.feed().and_then(|feed| feed.read(cx).total(cx));
         let text = summary_text(self.visible.len(), total);

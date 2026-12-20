@@ -15,6 +15,8 @@
 //!   title on a narrow detail instead of covering it, and the run's log keeps its room.
 //! - **Scrollbars.** The pull request, issue and run lists, the stash list, the changes list
 //!   and Settings show a scrollbar while they overflow.
+//! - **The title bar.** A branch name wider than the window shortens in its button; the
+//!   palette trigger and the window controls stay in the bar.
 //!
 //! GitHub answers come from the replay helpers of the screens' own tests (shapes from
 //! docs.github.com). Nothing goes to the network.
@@ -649,6 +651,35 @@ fn the_stash_list_changes_list_and_settings_show_a_scrollbar_while_they_overflow
         assert!(
             bounds(scrollbar, cx).bottom() <= window_height(cx),
             "`{scrollbar}` is inside the window"
+        );
+    }
+}
+
+/// A branch name far wider than the smallest window: the branch button shortens its label,
+/// so the palette trigger and the window controls stay in the title bar.
+#[test]
+fn a_long_branch_name_leaves_the_title_bar_controls_in_the_window() {
+    let branch = "feature/teach-the-scheduler-to-back-off-when-the-remote-is-rate-limited-\
+                  and-to-retry-the-request-later-with-a-jittered-delay-instead-of-at-once";
+    let repo = TestRepo::script(&format!(
+        "write README.md base\ncommit Initial commit\ngit switch -q -c {branch}"
+    ));
+    let (mut app, _check) = real_text();
+    app.update(|cx| cx.set_global(lycoris_app::ForceClientDecorations(true)));
+    let (_app, _transport, cx) = open_app(Some(repo), &[], None, &mut app);
+    resize(SIZES[0], cx);
+    let titlebar = bounds("titlebar", cx);
+    let button = bounds("branch-switcher-button", cx);
+    let trigger = bounds("palette-trigger", cx);
+    assert!(
+        button.right() <= trigger.left(),
+        "the branch button ends before the palette trigger: {button:?} and {trigger:?}"
+    );
+    for control in ["palette-trigger", "close"] {
+        let control_bounds = bounds(control, cx);
+        assert!(
+            control_bounds.right() <= titlebar.right() + px(0.5),
+            "`{control}` is inside the title bar: {control_bounds:?} in {titlebar:?}"
         );
     }
 }

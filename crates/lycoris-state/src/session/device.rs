@@ -4,14 +4,16 @@
 //! It asks GitHub for a code, shows it ([`DeviceSignInState::Waiting`]), polls on the
 //! executor's timer at the interval GitHub sets (longer after `slow_down`), and once the
 //! user approves, finishes like any sign-in: `GET /user`, then the token and its refresh data
-//! go to the secret store. Dropping the entity or calling [`DeviceSignIn::cancel`] stops the
+//! go to the secret store. A poll that gets no answer (no network for a moment, a
+//! timeout, a 5xx) does not end it: it polls again at the interval while the code is valid.
+//! Dropping the entity or calling [`DeviceSignIn::cancel`] stops the
 //! polling.
 
 use std::sync::Arc;
 
 use gpui::{Context, EventEmitter, Task, WeakEntity};
-use lycoris_github::Host;
-use lycoris_github::auth::{DEFAULT_SCOPES, DeviceFlow, DevicePoll};
+use lycoris_github::auth::{DEFAULT_SCOPES, DeviceFlow, DeviceFlowError, DevicePoll};
+use lycoris_github::{ApiError, Host, TransportError};
 
 use super::{Session, SignInError, SignedIn, renewed_credential};
 use crate::accounts::Credential;
@@ -122,14 +124,33 @@ async fn run(
     };
     this.update(cx, |sign_in, cx| sign_in.set_state(waiting, cx))
         .map_err(|_| SignInError::Api(super::gone()))?;
+    let mut waited = std::time::Duration::ZERO;
     loop {
-        cx.background_executor()
-            .timer(authorization.interval())
-            .await;
-        match flow.poll(&mut authorization).await? {
-            DevicePoll::Pending => {}
-            DevicePoll::Authorized(token) => return Ok(token),
+        let interval = authorization.interval();
+        cx.background_executor().timer(interval).await;
+        waited = waited.saturating_add(interval);
+        match flow.poll(&mut authorization).await {
+            Ok(DevicePoll::Pending) => {}
+            Ok(DevicePoll::Authorized(token)) => return Ok(token),
+            // A poll that got no answer says nothing about the code, which the user may be
+            // typing on GitHub right now: poll again at the interval while it is valid.
+            Err(DeviceFlowError::Api(error))
+                if got_no_answer(&error) && waited < authorization.expires_in =>
+            {
+                tracing::info!(%error, "a device sign-in poll got no answer; polling again");
+            }
+            Err(error) => return Err(error.into()),
         }
+    }
+}
+
+/// Whether a request failed without an answer about it: no network for a moment, a timeout,
+/// or a failure on GitHub's side (a 5xx).
+fn got_no_answer(error: &ApiError) -> bool {
+    match error {
+        ApiError::Transport(TransportError::Connect(_) | TransportError::Timeout(_)) => true,
+        ApiError::Http { status, .. } => status.is_server_error(),
+        _ => false,
     }
 }
 

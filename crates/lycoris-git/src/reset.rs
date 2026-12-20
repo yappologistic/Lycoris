@@ -32,6 +32,43 @@ impl Repository {
         self.reset_with(mode, to)
     }
 
+    /// Takes the commit `last` at `HEAD` back and keeps its changes staged ("undo last
+    /// commit"): a soft reset to its first parent. When `last` is a merge commit, the merge
+    /// is then put back in progress ([`Repository::resume_merge`]), so committing again makes
+    /// the merge again instead of a one-parent commit of everything it brought.
+    ///
+    /// [`GitError::Refused`] when `HEAD` is no longer `last`: a commit was made since the
+    /// caller looked (a queued commit, a terminal), and resetting to `last`'s parent would
+    /// take that commit back too. [`GitError::NotFound`] for a root commit, which has no
+    /// parent to return to ([`Repository::uncommit_root`]).
+    ///
+    /// Destructive (the commit is stranded): the write queue records
+    /// [`OpKind::Reset`](crate::OpKind::Reset) first with
+    /// [`CaptureScope::new`](crate::CaptureScope::new), which records the branch. Undoing
+    /// that entry puts the branch back on `last` and ends a merge this put back.
+    pub fn uncommit(&self, last: Oid) -> Result<(), GitError> {
+        if self.head()?.oid() != Some(last) {
+            return Err(GitError::Refused {
+                reason: format!(
+                    "The last commit is no longer {}: another commit was made since. Nothing \
+                     was undone; try again.",
+                    last.short(7)
+                ),
+            });
+        }
+        let parents = self.commit(last)?.parents;
+        let Some(first) = parents.first() else {
+            return Err(GitError::NotFound {
+                what: format!("a parent of {}", last.short(7)),
+            });
+        };
+        self.reset_with("--soft", *first)?;
+        if parents.len() > 1 {
+            self.resume_merge(last)?;
+        }
+        Ok(())
+    }
+
     /// Undoes the current branch's only commit, `root`: the branch becomes unborn again,
     /// with the index and the files exactly as they were, so the commit's content shows as
     /// staged new files. This is "undo last commit" for a root commit, where a soft reset has

@@ -11,8 +11,9 @@
 //!
 //! # Failure
 //!
-//! An app database SQLite reads as damaged is set aside and a new one started in its place;
-//! one that cannot be opened for another reason falls back to a session-only one
+//! An app database SQLite reads as damaged is set aside and a new one started in its place
+//! (the GitHub cache too, without a notice: it only costs refetching); an app database that
+//! cannot be opened for another reason falls back to a session-only one
 //! in the temporary directory, an HTTP client that cannot start leaves GitHub offline, and a
 //! watcher that cannot start leaves refreshing to window focus and finished jobs. Each
 //! fallback is posted as a notice once the notice centre exists. Only a temporary directory
@@ -110,8 +111,10 @@ impl AppServices {
             Some(data) => data,
             None => DataDb::open(&session_paths()?)?,
         };
-        let cache = match paths.as_ref().map(CacheDb::open) {
-            Some(Ok(cache)) => cache,
+        // A damaged cache is set aside and a new one started in its place (it only costs
+        // refetching), so it says nothing; keeping it would leave every launch session-only.
+        let cache = match paths.as_ref().map(CacheDb::open_or_set_aside) {
+            Some(Ok((cache, _))) => cache,
             other => {
                 if let Some(Err(error)) = other {
                     // The cache is disposable: a fresh one only costs refetching.

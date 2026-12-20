@@ -479,3 +479,117 @@ fn a_release_menu_edits_its_own_release_after_a_refresh_moves_the_rows(cx: &mut 
         "the editor is on the release the menu was opened on"
     );
 }
+
+/// The ten-minute poll's probe finding a newer release than etag `seen` (the list is read
+/// again after it).
+fn newer_release_probe(seen: &str) -> String {
+    json!({
+        "request": { "method": "GET", "url": format!("{RELEASES}?per_page=1"),
+                     "headers": { "if-none-match": seen } },
+        "response": { "status": 200, "headers": { "etag": "W/\"r2\"" }, "body": [{ "id": 9 }] }
+    })
+    .to_string()
+}
+
+/// The tags of the releases listed, in order.
+fn listed_tags(app: &TestApp, cx: &mut VisualTestContext) -> Vec<String> {
+    let screen = crate::code::releases_screen(app, cx);
+    screen.read_with(cx, |screen, cx| {
+        screen
+            .releases(cx)
+            .iter()
+            .map(|release| release.tag.clone())
+            .collect()
+    })
+}
+
+/// The keyboard's cursor stays on its release when a poll puts a new release above it:
+/// `Ctrl+Shift+G` (like Enter and the palette's edit and delete) acts on the release the
+/// cursor was put on, not on the one that moved into its row.
+#[gpui::test]
+fn the_cursor_stays_on_its_release_when_a_refresh_moves_the_rows(cx: &mut TestAppContext) {
+    let older = listed("v1.0.0", "Widgets 1", 7, false);
+    let newer = listed("v1.1.0", "Widgets 1.1", 9, false);
+    let poll = std::time::Duration::from_secs(10 * 60 + 1);
+    let mut exchanges = vec![
+        newer_release_probe("W/\"r1\""),
+        releases_page(None, vec![newer, older.clone()], None),
+    ];
+    exchanges.extend(crate::code::badge_polls(poll));
+    let (app, transport, cx) = releases_shown(vec![older], exchanges, cx);
+    let screen = crate::code::releases_screen(&app, cx);
+    let cursor = |cx: &mut VisualTestContext| screen.read_with(cx, |screen, _| screen.cursor());
+
+    cx.simulate_keystrokes("down");
+    settle(cx);
+    assert_eq!(cursor(cx), Some(0), "the cursor is on v1.0.0");
+
+    cx.executor().advance_clock(poll);
+    settle(cx);
+    assert_eq!(
+        listed_tags(&app, cx),
+        ["v1.1.0", "v1.0.0"],
+        "the poll brought the new release first; unanswered requests: {:?}",
+        transport.unmatched()
+    );
+    assert_eq!(
+        cursor(cx),
+        Some(1),
+        "the cursor moved down with its release"
+    );
+    cx.simulate_keystrokes("ctrl-shift-g");
+    settle(cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/ada/widgets/releases/tag/v1.0.0")
+    );
+}
+
+/// Older pages continue the first page from the release that ended it. When a refresh ends
+/// the first page with another release (here v1.1.0 was deleted on GitHub, so v0.9.0, the
+/// first older release, moved up into the first page), they are dropped instead of listing
+/// v0.9.0 twice, and "Show older releases" reads on from the new first page.
+#[gpui::test]
+fn older_releases_are_dropped_when_a_refresh_moves_the_end_of_the_first_page(
+    cx: &mut TestAppContext,
+) {
+    let (newest, middle, oldest) = (
+        listed("v1.1.0", "Widgets 1.1", 9, false),
+        listed("v1.0.0", "Widgets 1", 7, false),
+        listed("v0.9.0", "Widgets 0.9", 5, false),
+    );
+    let poll = std::time::Duration::from_secs(10 * 60 + 1);
+    let repo = TestRepo::script("write a.txt one\ncommit First\ngit tag v1.0.0");
+    repo.git(&["remote", "add", "origin", ORIGIN]);
+    let mut exchanges = vec![
+        viewer(),
+        probe("W/\"r1\""),
+        releases_page(None, vec![newest, middle.clone()], Some("C1")),
+        releases_page(Some("C1"), vec![oldest.clone()], None),
+        newer_release_probe("W/\"r1\""),
+        releases_page(None, vec![middle, oldest], Some("C2")),
+    ];
+    exchanges.extend(crate::code::badge_polls(poll));
+    let (app, transport, cx) = open_app(Some(repo), &exchanges, None, cx);
+    sign_in(cx);
+    cx.run_until_parked();
+    cx.dispatch_action(lycoris_app::releases::Show);
+    settle(cx);
+
+    click("releases-older", cx);
+    assert_eq!(listed_tags(&app, cx), ["v1.1.0", "v1.0.0", "v0.9.0"]);
+
+    cx.executor().advance_clock(poll);
+    settle(cx);
+    assert_eq!(
+        listed_tags(&app, cx),
+        ["v1.0.0", "v0.9.0"],
+        "each release is listed once; unanswered requests: {:?}",
+        transport.unmatched()
+    );
+    let screen = crate::code::releases_screen(&app, cx);
+    assert!(
+        screen.read_with(cx, lycoris_app::releases::ReleasesScreen::has_older),
+        "older releases can be read again, after the new first page"
+    );
+}

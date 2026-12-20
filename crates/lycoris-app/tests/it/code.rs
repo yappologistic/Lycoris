@@ -542,6 +542,33 @@ fn go_to_file_lists_the_commits_files_once_and_opens_the_pick(cx: &mut TestAppCo
     assert_eq!(screen.read_with(cx, |screen, _| screen.file_listings()), 2);
 }
 
+/// Enter right behind the typed name, before its matches are ranked (a fast typist, or a
+/// pasted path), opens the file the name matches, not the row the list had before.
+#[gpui::test]
+fn go_to_file_typed_and_confirmed_at_once_opens_the_typed_file(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(PROJECT, cx);
+    let screen = open(&app, None, "", None, cx);
+    cx.dispatch_action(GoToFile);
+    settle(cx);
+    assert_ne!(
+        listed(&picker(&app, cx), cx).first().map(String::as_str),
+        Some("src/a/deep/leaf.rs"),
+        "before typing, the highlighted first row is another file"
+    );
+
+    // One burst: every key is handled before any background work runs.
+    cx.simulate_keystrokes("l e a f enter");
+    settle(cx);
+    assert!(
+        dialog::<CodePicker>(&app, cx).is_none(),
+        "the pick closes the dialog"
+    );
+    assert_eq!(
+        open_file(&screen, cx).as_deref(),
+        Some("src/a/deep/leaf.rs")
+    );
+}
+
 #[gpui::test]
 fn the_revision_picker_lists_head_branches_and_tags_and_takes_a_typed_revision(
     cx: &mut TestAppContext,

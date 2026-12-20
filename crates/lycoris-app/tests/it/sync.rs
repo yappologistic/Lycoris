@@ -680,6 +680,146 @@ fn force_push_forces_the_confirmed_branch_only(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn publishing_a_branch_goes_to_the_remote_pushes_are_configured_for(cx: &mut TestAppContext) {
+    // `origin` is the repository cloned from; pushes are sent to a fork (`mine`) with
+    // `remote.pushDefault`, as `git push` then does for a new branch too.
+    let (origin, _seed, repo) = remote_and_clones();
+    let fork = TestRepo::new_bare();
+    repo.git(&["remote", "add", "mine", fork.path().to_str().unwrap()]);
+    repo.run(
+        "git push -q mine main\ngit config remote.pushDefault mine\n\
+         switch -c feature\nwrite f.txt feature\ncommit feature work",
+    );
+    let (app, cx) = TestApp::with(repo, cx);
+
+    press(cx, "ctrl-shift-up");
+
+    assert_eq!(
+        fork.rev_parse("feature"),
+        app.repo().rev_parse("HEAD"),
+        "the branch is published where pushes go"
+    );
+    let on_origin = origin.git_output(&["rev-parse", "--verify", "--quiet", "refs/heads/feature"]);
+    assert!(
+        !on_origin.status.success(),
+        "nothing was pushed to the repository pushes are configured away from"
+    );
+    assert_eq!(
+        app.repo()
+            .git(&["rev-parse", "--abbrev-ref", "feature@{upstream}"]),
+        "mine/feature\n",
+        "and the branch tracks what was published"
+    );
+    assert_eq!(banners(cx), Vec::<Notice>::new());
+}
+
+#[gpui::test]
+fn force_push_in_a_fork_replaces_the_branch_a_push_goes_to_not_the_upstream(
+    cx: &mut TestAppContext,
+) {
+    // A fork set up by hand: `topic` pulls from `upstream/main` and pushes to `origin/topic`
+    // (`remote.pushDefault`). It was pushed to the fork, then rewritten.
+    let (upstream, _seed, repo) = remote_and_clones();
+    let fork = TestRepo::new_bare();
+    repo.git(&["remote", "rename", "origin", "upstream"]);
+    repo.git(&["remote", "add", "origin", fork.path().to_str().unwrap()]);
+    repo.run(
+        "git push -q origin main\ngit config remote.pushDefault origin\n\
+         git switch -q -c topic upstream/main\nwrite b.txt first try\ncommit local work\n\
+         git push -q origin topic\n\
+         write b.txt second try\ngit add -A\ngit commit -q --amend -m 'local work, again'",
+    );
+    assert_eq!(
+        repo.git(&["rev-parse", "--abbrev-ref", "topic@{upstream}"]),
+        "upstream/main\n",
+        "the branch tracks the upstream repository's default branch"
+    );
+    let upstream_main = upstream.rev_parse("main");
+    let (app, cx) = TestApp::with(repo, cx);
+    assert_ne!(fork.rev_parse("topic"), app.repo().rev_parse("HEAD"));
+
+    open_force_push(&app, cx);
+    press(cx, "enter");
+
+    assert_eq!(
+        upstream.rev_parse("main"),
+        upstream_main,
+        "the upstream repository's default branch is not what a push of topic updates"
+    );
+    assert_eq!(
+        fork.rev_parse("topic"),
+        app.repo().rev_parse("HEAD"),
+        "the rewritten branch replaced its copy in the fork"
+    );
+    assert_eq!(banners(cx), Vec::<Notice>::new());
+}
+
+#[gpui::test]
+fn a_refused_push_in_a_fork_offers_the_force_push_review_not_a_pull_of_the_upstream(
+    cx: &mut TestAppContext,
+) {
+    // `topic` pulls from `upstream/main` and pushes to `origin/topic`. It was pushed to the
+    // fork, then rewritten: the fork refuses the plain push, and a pull (of `upstream/main`,
+    // which has nothing new) would change nothing.
+    let (upstream, _seed, repo) = remote_and_clones();
+    let fork = TestRepo::new_bare();
+    repo.git(&["remote", "rename", "origin", "upstream"]);
+    repo.git(&["remote", "add", "origin", fork.path().to_str().unwrap()]);
+    repo.run(
+        "git push -q origin main\ngit config remote.pushDefault origin\n\
+         git switch -q -c topic upstream/main\nwrite b.txt first try\ncommit local work\n\
+         git push -q origin topic\n\
+         write b.txt second try\ngit add -A\ngit commit -q --amend -m 'local work, again'",
+    );
+    let upstream_main = upstream.rev_parse("main");
+    let pushed_before = fork.rev_parse("topic");
+    let (app, cx) = TestApp::with(repo, cx);
+
+    press(cx, "ctrl-shift-up");
+
+    assert_eq!(fork.rev_parse("topic"), pushed_before, "the fork refused");
+    let shown = banners(cx);
+    let banner = shown
+        .iter()
+        .find(|notice| notice.title.starts_with("Push rejected"))
+        .expect("the rejection banner shows");
+    assert!(
+        banner.title.contains("topic on origin"),
+        "the banner names the branch that refused: {}",
+        banner.title
+    );
+    assert!(
+        banner
+            .actions
+            .contains(&NoticeAction::Custom("Force push…".into())),
+        "the review of what a force push replaces is the next step: {:?}",
+        banner.actions
+    );
+    assert!(
+        !banner
+            .actions
+            .contains(&NoticeAction::Custom("Pull".into())),
+        "pulling the upstream cannot bring in the fork's commits: {:?}",
+        banner.actions
+    );
+
+    press_notice(banner, &NoticeAction::Custom("Force push…".into()), cx);
+    assert!(
+        dialog::<ForcePushDialog>(&app, cx).is_some(),
+        "the button opens the review of what would be replaced"
+    );
+    press(cx, "enter");
+
+    assert_eq!(fork.rev_parse("topic"), app.repo().rev_parse("HEAD"));
+    assert_eq!(upstream.rev_parse("main"), upstream_main);
+    assert_eq!(
+        banners(cx),
+        Vec::<Notice>::new(),
+        "the push answered the banner"
+    );
+}
+
+#[gpui::test]
 fn auto_fetch_runs_when_the_window_gains_focus_at_most_once_a_minute(cx: &mut TestAppContext) {
     let (origin, seed, repo) = remote_and_clones();
     let (app, cx) = TestApp::with(repo, cx);

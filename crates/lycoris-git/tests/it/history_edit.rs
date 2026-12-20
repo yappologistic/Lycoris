@@ -210,6 +210,8 @@ fn edit_stops_at_the_commit_and_continues() {
             Operation::Rebase {
                 step: 2,
                 total: 4,
+                // An `edit` stop is on the commit itself: amending it is the point.
+                awaits_commit: false,
                 ..
             }
         ),

@@ -23,6 +23,15 @@ const REJECTING_HOOKS: [&str; 3] = ["pre-commit", "prepare-commit-msg", "commit-
 /// nothing.
 const NO_IDENTITY: [&str; 2] = ["Please tell me who you are", "empty ident name"];
 
+/// What git prints when an amend would leave the last commit without changes (the staged
+/// changes undo all of its own). git exits with 1 then, as it does for a rejecting hook.
+const AMEND_WOULD_BE_EMPTY: &str = "You asked to amend the most recent commit";
+
+/// What such an amend is refused with: the two ways on, in place of git's advice to run
+/// commands in a terminal.
+const EMPTY_AMEND_REFUSED: &str = "Amending now would leave the last commit empty: what is staged undoes all of its changes. \
+     Turn on Allow empty commit to amend anyway, or undo the last commit instead.";
+
 /// What a commit without a name or an email is refused with: where to set them, in place of
 /// git's advice to run commands in a terminal.
 const IDENTITY_NEEDED: &str = "git needs your name and email to make a commit, and one of them is not set. Set \
@@ -94,6 +103,8 @@ impl Repository {
     ///
     /// Without a name or an email to commit with (`user.name`, `user.email`), git makes no
     /// commit; that is [`GitError::Refused`] with a sentence saying where to set them.
+    /// So is an amend that would leave the commit empty (the staged changes undo all of its
+    /// own) without [`CommitRequest::allow_empty`].
     ///
     /// Not destructive; the write queue records [`OpKind::Commit`] or [`OpKind::Amend`]
     /// first so the commit can be undone.
@@ -187,6 +198,12 @@ impl Repository {
                 && self.config_flag("commit.gpgSign")?)
         {
             return Ok(CommitOutcome::SigningFailed { output: stderr });
+        }
+        // Checked before the hooks: this refusal exits with 1 too, after the hooks passed.
+        if raw.contains_str(AMEND_WOULD_BE_EMPTY) {
+            return Err(GitError::Refused {
+                reason: EMPTY_AMEND_REFUSED.to_owned(),
+            });
         }
         // git prints nothing of its own when a hook rejects the commit: it exits with 1 and
         // the hook's output is all there is. Other failures are `fatal:` (exit 128).

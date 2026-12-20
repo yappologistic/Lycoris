@@ -772,6 +772,65 @@ fn a_comment_without_a_clear_answer_that_did_not_land_comes_back(cx: &mut TestAp
     assert_eq!(text, UNSURE_TEXT, "not on GitHub: the text comes back");
 }
 
+/// GitHub fails the read that looks for the comment too, and the read is tried again two
+/// seconds later without a word on screen. Until one read answers, nothing is known: the
+/// text stays held. Before, the first failed read handed it back with no warning, from a
+/// timeline read before the comment went, and the comment was sent twice.
+#[gpui::test]
+fn a_comment_without_a_clear_answer_waits_for_a_read_tried_again(cx: &mut TestAppContext) {
+    /// Lets the clock run again however the test ends.
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            lycoris_app::clock::pin(None);
+        }
+    }
+    lycoris_app::clock::pin(Some(1_796_378_400)); // 2026-12-04T10:00:00Z
+    let _release = Release;
+    let mut read_fails: Value = serde_json::from_str(&detail_12()).unwrap();
+    read_fails["response"] = json!({ "status": 502, "body_text": "<html>Bad Gateway</html>" });
+    let mut exchanges = vec![
+        probe(),
+        open_page(&rows(), true),
+        detail_probe(12),
+        detail_12(),
+        comment_answered_502(),
+        detail_probe(12),
+        read_fails.to_string(),
+    ];
+    exchanges.extend(reread_12(true));
+    let (app, transport, cx) = signed_in(widgets(), exchanges, cx);
+    open_12(&app, cx);
+    let composer = screen(&app, cx).read_with(cx, |screen, cx| {
+        screen
+            .detail()
+            .expect("the detail is shown")
+            .read(cx)
+            .composer()
+            .clone()
+    });
+    composer.update(cx, |composer, cx| composer.restore(UNSURE_TEXT, cx));
+    click("composer-comment", cx);
+    cx.run_until_parked();
+    let text = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |composer, cx| composer.text(cx).to_owned())
+    };
+    assert_eq!(
+        transport.unused().len(),
+        2,
+        "the read failed once; the next try is still to come"
+    );
+    assert_eq!(text(cx), "", "nothing is known yet: the text stays held");
+
+    cx.executor()
+        .advance_clock(lycoris_state::UNAVAILABLE_RETRIES[0]);
+    cx.run_until_parked();
+    assert_eq!(transport.unused(), Vec::<String>::new(), "read again");
+    assert_eq!(text(cx), "", "it is on GitHub: the box stays empty");
+    let comment_url = format!("{ISSUES}/12/comments");
+    assert_eq!(sent(&transport, "POST", &comment_url).len(), 1, "sent once");
+}
+
 /// The viewer posted the same words two minutes earlier. That copy is not the
 /// comment GitHub gave no answer to (before, anything from five minutes back counted), so
 /// the text comes back rather than being lost.
@@ -1906,5 +1965,51 @@ fn a_rows_avatars_name_the_assignees_on_hover(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(people.center(), None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(1));
     assert!(drawn(tooltip, cx), "after the hover delay");
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// A row's menu belongs to the issue it was opened on. When that issue leaves the list while
+/// the menu is open (closed on github.com, seen by the next poll), the selection falls back
+/// to the first row; the menu closes with its issue rather than run its entries (Copy link,
+/// Create branch for issue…) on that other row.
+#[gpui::test]
+fn a_rows_menu_closes_when_its_issue_leaves_the_list(cx: &mut TestAppContext) {
+    let exchanges = vec![
+        viewer(),
+        probe(),
+        open_page(&rows(), true),
+        // #11 was closed elsewhere: the poll's probe finds it changed and the page, read
+        // again, no longer lists it.
+        get(
+            PROBE,
+            json!([{ "number": 11, "state": "closed", "updated_at": "2026-12-04T08:00:00Z" }]),
+        ),
+        open_page(&[row(12, "The widget stops spinning")], true),
+        // The sidebar's Actions count reads the branch's runs once in the same two minutes.
+        crate::actions::runs_on_main(&[]),
+    ];
+    // No Inbox listing of its own: the app is served the quiet one, which polls once a day,
+    // so the two minutes below ask for nothing else.
+    let (app, transport, cx) = open_app(Some(widgets()), &exchanges, None, cx);
+    sign_in(cx);
+    cx.run_until_parked();
+    press("ctrl-4", cx);
+    let row = cx.debug_bounds("issue-row-1").expect("#11 is drawn");
+    cx.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    let menu_open = |cx: &mut VisualTestContext| {
+        let list = screen(&app, cx)
+            .read_with(cx, |screen, _| screen.list().cloned())
+            .expect("the list is shown");
+        list.read_with(cx, |list, _| list.row_menu().is_some())
+    };
+    assert!(menu_open(cx), "the menu of #11");
+
+    cx.executor()
+        .advance_clock(lycoris_state::ISSUE_LIST_INTERVAL);
+    redraw(cx);
+    assert_eq!(numbers(&app, cx), [12], "the poll dropped the menu's issue");
+    assert!(!menu_open(cx), "the menu went with its issue");
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }

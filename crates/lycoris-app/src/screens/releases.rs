@@ -23,7 +23,8 @@
 //! Enter opens the release under it on GitHub, and `Ctrl+Shift+G` does the same, or opens
 //! the repository's releases page while there is no cursor. The cursor is drawn (a quiet
 //! fill behind the release's head) only once a key has put it somewhere, so a mouse user
-//! never sees it.
+//! never sees it. It stays on its release when a refresh moves the rows (a release
+//! published above it), like a release's menu, which acts on the release it was opened on.
 //!
 //! # Speed and requests
 //!
@@ -35,6 +36,8 @@
 //! - Notes are parsed in the background, once per release body; the titles, marks and
 //!   assets never wait for them.
 //! - Older pages are read only when asked for ("Show older releases"), one request each.
+//!   They continue the first page from its last release: a refresh that ends the first
+//!   page with another release drops them, so no release is left out or listed twice.
 //! - A first visit with an empty cache shows skeleton rows once GitHub has taken longer
 //!   than the shared loading delay; a warm cache never flashes them.
 
@@ -206,10 +209,37 @@ fn releases_of(repo: &RemoteRepo, cx: &mut App) -> Entity<ScopeSync<ReleasesScop
     sync
 }
 
+/// One release, recognised again after a refresh: by its id, or by its tag while a list
+/// cached by an older build had no ids.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReleaseKey {
+    id: Option<ReleaseId>,
+    tag: String,
+}
+
+impl ReleaseKey {
+    fn of(release: &Release) -> Self {
+        Self {
+            id: release.id,
+            tag: release.tag.clone(),
+        }
+    }
+
+    /// Where this release is in `releases` now.
+    fn position(&self, releases: &[Release]) -> Option<usize> {
+        self.id
+            .and_then(|id| releases.iter().position(|release| release.id == Some(id)))
+            .or_else(|| releases.iter().position(|release| release.tag == self.tag))
+    }
+}
+
 /// The older pages read on request, after the scope's first page.
 #[derive(Default)]
 struct Older {
     releases: Vec<Release>,
+    /// The release that ended the first page when the first older page was asked for: the
+    /// older pages continue the list from it.
+    after: Option<ReleaseKey>,
     /// The cursor of the next older page; `None` once the scope's own cursor is the one to
     /// use, or when the last page was read.
     next: Option<String>,
@@ -231,6 +261,9 @@ pub struct ReleasesScreen {
     /// The keyboard's cursor: an index into [`releases`](Self::releases). `None` until a
     /// key puts it somewhere.
     cursor: Option<usize>,
+    /// The release under the cursor, which the cursor follows when a refresh moves the rows
+    /// (`keep_cursor`).
+    cursor_release: Option<ReleaseKey>,
     /// Holds the skeleton back on a first visit until loading has taken a while.
     skeleton: SkeletonDelay,
     scroll: gpui::ScrollHandle,
@@ -280,6 +313,7 @@ impl ReleasesScreen {
             notes: HashMap::new(),
             rendering: HashMap::new(),
             cursor: None,
+            cursor_release: None,
             skeleton: SkeletonDelay::default(),
             scroll: gpui::ScrollHandle::new(),
             row_menu: None,
@@ -425,7 +459,8 @@ impl ReleasesScreen {
     /// Moves the cursor to the next release (`forward`) or the previous one, stopping at the
     /// ends, and scrolls it into view. The first key puts it on the first release.
     fn step(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let count = self.releases(cx).len();
+        let releases = self.releases(cx);
+        let count = releases.len();
         if count == 0 {
             return;
         }
@@ -435,9 +470,51 @@ impl ReleasesScreen {
             (Some(cursor), false) => cursor.min(count - 1).saturating_sub(1),
         };
         self.cursor = Some(next);
+        self.cursor_release = releases.get(next).map(ReleaseKey::of);
         // A release can be taller than the window: its head is what the cursor marks.
         self.scroll.scroll_to_top_of_item(next);
         cx.notify();
+    }
+
+    /// Puts the cursor back on its release after the list changed under it (a release
+    /// published above it, one deleted), so Enter, `Ctrl+Shift+G` and the palette's edit and
+    /// delete act on the release the user put it on, never on a neighbour that moved into its
+    /// row. When that release is gone the cursor stays where it was, within the list.
+    fn keep_cursor(&mut self, cx: &App) {
+        let Some(index) = self.cursor else {
+            return;
+        };
+        let releases = self.releases(cx);
+        if releases.is_empty() {
+            self.cursor = None;
+            self.cursor_release = None;
+            return;
+        }
+        let now = self
+            .cursor_release
+            .as_ref()
+            .and_then(|release| release.position(&releases))
+            .unwrap_or_else(|| index.min(releases.len() - 1));
+        self.cursor = Some(now);
+        self.cursor_release = releases.get(now).map(ReleaseKey::of);
+    }
+
+    /// Forgets the older pages once they no longer continue the first page. They were read
+    /// after the release that ended it; a refresh that ends it with another release (one
+    /// published on top pushes the last onto the next page, one deleted pulls the next page's
+    /// first up) would leave a release out or show one twice. "Show older releases" reads
+    /// them again.
+    fn drop_stale_older(&mut self, cx: &App) {
+        if !self.older.read && self.loading_older.is_none() {
+            return;
+        }
+        let last = self
+            .page(cx)
+            .and_then(|page| page.releases.last().map(ReleaseKey::of));
+        if last != self.older.after {
+            self.older = Older::default();
+            self.loading_older = None;
+        }
     }
 
     /// The page [`OpenOnGitHub`] opens: the release under the cursor, else the repository's
@@ -499,6 +576,7 @@ impl ReleasesScreen {
         }
         self.repo = repo;
         self.cursor = None;
+        self.cursor_release = None;
         self.older = Older::default();
         self.loading_older = None;
         self.notes.clear();
@@ -507,6 +585,8 @@ impl ReleasesScreen {
         self._sync_events = self.sync.as_ref().map(|sync| {
             cx.subscribe(sync, |this, _, event, cx| {
                 if matches!(event, ScopeEvent::Changed) {
+                    this.drop_stale_older(cx);
+                    this.keep_cursor(cx);
                     this.render_notes(cx);
                     cx.notify();
                 }
@@ -583,6 +663,11 @@ impl ReleasesScreen {
         let Some(client) = AppState::global(cx).session.read(cx).client_for_repo(&repo) else {
             return;
         };
+        if !self.older.read {
+            self.older.after = self
+                .page(cx)
+                .and_then(|page| page.releases.last().map(ReleaseKey::of));
+        }
         let reference = RepoRef::new(repo.owner.clone(), repo.name.clone());
         let reading =
             cx.background_spawn(async move { client.releases(&reference, Some(&cursor)).await });

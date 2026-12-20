@@ -276,9 +276,11 @@ fn amend_last_commit(cx: &mut App) {
 }
 
 /// Undoes the last commit of the active repository: a soft reset to its parent (a root
-/// commit leaves its branch unborn again), its message back into the composer and a toast
-/// with Undo. Unavailable on an unborn branch; a root commit on a detached `HEAD` has
-/// nothing to go back to and is left alone.
+/// commit leaves its branch unborn again, a merge commit's merge is in progress again), its
+/// message back into the composer and a toast with Undo. Unavailable on an unborn branch; a
+/// root commit on a detached `HEAD` has nothing to go back to and is left alone. A commit
+/// made since the repository was last read is never taken back with it: the undo is refused
+/// in a sentence instead.
 ///
 /// Refused in a sentence while a merge, rebase, cherry-pick or revert is in progress, as
 /// History's menu leaves it out then: git refuses the reset mid-merge in its own words, and

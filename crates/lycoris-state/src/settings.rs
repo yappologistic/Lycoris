@@ -13,6 +13,9 @@
 //!   second writer racing the first.
 //! - A reload never undoes a change: when the settings changed in the app after the reload
 //!   started reading, what it read is older than the value shown and is dropped.
+//! - A reload of a file that cannot be used at all (not valid TOML, unreadable) changes
+//!   nothing: the settings in use stay, the file stays where it is (the user is most likely
+//!   still editing it), and one banner says what is wrong until the file is fixed.
 //! - A failed save keeps the new value in memory (the app goes on with it) and posts one
 //!   error toast; a later change tries again.
 //! - Load warnings are logged; those that changed a value (a bad or clamped value, a broken
@@ -42,6 +45,9 @@ pub struct SettingsModel {
     save_again: bool,
     /// The running reload, if any (latest wins).
     reloading: Option<Task<()>>,
+    /// Why the file could not be used at the last reload, while it stays so: the banner is
+    /// posted once per problem, not on every reload (the window gaining focus reloads).
+    unusable_file: Option<String>,
     /// Counts the changes made through [`SettingsModel::update`], so a reload can tell that
     /// the value changed while it was reading the file.
     changes: u64,
@@ -78,6 +84,7 @@ impl SettingsModel {
             saving: None,
             save_again: false,
             reloading: None,
+            unusable_file: None,
             changes: 0,
         }
     }
@@ -115,12 +122,22 @@ impl SettingsModel {
             return;
         };
         let changes = self.changes;
-        let read = cx.background_spawn(async move { lycoris_store::load_settings(&paths) });
+        let read = cx.background_spawn(async move { lycoris_store::read_settings(&paths) });
         self.reloading = Some(cx.spawn(async move |this, cx| {
-            let (settings, warnings) = read.await;
+            let read = read.await;
             // The model may be gone (the app is closing); then there is nothing to apply.
             let _ = this.update(cx, |model, cx| {
                 model.reloading = None;
+                let (settings, warnings) = match read {
+                    Ok(read) => {
+                        model.unusable_file = None;
+                        read
+                    }
+                    Err(problem) => {
+                        model.note_unusable_file(&problem, cx);
+                        return;
+                    }
+                };
                 // A change made since the read started, saved or not, is newer than what was
                 // read; it wins. An unchanged file needs nothing, not even its warnings again.
                 if model.changes != changes || model.saving.is_some() || settings == model.settings
@@ -132,6 +149,36 @@ impl SettingsModel {
                 cx.notify();
             });
         }));
+    }
+
+    /// Posts the banner for a file a reload could not use, once per problem. The settings in
+    /// use stay.
+    fn note_unusable_file(&mut self, problem: &SettingsWarning, cx: &mut Context<'_, Self>) {
+        let message = match problem {
+            SettingsWarning::InvalidFile { message, .. } => {
+                format!("settings.toml is not valid TOML: {message}")
+            }
+            SettingsWarning::Unreadable { message } => {
+                format!("settings.toml could not be read: {message}")
+            }
+            other => other.to_string(),
+        };
+        if self.unusable_file.as_ref() == Some(&message) {
+            return;
+        }
+        tracing::warn!(%problem, "settings.toml changed but cannot be used");
+        self.notices.update(cx, |notices, cx| {
+            notices.post(
+                NewNotice::warning("settings.toml could not be used")
+                    .detail(format!(
+                        "{message}\nThe current settings stay until the file is fixed."
+                    ))
+                    .action(NoticeAction::CopyDetails)
+                    .placement(Placement::Banner),
+                cx,
+            );
+        });
+        self.unusable_file = Some(message);
     }
 
     /// Writes the current settings, or queues one more write if a save is running.

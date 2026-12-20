@@ -5,7 +5,7 @@
 use bstr::{BString, ByteSlice as _};
 
 use crate::sequencer::IfUnchanged;
-use crate::{GitError, Head, IntegrationOutcome, Interrupt, Oid, Repository};
+use crate::{GitError, Head, IntegrationOutcome, Interrupt, Oid, Operation, Repository};
 
 /// What merging a commit into HEAD would do, computed without touching the index or the
 /// working tree.
@@ -203,6 +203,74 @@ impl Repository {
             operation: self.operation()?,
             conflicts,
         })
+    }
+
+    /// Puts the merge that the commit `merge` concluded back in progress, once `HEAD` has
+    /// returned to its first parent with the index kept: `MERGE_HEAD` names its other parents
+    /// and `MERGE_MSG` holds its message, as when git stops before committing a merge. The
+    /// index and the files are not touched.
+    ///
+    /// Taking a merge commit back that way (a soft reset to its first parent; the undo of
+    /// the commit that concluded a stopped merge) leaves everything the merge brought staged
+    /// with nothing in progress. A commit made then has one parent: the merge silently
+    /// becomes a squash, and the other branch never counts as merged. With the merge in
+    /// progress again the next commit is the merge, with every parent, and Abort returns to
+    /// the first parent.
+    ///
+    /// [`GitError::NotFound`] when `merge` has fewer than two parents, when `HEAD` is not on
+    /// its first parent, or when an operation is already in progress; nothing is written
+    /// then. Not recorded in the oplog: it follows a recorded reset or runs inside an undo.
+    pub fn resume_merge(&self, merge: Oid) -> Result<(), GitError> {
+        let commit = self.commit(merge)?;
+        let resumable = match commit.parents.split_first() {
+            Some((first, others)) => {
+                !others.is_empty()
+                    && self.head()?.oid() == Some(*first)
+                    && self.operation()? == Operation::None
+            }
+            None => false,
+        };
+        if !resumable {
+            return Err(GitError::NotFound {
+                what: format!(
+                    "a merge commit {} whose first parent is checked out, with nothing in \
+                     progress",
+                    merge.short(7)
+                ),
+            });
+        }
+        let mut heads = String::new();
+        for parent in commit.parents.iter().skip(1) {
+            heads.push_str(&parent.to_string());
+            heads.push('\n');
+        }
+        let mut message = commit.message.to_vec();
+        if message.last().is_some_and(|&last| last != b'\n') {
+            message.push(b'\n');
+        }
+        let git_dir = &self.layout().git_dir;
+        // `MERGE_HEAD` last: it is the file that says a merge is in progress.
+        let files: [(&str, &[u8]); 3] = [
+            ("MERGE_MSG", &message),
+            ("MERGE_MODE", b""),
+            ("MERGE_HEAD", heads.as_bytes()),
+        ];
+        for (name, contents) in files {
+            let path = git_dir.join(name);
+            std::fs::write(&path, contents)
+                .map_err(|source| GitError::WriteFile { path, source })?;
+        }
+        Ok(())
+    }
+
+    /// Ends the merge in progress without committing or touching the index and the files
+    /// (`git merge --quit`): the state files [`Repository::resume_merge`] writes go away.
+    pub(crate) fn quit_merge(&self) -> Result<(), GitError> {
+        self.git()
+            .args(["merge", "--quit"])
+            .run(&Interrupt::new())?
+            .ensure_success()?;
+        Ok(())
     }
 
     /// Whether the index differs from HEAD (`git diff --cached --quiet`).

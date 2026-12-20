@@ -730,7 +730,8 @@ impl SyncController {
     }
 
     /// Pushes the current branch and records the pushed branch as its upstream: to the remote
-    /// its gone upstream was on, else `origin`, else the first remote.
+    /// `git push` would choose for it (`branch.<name>.pushRemote`, `remote.pushDefault`, the
+    /// remote its gone upstream was on), else `origin`, else the first remote.
     pub(crate) fn publish_branch(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(target) = self.target(cx) {
             self.publish_target(&target, cx);
@@ -747,10 +748,23 @@ impl SyncController {
             return;
         }
         let remotes = &target.snapshot.remotes;
+        // Where the configuration sends a push of this branch, as a plain push follows it: a
+        // fork's `remote.pushDefault` holds for a branch's first push too. Read from the
+        // configuration the repository holds since it was opened: no disk access.
+        let routed = target
+            .model
+            .read(cx)
+            .repository()
+            .and_then(|repository| repository.push_route(&branch))
+            .and_then(|route| {
+                remotes
+                    .iter()
+                    .find(|remote| remote.name == route.remote.as_bytes())
+            });
         let previous = current_branch(&target.snapshot.branches, branch.as_bytes().as_bstr())
             .and_then(|branch| branch.upstream.as_ref())
             .and_then(|upstream| remote_of(upstream.name.as_bstr(), remotes));
-        let Some(remote) = previous.or_else(|| default_remote(remotes)) else {
+        let Some(remote) = routed.or(previous).or_else(|| default_remote(remotes)) else {
             return;
         };
         let request = PushRequest {
@@ -762,10 +776,10 @@ impl SyncController {
         self.run_push(target, SyncOp::Publish, &branch, request, None, cx);
     }
 
-    /// Force-pushes `branch` to `remote`, but only while the remote branch is still at
-    /// `lease` (what the confirmation dialog showed). Only the dialog calls it, with the
-    /// branch it named: the confirmation was about that branch, so a checkout in between
-    /// does not redirect the push to whatever is current now.
+    /// Force-pushes `branch` to the branch `destination` on `remote`, but only while that
+    /// branch is still at `lease` (what the confirmation dialog showed). Only the dialog
+    /// calls it, with the branches it named: the confirmation was about them, so neither a
+    /// checkout nor a change of the push configuration in between redirects the push.
     ///
     /// `replacing` are the never-integrated commits the user confirmed replacing by name;
     /// empty, the engine refuses to replace any. After a push that replaced some, a toast
@@ -774,6 +788,7 @@ impl SyncController {
         &mut self,
         branch: &str,
         remote: &str,
+        destination: &str,
         lease: Oid,
         replacing: &[UnintegratedCommit],
         cx: &mut Context<'_, Self>,
@@ -784,13 +799,14 @@ impl SyncController {
         let request = PushRequest {
             remote: remote.to_owned(),
             branch: Some(branch.to_owned()),
+            destination: Some(destination.to_owned()),
             force_with_lease: Some(lease),
             replace_unintegrated: !replacing.is_empty(),
             ..PushRequest::default()
         };
         let replaced = (!replacing.is_empty()).then(|| {
             NewNotice::warning(format!(
-                "Replaced {} on {remote}/{branch}",
+                "Replaced {} on {remote}/{destination}",
                 super::force_push::commits(replacing.len())
             ))
             .detail(super::force_push::replaced_detail(replacing))
@@ -818,11 +834,23 @@ impl SyncController {
         self.stop_background_fetch(target.repo, cx);
         let label = op.job_label(branch, &request.remote);
         let remote = request.remote.clone();
-        let job = push_job(label.clone(), request, cx);
-        let account = account_for_remote(&target.snapshot, &remote, cx);
-        let tracking = current_branch(&target.snapshot.branches, branch.as_bytes().as_bstr())
+        // The remote-tracking branch a stale lease was about: the destination's when the
+        // request names one (a force push does), else the upstream's.
+        let upstream = current_branch(&target.snapshot.branches, branch.as_bytes().as_bstr())
             .and_then(|branch| branch.upstream.as_ref())
             .map(|upstream| upstream.full_name.clone());
+        let tracking = match &request.destination {
+            Some(destination) => Some(BString::from(format!(
+                "refs/remotes/{remote}/{destination}"
+            ))),
+            None => upstream.clone(),
+        };
+        let apart = (op == SyncOp::Push)
+            .then(|| super::force_push::Plan::for_model(&target.model, cx))
+            .flatten()
+            .and_then(|plan| pushed_apart(&plan, upstream.as_ref(), branch, &request));
+        let job = push_job(label.clone(), request, cx);
+        let account = account_for_remote(&target.snapshot, &remote, cx);
         let pushed = crate::desktop_notifications::pushed_branch(&target.snapshot, &remote, branch);
         let (model, pushed_branch) = (target.model.clone(), branch.to_owned());
         self.start(
@@ -868,7 +896,17 @@ impl SyncController {
                             account: account.clone(),
                             forced: op == SyncOp::ForcePush,
                         };
-                        rejection::post(notices, repo, reason, &context, cx);
+                        match &apart {
+                            // No pull answers this one (a force push that was refused
+                            // keeps its own words).
+                            Some(destination)
+                                if !context.forced
+                                    && matches!(reason, RejectReason::NonFastForward) =>
+                            {
+                                rejection::post_apart(notices, repo, destination, &remote, cx);
+                            }
+                            _ => rejection::post(notices, repo, reason, &context, cx),
+                        }
                     }
                 });
             },
@@ -1299,6 +1337,27 @@ fn queued_task(repo: RepoId, label: &str, cx: &App) -> Option<TaskId> {
 /// rewritten to somewhere no account covers) the one it fetches from.
 ///
 /// [`Session::account_for_repo`]: lycoris_state::Session::account_for_repo
+/// The branch on the remote that a plain push of `branch` (`request`) updates, when a pull
+/// of `branch` brings in another one: a fork's branch that follows the original repository.
+/// A refused push is then answered by the force-push review (`plan`, which must be about
+/// that very push), not by a pull. `None` when the push goes to `upstream` (the full name of
+/// the remote-tracking branch a pull brings in), or when the review would be about
+/// something else.
+fn pushed_apart(
+    plan: &super::force_push::Plan,
+    upstream: Option<&BString>,
+    branch: &str,
+    request: &PushRequest,
+) -> Option<String> {
+    let same_push = plan.branch == branch
+        && plan.remote == request.remote
+        && request.destination.as_deref() == Some(plan.destination.as_str());
+    let pushed = format!("refs/remotes/{}/{}", plan.remote, plan.destination);
+    let pulled_elsewhere =
+        upstream.is_some_and(|upstream| upstream.as_slice() != pushed.as_bytes());
+    (same_push && pulled_elsewhere).then(|| plan.destination.clone())
+}
+
 pub(crate) fn account_for_remote(
     snapshot: &RepoSnapshot,
     remote: &str,

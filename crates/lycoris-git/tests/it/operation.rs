@@ -58,8 +58,35 @@ fn a_stopped_rebase_reports_step_total_branch_and_onto() {
             head_name: Some("topic".into()),
             onto: Some(oid(&repo, "main")),
             stopped_at: Some(stopped_at),
+            awaits_commit: true,
         }
     );
+}
+
+/// Whether amending is safe during a stopped rebase: not while the pick it stopped at still
+/// has its commit to make (`HEAD` is the commit below it), which lasts from the conflict
+/// until the resolution is committed.
+#[test]
+fn a_rebase_stopped_on_conflicts_awaits_its_commit_until_the_resolution_is_committed() {
+    let awaits = |repo: &TestRepo| match open(repo).operation().unwrap() {
+        Operation::Rebase { awaits_commit, .. } => awaits_commit,
+        other => panic!("{other:?}"),
+    };
+    let repo = TestRepo::script(DIVERGED);
+    repo.run("switch topic\ngit! rebase main");
+    assert!(awaits(&repo), "stopped on the conflict");
+    repo.run("write f.txt resolved\nadd f.txt");
+    assert!(awaits(&repo), "resolved and staged, not committed");
+    repo.run("git commit -q -m resolved");
+    assert!(
+        !awaits(&repo),
+        "the resolution is committed: HEAD is the step's own commit"
+    );
+
+    // The apply backend has no `edit` stop: a stop there always awaits its commit.
+    let repo = TestRepo::script(DIVERGED);
+    repo.run("switch topic\ngit! rebase --apply main");
+    assert!(awaits(&repo), "the apply backend");
 }
 
 #[test]

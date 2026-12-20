@@ -1457,3 +1457,40 @@ fn ctrl_click_opens_the_run_on_github_and_stays_on_the_list(cx: &mut TestAppCont
         "the run shown stays"
     );
 }
+
+/// Turning "Show all runs" off again moves the selection onto a listed run: an older run
+/// selected among all runs is hidden then, and the run list's keys (`Ctrl+Shift+G`, the row
+/// menu) would act on a row nobody sees, or on nothing.
+#[gpui::test]
+fn hiding_older_runs_again_moves_the_selection_onto_a_listed_run(cx: &mut TestAppContext) {
+    let runs = [
+        run(31, 5, "completed", Some("failure")),
+        run(30, 5, "completed", Some("success")),
+        run(29, 6, "completed", Some("success")),
+    ];
+    let mut exchanges = vec![runs_on_main(&runs), workflows(), repository_access(true)];
+    exchanges.extend(finished_run_without_jobs(31, 5, "failure"));
+    let (app, _transport, cx) = signed_in(exchanges, cx);
+    press("ctrl-5", cx);
+    let selected = |cx: &mut VisualTestContext| {
+        let screen = screen(&app, cx);
+        screen.read_with(cx, |screen, cx| {
+            screen.list().and_then(|list| list.read(cx).selected())
+        })
+    };
+
+    click("actions-show-all", cx);
+    assert_eq!(rows(&app, cx), [31, 30, 29]);
+    press("down", cx);
+    assert_eq!(selected(cx), Some(30), "CI's older run is selected");
+
+    click("actions-show-all", cx);
+    assert_eq!(rows(&app, cx), [31, 29]);
+    assert_eq!(selected(cx), Some(31), "the selection is on a listed run");
+    press("ctrl-shift-g", cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/ada/widgets/actions/runs/31"),
+        "Ctrl+Shift+G opens the selected, listed run"
+    );
+}

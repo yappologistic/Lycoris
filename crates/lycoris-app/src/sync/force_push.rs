@@ -1,6 +1,11 @@
 //! "Force push with lease…": the confirmation that says exactly what the
 //! push replaces on the remote, then a push that cannot delete work the user never saw.
 //!
+//! The push goes where a plain push of the branch goes ([`lycoris_git::PushRoute`]), which
+//! need not be its upstream: in a fork set up by hand a branch pulls from `upstream/main` and
+//! pushes to `origin/<branch>`, and it is the latter a rewritten branch has to replace. The
+//! dialog names that remote and that branch, and the lease is its remote-tracking commit.
+//!
 //! Two guards protect the remote, both on the remote-tracking commit the dialog showed (the
 //! lease):
 //!
@@ -25,8 +30,8 @@ use gpui::{
     Task, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use lycoris_git::{
-    BranchKind, CommitSummary, Interrupt, LogQuery, LogScope, Oid, PullMode, UnintegratedCommit,
-    UpstreamState,
+    BranchKind, CommitSummary, Interrupt, LogQuery, LogScope, Oid, PullMode, PushRoute,
+    UnintegratedCommit, UpstreamState,
 };
 use lycoris_state::{RepoSnapshot, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Theme};
@@ -44,33 +49,63 @@ const LISTED: usize = 5;
 pub(crate) struct Plan {
     /// The current branch.
     pub(crate) branch: String,
-    /// The remote its upstream is on.
+    /// Its commit.
+    pub(crate) local: Oid,
+    /// The remote a push of the branch goes to.
     pub(crate) remote: String,
-    /// The remote-tracking branch's commit: the lease.
+    /// The branch replaced there, by its name on the remote.
+    pub(crate) destination: String,
+    /// The commit of that branch's remote-tracking branch: the lease.
     pub(crate) lease: Oid,
-    /// Commits on the remote branch that the local branch does not have.
-    pub(crate) replaced: usize,
+    /// Commits on the remote branch that the local branch does not have. Known from the
+    /// snapshot when the replaced branch is the upstream; `None` when it is another branch
+    /// (a fork's), which the dialog then counts in the background.
+    pub(crate) replaced: Option<usize>,
 }
 
 impl Plan {
-    /// The plan for the current branch, when it tracks a remote branch that exists.
-    pub(crate) fn of(snapshot: &RepoSnapshot) -> Option<Plan> {
+    /// The plan for the current branch: it replaces the branch a plain push would update
+    /// (`route`, the branch's [`lycoris_git::Repository::push_route`]), when that branch is
+    /// known here by a remote-tracking branch. `None` otherwise: nothing is there to replace.
+    pub(crate) fn of(snapshot: &RepoSnapshot, route: Option<&PushRoute>) -> Option<Plan> {
         let name = snapshot.head.branch_name()?;
         let branch = current_branch(&snapshot.branches, name)?;
-        let upstream = branch.upstream.as_ref()?;
-        let UpstreamState::Tracking(counts) = upstream.state else {
-            return None;
-        };
-        let remote = super::verb::remote_of(upstream.name.as_bstr(), &snapshot.remotes)?;
+        let route = route.filter(|route| route.branch.as_bytes() == name.as_bytes())?;
+        let tracking_name = format!("{}/{}", route.remote, route.destination);
         let tracking = snapshot.branches.iter().find(|candidate| {
-            candidate.kind == BranchKind::Remote && candidate.full_name == upstream.full_name
+            candidate.kind == BranchKind::Remote && candidate.name == tracking_name.as_bytes()
         })?;
+        let replaced = branch
+            .upstream
+            .as_ref()
+            .filter(|upstream| upstream.full_name == tracking.full_name)
+            .and_then(|upstream| match upstream.state {
+                UpstreamState::Tracking(counts) => Some(counts.behind),
+                UpstreamState::Gone => None,
+            });
         Some(Plan {
             branch: name.to_string(),
-            remote: remote.name.to_string(),
+            local: branch.oid,
+            remote: route.remote.clone(),
+            destination: route.destination.clone(),
             lease: tracking.oid,
-            replaced: counts.behind,
+            replaced,
         })
+    }
+
+    /// The plan for the current branch of `model`'s repository: [`Plan::of`] with the route
+    /// from the configuration the repository holds since it was opened (no disk access).
+    pub(crate) fn for_model(model: &Entity<RepositoryModel>, cx: &gpui::App) -> Option<Plan> {
+        let model = model.read(cx);
+        let snapshot = model.snapshot()?;
+        let branch = snapshot.head.branch_name()?.to_string();
+        let route = model.repository()?.push_route(&branch);
+        Plan::of(snapshot, route.as_ref())
+    }
+
+    /// The replaced branch as the dialog names it: `main on origin`.
+    fn target(&self) -> String {
+        format!("{} on {}", self.destination, self.remote)
     }
 }
 
@@ -105,6 +140,9 @@ pub struct ForcePushDialog {
     /// The replaced commits' subjects, once read; `None` while reading or when they cannot be
     /// listed exactly (merges among them).
     subjects: Option<Vec<SharedString>>,
+    /// How many commits of the remote branch the local branch lacks: the plan's count, else
+    /// the one read in the background; `None` while that is read or when it failed.
+    replaced: Option<usize>,
     check: Check,
     /// The user chose "Replace anyway…" (or came from the banner's button).
     replacing: bool,
@@ -135,10 +173,11 @@ impl ForcePushDialog {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let repository = model.read(cx).repository().cloned();
-        let (branch, lease, count) = (plan.branch.clone(), plan.lease, plan.replaced);
+        let (branch, lease, known) = (plan.branch.clone(), plan.lease, plan.replaced);
+        let local = plan.local;
         let read = cx.background_spawn(async move {
             let Some(repository) = repository else {
-                return (None, Check::Unknown);
+                return (None, known, Check::Unknown);
             };
             let check = match repository.unintegrated(&branch, lease) {
                 Ok(commits) if commits.is_empty() => Check::Integrated,
@@ -148,27 +187,41 @@ impl ForcePushDialog {
                     Check::Unknown
                 }
             };
-            let query = LogQuery {
-                scope: LogScope::Tips(vec![lease]),
-                offset: 0,
-                limit: count,
-            };
-            let subjects = repository
-                .log(&query, &Interrupt::new())
-                .ok()
-                .and_then(|page| replaced_subjects(&page.commits, count));
-            (subjects, check)
+            // The snapshot counts against the upstream only: another branch is counted here.
+            let count = known.or_else(|| {
+                repository
+                    .compare_ids(local, lease, &Interrupt::new())
+                    .map_err(|error| {
+                        tracing::warn!(%error, "cannot count what a force push replaces");
+                    })
+                    .ok()
+                    .map(|comparison| comparison.behind.total())
+            });
+            let subjects = count.and_then(|count| {
+                let query = LogQuery {
+                    scope: LogScope::Tips(vec![lease]),
+                    offset: 0,
+                    limit: count,
+                };
+                repository
+                    .log(&query, &Interrupt::new())
+                    .ok()
+                    .and_then(|page| replaced_subjects(&page.commits, count))
+            });
+            (subjects, count, check)
         });
         let load = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let (subjects, check) = read.await;
+            let (subjects, replaced, check) = read.await;
             this.update(cx, |this, cx| {
                 this.subjects = subjects;
+                this.replaced = replaced;
                 this.check = check;
                 cx.notify();
             })
             .ok();
         });
         ForcePushDialog {
+            replaced: plan.replaced,
             plan,
             controller,
             focus,
@@ -204,6 +257,7 @@ impl ForcePushDialog {
         let Plan {
             branch,
             remote,
+            destination,
             lease,
             ..
         } = self.plan.clone();
@@ -213,7 +267,7 @@ impl ForcePushDialog {
             Vec::new()
         };
         self.controller.update(cx, |controller, cx| {
-            controller.force_push(&branch, &remote, lease, &replacing, cx);
+            controller.force_push(&branch, &remote, &destination, lease, &replacing, cx);
         });
     }
 
@@ -237,12 +291,9 @@ impl ForcePushDialog {
         theme: &Theme,
         cx: &Context<'_, Self>,
     ) -> (String, Vec<AnyElement>, Vec<AnyElement>) {
-        let Plan {
-            branch,
-            remote,
-            replaced,
-            ..
-        } = &self.plan;
+        let Plan { branch, remote, .. } = &self.plan;
+        // The branch replaced: a fork or a renamed upstream names it differently.
+        let target = self.plan.target();
         let text = |line: String| paragraph(theme, line);
         let cancel = Button::new("force-push-cancel", "Cancel")
             .ghost()
@@ -250,18 +301,20 @@ impl ForcePushDialog {
             .into_any_element();
         let unintegrated = self.unintegrated();
         if unintegrated.is_empty() {
-            let summary = if *replaced == 0 {
-                format!("Your branch replaces {branch} on {remote}. Nothing there is missing here.")
-            } else if self.check == Check::Integrated {
-                format!(
+            let summary = match self.replaced {
+                // Still counting (a branch that is not the upstream), or the count failed.
+                None => format!("Your branch replaces {target}."),
+                Some(0) => {
+                    format!("Your branch replaces {target}. Nothing there is missing here.")
+                }
+                Some(replaced) if self.check == Check::Integrated => format!(
                     "This replaces {} on {remote} that your branch had before you rewrote it.",
-                    commits(*replaced)
-                )
-            } else {
-                format!(
+                    commits(replaced)
+                ),
+                Some(replaced) => format!(
                     "This replaces {} on {remote} that are not on your branch.",
-                    commits(*replaced)
-                )
+                    commits(replaced)
+                ),
             };
             let mut body = vec![text(summary)];
             body.extend(
@@ -277,11 +330,12 @@ impl ForcePushDialog {
                 .danger()
                 .on_click(cx.listener(|this, _, window, cx| this.force_push(window, cx)))
                 .into_any_element();
-            return (
-                format!("Force push {branch} to {remote}?"),
-                body,
-                vec![cancel, confirm],
-            );
+            let title = if self.plan.destination == *branch {
+                format!("Force push {branch} to {remote}?")
+            } else {
+                format!("Force push {branch} to {target}?")
+            };
+            return (title, body, vec![cancel, confirm]);
         }
 
         let named: Vec<SharedString> = unintegrated.iter().map(describe).collect();
@@ -289,8 +343,8 @@ impl ForcePushDialog {
         if self.replacing {
             let body = vec![
                 text(format!(
-                    "These {count} will be deleted from {branch} on {remote}. They were never on \
-                     your branch, and Undo cannot put them back on {remote}:"
+                    "These {count} will be deleted from {target}. They were never on your \
+                     branch, and Undo cannot put them back on {remote}:"
                 )),
                 commit_list(theme, &named),
                 text(
@@ -311,8 +365,8 @@ impl ForcePushDialog {
         }
         let body = vec![
             text(format!(
-                "{branch} on {remote} has {count} that were never on your branch. A force push \
-                 would delete them:"
+                "{target} has {count} that were never on your branch. A force push would \
+                 delete them:"
             )),
             commit_list(theme, &named),
             text("Pull to bring them into your branch, then push again.".to_owned()),

@@ -430,3 +430,39 @@ fn hook_lines_arrive_while_the_hook_runs() {
         "the first line came a second before the hook finished"
     );
 }
+
+/// Amending with the last commit's own changes staged away would leave it empty. git exits
+/// with 1 as it does for a rejecting hook, so with a hook installed that passed, the hook
+/// must not be blamed: the refusal says what to do instead.
+#[test]
+fn an_amend_that_would_empty_the_commit_is_refused_and_never_blamed_on_a_hook() {
+    let repo = TestRepo::script("write a.txt one\ncommit first\nwrite a.txt two\ncommit second");
+    let head = repo.rev_parse("HEAD");
+    hook(&repo, "pre-commit", "exit 0");
+    repo.write("a.txt", "one\n");
+    repo.git(&["add", "a.txt"]);
+    let amend = CommitRequest {
+        message: "second".to_owned(),
+        amend: true,
+        ..CommitRequest::default()
+    };
+    let engine = open(&repo);
+    let outcome = engine.create_commit(&amend);
+    let Err(lycoris_git::GitError::Refused { reason }) = &outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert!(reason.contains("empty"), "{reason}");
+    assert!(
+        !reason.contains("git reset"),
+        "no terminal advice: {reason}"
+    );
+    assert_eq!(repo.rev_parse("HEAD"), head, "nothing was committed");
+
+    // Asking for the empty commit is the way through.
+    let allowed = CommitRequest {
+        allow_empty: true,
+        ..amend
+    };
+    committed(engine.create_commit(&allowed).unwrap());
+    assert_eq!(repo.git(&["diff", "HEAD~1", "HEAD", "--name-only"]), "");
+}

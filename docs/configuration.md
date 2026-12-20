@@ -40,7 +40,8 @@ Lycoris never refuses to start over a configuration file:
 | A key this version does not know | kept as it is, and reported |
 | A value of the wrong type, or an unknown choice | that key takes its default; the rest applies |
 | A number outside its range | moved to the nearest allowed value |
-| The file is not valid TOML | it is renamed `settings.toml.bad-<UTC timestamp>` and the defaults load |
+| The file is not valid TOML when Lycoris starts | it is renamed `settings.toml.bad-<UTC timestamp>` and the defaults load |
+| The file stops being valid TOML while Lycoris runs (an edit with a typo) | nothing changes: the settings in use stay, the file stays where it is, and a notice says what is wrong until it is fixed |
 
 A `keymap.toml` that is not valid TOML changes nothing: the bindings that worked stay, and a notice says what is wrong.
 A single broken entry is skipped and named in the notice; the other entries load.

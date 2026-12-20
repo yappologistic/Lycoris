@@ -80,7 +80,14 @@ fn create_dirs(dir: &Path) -> io::Result<()> {
 /// then `fsync` the directory so the rename itself is durable. On any failure before the
 /// rename the temporary file is removed and `path` is untouched. Creates the parent
 /// directory when it is missing.
+///
+/// When `path` is a symbolic link (a dotfiles manager keeps `settings.toml` elsewhere), the
+/// file it points to is replaced, in that file's directory, and the link stays: replacing the
+/// link itself would cut the file off from where the user keeps it. A link whose target does
+/// not exist is replaced as before.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), StoreError> {
+    let target = link_target(path);
+    let path = target.as_deref().unwrap_or(path);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     create_dirs(dir).map_err(StoreError::io("create directory", dir))?;
 
@@ -109,6 +116,14 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), StoreError> {
     File::open(dir)
         .and_then(|dir| dir.sync_all())
         .map_err(StoreError::io("sync directory", dir))
+}
+
+/// The existing file `path` points to when it is a symbolic link (followed to the end), or
+/// `None` when it is not a link or its target does not exist.
+fn link_target(path: &Path) -> Option<std::path::PathBuf> {
+    let is_link =
+        fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink());
+    is_link.then(|| fs::canonicalize(path).ok()).flatten()
 }
 
 #[cfg(test)]

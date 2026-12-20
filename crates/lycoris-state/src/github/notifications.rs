@@ -332,7 +332,10 @@ impl InboxFilter {
 /// `complete` says the pages reached the end of the listing: the result is then exactly the
 /// fetched threads. Otherwise the pages cover the window from their oldest `updated_at` to
 /// now; known threads inside it that GitHub no longer lists are dropped (done elsewhere), and
-/// older ones stay. The result is newest first, ties by id, without duplicates.
+/// older ones stay. A known thread updated in the very second of the oldest fetched one stays
+/// too: GitHub's times are whole seconds, so it may be the first row of the page that was not
+/// read, and a thread wrongly kept is less harm than a notification that vanishes. The result
+/// is newest first, ties by id, without duplicates.
 pub fn merge_listing(
     known: &[NotificationThread],
     fetched: Vec<NotificationThread>,
@@ -346,7 +349,7 @@ pub fn merge_listing(
         merged.extend(
             known
                 .iter()
-                .filter(|old| !fetched_ids.contains(&old.id) && old.updated_at < window_start)
+                .filter(|old| !fetched_ids.contains(&old.id) && old.updated_at <= window_start)
                 .cloned(),
         );
     }
@@ -1801,6 +1804,27 @@ mod tests {
 
         assert_eq!(ids(&merged), ["4", "2", "1"]);
         assert_eq!(merged[1].updated_at, at(40));
+    }
+
+    #[test]
+    fn a_partial_listing_keeps_a_known_thread_that_ties_with_its_oldest_row() {
+        // Threads 2 and 5 were updated in the same second. The fetched page ends between
+        // them: 5 is the first row of the next page, which the poll did not read.
+        let known = vec![
+            thread("3", 45, "comment", true),
+            thread("2", 20, "comment", true),
+            thread("5", 20, "mention", true),
+            thread("1", 10, "comment", false),
+        ];
+        let fetched = vec![
+            thread("4", 50, "mention", true),
+            thread("3", 45, "comment", true),
+            thread("2", 20, "comment", true),
+        ];
+
+        let merged = merge_listing(&known, fetched, false);
+
+        assert_eq!(ids(&merged), ["4", "3", "2", "5", "1"]);
     }
 
     #[test]

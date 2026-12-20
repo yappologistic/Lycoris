@@ -22,7 +22,8 @@ use bstr::{BStr, BString, ByteSlice as _};
 
 use crate::oplog::paths::{Store, changed_paths, expand_paths};
 use crate::{
-    GitError, Interrupt, PatchTarget, PathSnapshot, PathState, Repository, Snapshot, WorktreeState,
+    Change, GitError, Interrupt, PatchTarget, PathSnapshot, PathState, Repository, Snapshot,
+    WorktreeState,
 };
 
 /// What [`Repository::discard`] throws away.
@@ -36,7 +37,10 @@ pub enum Discard {
     Paths(Vec<BString>),
     /// Only the unstaged changes of these paths: files return to their staged content and
     /// untracked files are deleted; the index is untouched. Conflicted paths and paths
-    /// without changes are skipped.
+    /// without changes are skipped. A file added with `git add -N` (intent-to-add) holds
+    /// nothing in the index, so all of it is unstaged: it is deleted like an untracked file
+    /// and its placeholder leaves the index (`git restore` would write the placeholder's
+    /// empty content over the file and keep listing it as new).
     Unstaged(Vec<BString>),
     /// Some lines of one file: `patch` (from `lycoris_diff::selection_patch` with
     /// `PatchMode::Discard`) is applied in reverse to the working tree.
@@ -95,18 +99,38 @@ impl Repository {
             }
             Discard::Paths(_) | Discard::All => self.discard_to_head(&paths, &states)?,
             Discard::Unstaged(_) => {
+                let intent_to_add: HashSet<&BStr> = status
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.worktree == Some(Change::Added))
+                    .map(|entry| entry.path.as_bstr())
+                    .collect();
                 let mut to_index = Vec::new();
+                let mut placeholders = Vec::new();
                 for (path, state) in paths.iter().zip(&states) {
                     let staged = state.index.iter().any(|entry| entry.stage == 0);
                     let conflicted = state.index.iter().any(|entry| entry.stage != 0);
                     if conflicted || state.worktree == WorktreeState::Directory {
                         continue;
                     }
-                    if staged {
+                    if intent_to_add.contains(path.as_bstr()) {
+                        placeholders.push(path.clone());
+                    } else if staged {
                         if state.worktree != WorktreeState::MatchesIndex {
                             to_index.push(path.clone());
                         }
                     } else if state.index.is_empty() {
+                        self.remove_file(path.as_ref())?;
+                    }
+                }
+                if !placeholders.is_empty() {
+                    self.with_pathspecs(
+                        ["rm", "--cached", "--quiet", "--ignore-unmatch"],
+                        &placeholders,
+                    )
+                    .run(&Interrupt::new())?
+                    .ensure_success()?;
+                    for path in &placeholders {
                         self.remove_file(path.as_ref())?;
                     }
                 }

@@ -725,6 +725,9 @@ impl RunListView {
     /// Shows every run, or each workflow's newest.
     pub fn toggle_all(&mut self, cx: &mut Context<'_, Self>) {
         self.show_all = !self.show_all;
+        // Back to each workflow's newest run, an older run that was selected is no longer
+        // listed: the keys and the row menu would act on a row nobody sees.
+        self.select_first_if_none(cx);
         cx.notify();
     }
 

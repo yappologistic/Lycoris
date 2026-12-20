@@ -212,6 +212,65 @@ fn without_a_secret_service_the_sign_in_lasts_for_the_session_and_says_so(cx: &m
     );
 }
 
+#[gpui::test]
+fn adding_an_account_that_is_already_signed_in_says_none_was_added(cx: &mut TestAppContext) {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lycoris-github/tests/fixtures/viewer.json"
+    );
+    let mut fixture: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let viewer = fixture["exchanges"][0].clone();
+    let inbox: serde_json::Value = serde_json::from_str(&quiet_inbox()).unwrap();
+    // Both sign-ins ask who the token belongs to; the second may or may not poll the inbox
+    // again, so its unused exchanges are checked by hand below.
+    let exchanges = fixture["exchanges"].as_array_mut().unwrap();
+    exchanges.extend([viewer, inbox.clone(), inbox]);
+    let transport = Arc::new(ReplayTransport::from_json(&fixture.to_string()).unwrap());
+    transport.allow_unused("the second sign-in may not poll the inbox again");
+    let serving = transport.clone();
+    let (_dirs, shell, cx) = open(cx, None, move |services| {
+        services.secrets = Arc::new(MemoryStore::new());
+        services.transport = serving;
+    });
+    let sign_in_with_the_token = |cx: &mut VisualTestContext| {
+        let sign_in = open_sign_in(&shell, cx);
+        let field = sign_in.read_with(cx, |dialog, _| dialog.token_field().clone());
+        field.update(cx, |field, cx| field.set_text("ghp_FAKEpastedtoken", cx));
+        sign_in.update_in(cx, SignInDialog::sign_in_with_token);
+        cx.run_until_parked();
+        dialog::<SignInDialog>(&shell, cx).map_or_else(Vec::new, |done| {
+            done.read_with(cx, |dialog, _| dialog.notes())
+        })
+    };
+    let first = sign_in_with_the_token(cx);
+    assert!(
+        first.iter().all(|note| !note.contains("already signed in")),
+        "the first sign-in added the account: {first:?}"
+    );
+    if dialog::<SignInDialog>(&shell, cx).is_some() {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    // The browser (here, the same token) is still signed in as octocat.
+    let second = sign_in_with_the_token(cx);
+    assert!(
+        second.first().is_some_and(
+            |note| note.starts_with("octocat was already signed in, so no account was added.")
+        ),
+        "the dialog stays open to say no account was added: {second:?}"
+    );
+    assert_eq!(token_source(cx), Some(TokenSource::Keyring));
+    assert!(
+        transport
+            .unused()
+            .iter()
+            .all(|line| !line.contains("/user")),
+        "both sign-ins asked GitHub: {:?}",
+        transport.unused()
+    );
+}
+
 /// Signs in with a pasted token from the keyboard (the field has focus when the dialog
 /// opens, Enter signs in); without a secret service the dialog stays on its Done stage to
 /// say the sign-in lasts only for the session.

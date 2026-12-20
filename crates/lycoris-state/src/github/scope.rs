@@ -1057,6 +1057,13 @@ impl<S: GitHubScope> ScopeSync<S> {
         self.fetch.is_some()
     }
 
+    /// Whether a read GitHub failed on its side is about to be tried again without a word on
+    /// screen ([`UNAVAILABLE_RETRIES`]): no fetch runs and no problem shows, yet the value is
+    /// not the answer to the last read. Whoever waits for that answer keeps waiting.
+    pub fn is_retrying_quietly(&self) -> bool {
+        self.retrying_quietly
+    }
+
     /// The screen started (`true`) or stopped showing this scope. Showing revalidates unless
     /// the value is fresh; hiding stops polling.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<'_, Self>) {

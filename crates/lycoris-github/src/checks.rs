@@ -168,6 +168,9 @@ const MAX_RUN_PAGES: usize = 10;
 /// The message of the 403 [`Client::commit_statuses`] repeats from memory.
 const REFUSED_BEFORE: &str = "this token may not read the repository's commit statuses";
 
+/// The combined status a rollup is built with when the token may not read the statuses.
+const NO_STATUSES: &[u8] = br#"{"statuses":[]}"#;
+
 /// Pages of 100 commit statuses read at most (1,000 contexts).
 const MAX_STATUS_PAGES: usize = 10;
 
@@ -588,6 +591,12 @@ impl Client {
     /// cannot be revalidated reliably; so does one with more than 100 commit statuses
     /// (read page by page, up to 1,000). A commit GitHub does not know (not pushed yet) is
     /// [`ApiError::NotFound`].
+    ///
+    /// A plain 403 on the combined status (a token that may read the checks but not the
+    /// statuses) does not fail the rollup: it is then the check runs alone, as the checks view
+    /// lists them. The refusal is remembered as [`Client::commit_statuses`] remembers it, so
+    /// later reads ask for the check runs only, and the returned validator has an empty status
+    /// half, which a client with another token does not send.
     #[tracing::instrument(skip_all)]
     pub async fn check_rollup(
         &self,
@@ -621,23 +630,52 @@ impl Client {
                 ApiError::Validation { .. } => ApiError::NotFound,
                 other => other,
             })?;
-        let status = self
-            .get_conditional(status_url.clone(), STATUS_ROUTE, status_etag)
-            .await?;
-        if matches!(
-            (&runs, &status),
-            (Conditional::NotModified, Conditional::NotModified)
-        ) {
+        // An empty status half was stored by a rollup read without statuses (see below): it
+        // validates nothing, so a token that may read them now is answered in full.
+        let cached_without_statuses = status_etag.is_some_and(str::is_empty);
+        let status_etag = status_etag.filter(|etag| !etag.is_empty());
+        let status = if self.statuses_refused(repo) {
+            None
+        } else {
+            match self
+                .get_conditional(status_url.clone(), STATUS_ROUTE, status_etag)
+                .await
+            {
+                Ok(status) => Some(status),
+                Err(ApiError::Http { status, .. }) if status == http::StatusCode::FORBIDDEN => {
+                    self.refuse_statuses(repo);
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let status_unchanged = match &status {
+            Some(status) => matches!(status, Conditional::NotModified),
+            // Refused: unchanged only if the cached rollup was already read without them.
+            None => cached_without_statuses,
+        };
+        if matches!(runs, Conditional::NotModified) && status_unchanged {
             return Ok(Fetched::NotModified);
         }
 
         // Something changed, so the whole rollup is rebuilt. A part that answered 304 has no
         // body in hand and is fetched again unconditionally.
         let first_page = self.fresh(runs, runs_url.clone(), RUNS_ROUTE).await?;
-        let status = self.fresh(status, status_url.clone(), STATUS_ROUTE).await?;
-        let status_etag = etag_of(&status);
-        let (status_body, statuses_paged) =
-            self.whole_combined_status(&status_url, status.body).await?;
+        let (status_etag, status_body, statuses_paged) = match status {
+            Some(status) => {
+                let status = self.fresh(status, status_url.clone(), STATUS_ROUTE).await?;
+                let status_etag = etag_of(&status);
+                let (body, paged) = self.whole_combined_status(&status_url, status.body).await?;
+                (status_etag, body, paged)
+            }
+            // The rollup is the check runs alone; the empty status half of its validator says
+            // so to the next read.
+            None => (
+                Some(String::new()),
+                bytes::Bytes::from_static(NO_STATUSES),
+                false,
+            ),
+        };
         let mut pages = vec![(runs_url.clone(), first_page)];
         self.follow_pages(&mut pages, &runs_url, RUNS_ROUTE, MAX_RUN_PAGES)
             .await?;

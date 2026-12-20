@@ -27,7 +27,7 @@ use gpui::{Context, EventEmitter, Subscription, Task};
 use lycoris_git::RemoteRepo;
 use lycoris_github::{
     MergeAsync, MergeFacts, MergeMethod, MergeProgress, MergeStateStatus, Mergeable, PullDetail,
-    PullState, QueueState, RepoRef, ReviewDecision,
+    PullState, QueueState, RepoRef, ReviewDecision, RollupState,
 };
 
 use crate::github::scope::{ActivityEvent, GitHubContext};
@@ -169,7 +169,7 @@ impl MergeStatus {
             }
             PullState::Open => {}
         }
-        let sections = vec![review_line(pull), checks_line(facts), branch_line(facts)];
+        let sections = vec![review_line(pull), checks_line(pull), branch_line(facts)];
         let computing = facts.read
             && !pull.draft
             && facts.state == MergeStateStatus::Unknown
@@ -298,8 +298,12 @@ fn review_line(pull: &PullDetail) -> MergeLine {
     }
 }
 
-fn checks_line(facts: &MergeFacts) -> MergeLine {
-    let checks = facts.checks;
+/// The checks section. The counts cover the checks read with the pull request; when the
+/// commit has more (`CheckTally::unread`), the detail says so and GitHub's rollup of the whole
+/// commit decides between failed, unfinished and passed, so a part that passed is never
+/// shown as "All checks have passed".
+fn checks_line(pull: &PullDetail) -> MergeLine {
+    let checks = pull.merge.checks;
     if checks.total() == 0 {
         return MergeLine::new(MergeTone::Neutral, "No checks");
     }
@@ -314,10 +318,16 @@ fn checks_line(facts: &MergeFacts) -> MergeLine {
             parts.push(format!("{n} {word}"));
         }
     }
+    let partial = checks.unread > 0;
+    if partial {
+        parts.push(format!("{} more not counted", checks.unread));
+    }
     let detail = parts.join(", ");
-    if checks.failing > 0 {
+    let failing = checks.failing > 0 || (partial && pull.checks == Some(RollupState::Failure));
+    let pending = checks.pending > 0 || (partial && pull.checks != Some(RollupState::Success));
+    if failing {
         MergeLine::new(MergeTone::Danger, "Some checks were not successful").detail(detail)
-    } else if checks.pending > 0 {
+    } else if pending {
         MergeLine::new(MergeTone::Pending, "Some checks haven't finished").detail(detail)
     } else {
         MergeLine::new(MergeTone::Success, "All checks have passed").detail(detail)
@@ -929,5 +939,50 @@ mod tests {
         );
         pull.merge.checks = CheckTally::default();
         assert_eq!(MergeStatus::of(&pull).sections[1].title, "No checks");
+    }
+
+    /// With more checks than were read, the counts are a part: GitHub's rollup of the whole
+    /// commit decides what the section says, and a hundred passing checks never read as all.
+    #[test]
+    fn checks_that_were_not_read_leave_the_verdict_to_githubs_rollup() {
+        let mut pull = pull();
+        pull.merge.checks = CheckTally {
+            passing: 100,
+            unread: 30,
+            ..CheckTally::default()
+        };
+        pull.checks = Some(RollupState::Failure);
+        let line = &MergeStatus::of(&pull).sections[1];
+        assert_eq!(
+            (line.tone, line.title.as_str()),
+            (MergeTone::Danger, "Some checks were not successful")
+        );
+        assert_eq!(
+            line.detail.as_deref(),
+            Some("100 successful, 30 more not counted")
+        );
+        pull.checks = Some(RollupState::Pending);
+        let line = &MergeStatus::of(&pull).sections[1];
+        assert_eq!(
+            (line.tone, line.title.as_str()),
+            (MergeTone::Pending, "Some checks haven't finished")
+        );
+        // GitHub says the whole commit passed: so do we, still naming what was not counted.
+        pull.checks = Some(RollupState::Success);
+        let line = &MergeStatus::of(&pull).sections[1];
+        assert_eq!(
+            (line.tone, line.title.as_str()),
+            (MergeTone::Success, "All checks have passed")
+        );
+        assert_eq!(
+            line.detail.as_deref(),
+            Some("100 successful, 30 more not counted")
+        );
+        // No rollup to go by: never "all passed" on a part.
+        pull.checks = None;
+        assert_eq!(
+            MergeStatus::of(&pull).sections[1].title,
+            "Some checks haven't finished"
+        );
     }
 }

@@ -36,7 +36,7 @@ impl Repository {
     /// The value of `key` in one configuration file (`git config <scope> --get`), `None` when
     /// that file does not set it. With several values the last one wins, as in git. Blocks.
     pub fn config_get(&self, key: &str, scope: ConfigScope) -> Result<Option<String>, GitError> {
-        get(self.git(), key, Some(scope))
+        get(self.git(), key, Some(scope), &[])
     }
 
     /// The value of `key` as git uses it in this repository: every file (system, global,
@@ -44,7 +44,7 @@ impl Repository {
     /// one winning. `None` when nothing sets it. For settings that change what git does
     /// (`commit.template`, `commit.gpgSign`, `gpg.format`). Blocks.
     pub fn config_value(&self, key: &str) -> Result<Option<String>, GitError> {
-        get(self.git(), key, None)
+        get(self.git(), key, None, &[])
     }
 
     /// Sets `key` to `value` in one configuration file, replacing every value it had there
@@ -64,10 +64,32 @@ impl Repository {
     }
 }
 
-/// The value of `key` in the user's global configuration file, without a repository (the
-/// first-run identity step). `None` when it is not set there. Blocks.
+/// The value of `key` in the user's global configuration file and the files it includes,
+/// without a repository (the first-run identity step, Settings). `None` when they do not set
+/// it. Includes are followed (`--includes`, which git leaves off when one file is named): a
+/// dotfiles layout often keeps `user.name` in an included file, and git uses it. Blocks.
 pub fn config_get_global(key: &str, env: &GitEnv) -> Result<Option<String>, GitError> {
-    get(outside_repositories(env), key, Some(ConfigScope::Global))
+    get(
+        outside_repositories(env),
+        key,
+        Some(ConfigScope::Global),
+        &["--includes"],
+    )
+}
+
+/// [`config_get_global`] for a setting that is a boolean or a word (`commit.gpgSign`,
+/// `pull.rebase`), read as git reads it (`--type=bool-or-str`): a key written with no `=`
+/// is `"true"`, one written `key =` is `"false"`, any other boolean spelling is `"true"` or
+/// `"false"`, and a word (`merges`) is kept. The raw value cannot tell the first two apart:
+/// both are empty. Not for names or paths, which a word like `yes` would turn into `"true"`.
+/// Blocks.
+pub fn config_get_global_flag(key: &str, env: &GitEnv) -> Result<Option<String>, GitError> {
+    get(
+        outside_repositories(env),
+        key,
+        Some(ConfigScope::Global),
+        &["--includes", "--type=bool-or-str"],
+    )
 }
 
 /// Sets (or with `None` removes) `key` in the user's global configuration file, without a
@@ -101,14 +123,18 @@ fn outside_repositories(env: &GitEnv) -> GitCommand<'static> {
     GitCommand::new(Path::new("/")).env(env)
 }
 
+/// `git config <scope> <options> --get key`: `options` are read flags such as `--includes`
+/// and `--type=…`.
 fn get(
     command: GitCommand<'_>,
     key: &str,
     scope: Option<ConfigScope>,
+    options: &[&str],
 ) -> Result<Option<String>, GitError> {
     let output = command
         .arg("config")
         .args(scope.map(ConfigScope::flag))
+        .args(options)
         .args(["--get", "--end-of-options", key])
         .background_read()
         .run(&Interrupt::new())?;

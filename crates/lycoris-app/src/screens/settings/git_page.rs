@@ -14,7 +14,9 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, Subscription, Task,
     Window, div,
 };
-use lycoris_git::{ConfigScope, GitEnv, GitError, config_get_global, config_set_global};
+use lycoris_git::{
+    ConfigScope, GitEnv, GitError, config_get_global, config_get_global_flag, config_set_global,
+};
 use lycoris_state::{Job, NewNotice, RepositoryModel};
 use lycoris_store::GitSettings;
 use lycoris_theme::ActiveTheme as _;
@@ -277,6 +279,8 @@ impl GitPage {
         let repository = active_model(cx).and_then(|model| model.read(cx).repository().cloned());
         let read = cx.background_spawn(async move {
             let global = |key: &str| config_get_global(key, &env).ok().flatten();
+            // As git reads them: a bare `gpgsign` is on, not empty.
+            let flag = |key: &str| config_get_global_flag(key, &env).ok().flatten();
             let local = |key: &str| {
                 repository
                     .as_ref()
@@ -287,14 +291,11 @@ impl GitPage {
                 name: global("user.name"),
                 email: global("user.email"),
                 signing: signing_of(
-                    global("commit.gpgsign").as_deref(),
+                    flag("commit.gpgsign").as_deref(),
                     global("gpg.format").as_deref(),
                 ),
                 signing_key: global("user.signingkey"),
-                pull: pull_of(
-                    global("pull.rebase").as_deref(),
-                    global("pull.ff").as_deref(),
-                ),
+                pull: pull_of(flag("pull.rebase").as_deref(), global("pull.ff").as_deref()),
                 local_name: local("user.name"),
                 local_email: local("user.email"),
             }

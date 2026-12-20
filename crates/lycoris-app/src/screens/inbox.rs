@@ -630,6 +630,9 @@ impl InboxScreen {
         if let Some(index) = self.cursor_index(&keys) {
             self.cursor_row = index;
         } else {
+            // An open row menu was opened on that thread, and its entries run on the cursor
+            // row: it closes with its thread, or "Done" would land on the row that moves up.
+            self.row_menu = None;
             // The cursor's thread left the listing: the row that took its place, or the last.
             // A new listing (another filter, or nothing under the cursor) starts at the top.
             let index = if self.cursor.is_some() {
@@ -783,6 +786,11 @@ impl InboxScreen {
         };
         if !self.selected.contains(&key) {
             self.selected.clear();
+        }
+        // Where the cursor now is, so that it takes the row that moves up there if this
+        // thread leaves the listing (`listing_changed`).
+        if let Some(index) = self.shown_keys(cx).iter().position(|shown| *shown == key) {
+            self.cursor_row = index;
         }
         self.cursor = Some(key);
         let shortcut = |action: &dyn gpui::Action| {

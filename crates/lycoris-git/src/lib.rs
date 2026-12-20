@@ -202,7 +202,9 @@ pub use clone::{CloneError, CloneOptions};
 pub use commit::{CoAuthor, CommitOutcome, CommitRequest};
 pub use commit_signature::VERIFY_DEADLINE;
 pub use commit_signature::{CommitSignature, SignatureFormat, SignatureStatus, SignatureVerdict};
-pub use config::{ConfigScope, config_get_global, config_set_global, trust_directory};
+pub use config::{
+    ConfigScope, config_get_global, config_get_global_flag, config_set_global, trust_directory,
+};
 pub use diff::{DiffRequest, DiffTarget, Whitespace};
 pub use discard::Discard;
 pub use display_text::{display_safe, has_bidi_controls};

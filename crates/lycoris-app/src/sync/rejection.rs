@@ -2,7 +2,8 @@
 //!
 //! The engine classifies the refusal ([`RejectReason`]); this module turns it into plain
 //! words and the button that helps: Pull for a remote that moved on (with "Replace anyway…"
-//! when a force push met commits never integrated locally), Fetch for a stale lease, Sign in
+//! when a force push met commits never integrated locally; "Force push…" instead when the
+//! branch pulls from somewhere else, as in a fork), Fetch for a stale lease, Sign in
 //! again for a token without the `workflow` scope, Open for the page GitHub links to (a
 //! rule), for detected secrets the list of them with "Remove from commits" and "Bypass…"
 //! (`super::push_protection`), and for a refused private email address "Use my noreply
@@ -28,6 +29,10 @@ pub(crate) const FETCH_ACTION: &str = "Fetch";
 /// The name of the custom notice action that opens the explicit "replace the commits you
 /// haven't integrated" confirmation.
 pub(crate) const REPLACE_ACTION: &str = "Replace anyway…";
+
+/// The name of the custom notice action that opens the force-push review, for a refused push
+/// that no pull can answer.
+pub(crate) const FORCE_PUSH_ACTION: &str = "Force push…";
 
 /// The name of the custom notice action that sets this repository's commit address to the
 /// account's noreply address, after asking.
@@ -164,6 +169,28 @@ pub(crate) fn post(
         push_protection::remember(repo, detected_secrets(message), cx);
     }
     notices.post(notice(reason, context).scope(repo), cx);
+}
+
+/// Posts the banner for a push that `destination` on `remote` refused because it has commits
+/// the local branch lacks, when the local branch pulls from another branch (one in a fork
+/// that follows the original repository). A pull brings in nothing of what is there, so the
+/// next step is the force-push review: what is there is usually the branch's own earlier
+/// commits, rewritten since.
+pub(crate) fn post_apart(
+    notices: &mut NoticeCenter,
+    repo: RepoId,
+    destination: &str,
+    remote: &str,
+    cx: &mut gpui::Context<'_, NoticeCenter>,
+) {
+    clear(notices, repo, cx);
+    let notice = NewNotice::error(format!(
+        "{TITLE_PREFIX}: {destination} on {remote} has commits you don't have, and this branch \
+         doesn't pull from it. Review them, then force push to replace them."
+    ))
+    .placement(Placement::Banner)
+    .action(NoticeAction::Custom(FORCE_PUSH_ACTION.into()));
+    notices.post(notice.scope(repo), cx);
 }
 
 /// Dismisses the push-rejection banners of `repo`: the push they were about went through or

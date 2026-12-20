@@ -277,3 +277,53 @@ fn a_reload_racing_a_change_never_undoes_it(cx: &mut TestAppContext) {
     let on_disk = fs::read_to_string(paths.settings_file()).unwrap();
     assert!(on_disk.contains("theme = \"light\""), "{on_disk}");
 }
+
+/// The user edits `settings.toml` while the app runs and saves it with a typo. The reload that
+/// follows keeps the settings in use (no flash to the defaults) and leaves the user's file
+/// where it is, open in their editor; one banner says what is wrong, also after the window
+/// regains focus again, and the fixed file applies.
+#[gpui::test]
+fn a_hand_edit_with_a_typo_keeps_the_settings_and_the_file(cx: &mut TestAppContext) {
+    let (_root, paths) = temp_paths();
+    write_file(&paths, "[appearance]\ntheme = \"light\"\nui_size = 15.0\n");
+    let (model, notices) = model(Some(paths.clone()), cx);
+    let typo = "[appearance]\ntheme = light\nui_size = 15.0\n";
+    write_file(&paths, typo);
+
+    model.update(cx, SettingsModel::reload);
+    cx.run_until_parked();
+    model.update(cx, SettingsModel::reload);
+    cx.run_until_parked();
+
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.settings().appearance.theme, ThemeSetting::Light);
+        assert_eq!(model.settings().appearance.ui_size, 15.0);
+    });
+    assert_eq!(fs::read_to_string(paths.settings_file()).unwrap(), typo);
+    let moved_aside: Vec<_> = fs::read_dir(&paths.config)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "settings.toml")
+        .collect();
+    assert_eq!(moved_aside, Vec::<String>::new());
+    notices.read_with(cx, |notices, _| {
+        let [notice] = notices.notices() else {
+            panic!("expected one notice, got {:?}", notices.notices());
+        };
+        assert_eq!(notice.placement, Placement::Banner);
+        assert_eq!(
+            notice.repeats, 1,
+            "posted once, not again on the second reload"
+        );
+        let detail = notice.detail.as_deref().unwrap();
+        assert!(detail.contains("current settings"), "{detail}");
+    });
+
+    write_file(&paths, "[appearance]\ntheme = \"dark\"\nui_size = 15.0\n");
+    model.update(cx, SettingsModel::reload);
+    cx.run_until_parked();
+    assert_eq!(
+        model.read_with(cx, |model, _| model.settings().appearance.theme),
+        ThemeSetting::Dark
+    );
+}

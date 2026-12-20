@@ -212,14 +212,32 @@ impl Repository {
 
     /// Parent number `index` (0 is the first) of commit `oid`, or `None` when it has fewer
     /// parents (a root commit has none).
+    ///
+    /// The parents are the ones git walks: a commit a shallow clone's history is cut at
+    /// records parents that were never downloaded, and git treats it as a root commit (its
+    /// diff adds every file). Naming such a parent to git would fail with "bad object".
     pub(crate) fn parent(&self, oid: Oid, index: usize) -> Result<Option<String>, GitError> {
         let repo = self.gix();
         let commit = crate::history::find_commit(&repo, oid)?;
+        if is_shallow_boundary(&repo, oid)? {
+            return Ok(None);
+        }
         Ok(commit
             .parent_ids()
             .nth(index)
             .map(|parent| parent.to_string()))
     }
+}
+
+/// Whether `repo` is a shallow clone whose history is cut at commit `oid`: the commit names
+/// parents, but they were never downloaded (`git clone --depth`). One read of the small
+/// `shallow` file, which the handle keeps until it changes.
+pub(crate) fn is_shallow_boundary(repo: &gix::Repository, oid: Oid) -> Result<bool, GitError> {
+    let boundary = repo
+        .shallow_commits()
+        .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?;
+    let oid = gix::ObjectId::from(oid);
+    Ok(boundary.is_some_and(|commits| commits.iter().any(|commit| *commit == oid)))
 }
 
 /// `output` without git's `* Unmerged path <path>` notices (see the module docs). No patch

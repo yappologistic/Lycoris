@@ -348,6 +348,10 @@ pub const FIRST_RUN_FIELD_WIDTH: Pixels = px(280.);
 pub const CLONE_LIST_HEIGHT: Pixels = px(280.);
 
 // Branches, tags and sync.
+/// Widest the title bar's branch button grows: a longer branch name ends in an ellipsis
+/// (the branch switcher lists it whole), so the palette trigger and the window
+/// controls keep their place.
+pub const BRANCH_BUTTON_MAX_WIDTH: Pixels = px(240.);
 /// Width of the branch switcher's popover.
 pub const BRANCH_SWITCHER_WIDTH: Pixels = px(400.);
 /// Tallest the branch switcher's list grows before it scrolls.

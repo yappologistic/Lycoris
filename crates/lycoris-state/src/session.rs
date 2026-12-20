@@ -21,10 +21,15 @@
 //! - **Failures.** Callers report API errors with [`Session::report_error`]. A 401 first tries
 //!   to recover (ask `gh` again, or renew an expiring device-flow token); if that fails the
 //!   account is signed out with exactly one "Signed out" banner, and its client disappears so
-//!   nothing polls with it. A connection failure puts the session offline until a request
-//!   succeeds again ([`Session::report_success`]). A rate limit is remembered with GitHub's
-//!   reset time ([`Session::rate_limited_until`]) until a request succeeds again, so the
-//!   status bar can say when GitHub will answer. A failure on GitHub's side (a 5xx) is noted
+//!   nothing polls with it. A renewal that gets no answer from GitHub's OAuth endpoint (no
+//!   network, a timeout, a 5xx, a rate limit) signs nobody out: the refresh token may well be
+//!   good, so the account stays signed in and the renewal is tried again after
+//!   [`OFFLINE_FIRST_RETRY`], doubling up to [`OFFLINE_MAX_RETRY`]; only GitHub refusing it
+//!   (an OAuth error or a 4xx) signs out. A connection failure puts the session offline
+//!   until a request succeeds again ([`Session::report_success`]). A rate limit is remembered
+//!   with GitHub's reset time ([`Session::rate_limited_until`]) until a request succeeds
+//!   again, so the status bar can say when GitHub will answer. A failure on GitHub's side (a
+//!   5xx) is noted
 //!   too ([`Session::github_failing`]) until a request succeeds or the caller gives up
 //!   ([`Session::report_gave_up`]), so the status bar can say "Retrying…" while something
 //!   retries, and only then.
@@ -75,7 +80,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use gpui::{AppContext as _, AsyncApp, Context, Entity, EventEmitter, Task};
 use lycoris_git::RemoteRepo;
-use lycoris_github::auth::{DeviceFlow, ServerMeta};
+use lycoris_github::auth::{DeviceFlow, DeviceFlowError, ServerMeta};
 use lycoris_github::{
     ApiError, Client, Host, RepoRef, Secret, ServerSchemas, Transport, TransportError, Viewer,
 };
@@ -86,6 +91,7 @@ pub use device::{DeviceSignIn, DeviceSignInState};
 
 use crate::accounts::{Account, AccountStatus, Credential, GhCli, Refresh, TokenSource};
 use crate::notices::{NewNotice, NoticeAction, NoticeCenter, NoticeId, Placement};
+use crate::sync::{OFFLINE_FIRST_RETRY, OFFLINE_MAX_RETRY};
 
 /// The scopes the app needs from a classic token, and what breaks without each.
 pub const NEEDED_SCOPES: &[(&str, &str)] = &[
@@ -197,6 +203,10 @@ pub struct SignedIn {
     pub fine_grained: bool,
     /// Whether the sign-in survives a restart (false when no Secret Service is available).
     pub remembered: bool,
+    /// The account was signed in already, so nothing was added: the token (from a browser
+    /// still signed in to GitHub as that account, `gh`, or a pasted token) only replaced its
+    /// credential. Not after a "Signed out", and never for another login.
+    pub existing_account: bool,
 }
 
 /// Why a sign-in failed.
@@ -213,7 +223,7 @@ pub enum SignInError {
     },
     /// The device flow ended without a token.
     #[error(transparent)]
-    Device(#[from] lycoris_github::auth::DeviceFlowError),
+    Device(#[from] DeviceFlowError),
     /// The address answered, but not as a GitHub Enterprise Server (`GET /api/v3/meta` was
     /// not found or was not GitHub's answer).
     #[error("{host} is not a GitHub Enterprise Server")]
@@ -264,8 +274,13 @@ pub struct Session {
     recoveries: HashMap<AccountKey, Task<()>>,
     /// Profile checks running per account (latest wins).
     checks: HashMap<AccountKey, Task<()>>,
-    /// Timers that renew expiring device-flow tokens five minutes before they expire.
+    /// Timers that renew expiring device-flow tokens five minutes before they expire, or
+    /// try again a renewal that could not reach GitHub.
     renewals: HashMap<AccountKey, Task<()>>,
+    /// The wait before the next try of a renewal that could not reach GitHub, per account:
+    /// [`OFFLINE_FIRST_RETRY`], doubling up to [`OFFLINE_MAX_RETRY`]. Cleared when a renewal
+    /// succeeds.
+    renewal_backoff: HashMap<AccountKey, std::time::Duration>,
     /// Each Enterprise Server host's meta probe: asked once per run (module docs).
     servers: HashMap<String, ServerProbe>,
     /// Which hosts' schemas refused which full documents, shared by every client this
@@ -318,6 +333,7 @@ impl Session {
             recoveries: HashMap::new(),
             checks: HashMap::new(),
             renewals: HashMap::new(),
+            renewal_backoff: HashMap::new(),
             servers: HashMap::new(),
             schemas: ServerSchemas::new(),
             sso: HashMap::new(),
@@ -560,6 +576,7 @@ impl Session {
         self.recoveries.remove(key);
         self.checks.remove(key);
         self.renewals.remove(key);
+        self.renewal_backoff.remove(key);
         self.git_credentials.remove(key);
         self.dismiss_sign_in_notices(key, cx);
         // What the cache deletes below must not come back from memory.
@@ -738,14 +755,19 @@ impl Session {
             let remembered = cx
                 .background_spawn(async move { secrets.set(&store_key, &stored) })
                 .await;
-            let signed_in = SignedIn {
+            let mut signed_in = SignedIn {
                 missing_scopes: missing_scopes(&viewer),
                 fine_grained: viewer.scopes.is_none(),
                 remembered: remembered.is_ok(),
+                existing_account: false,
                 account: key.clone(),
                 viewer: viewer.clone(),
             };
             this.update(cx, |session, cx| {
+                // Read before `install` replaces the entry.
+                signed_in.existing_account = session
+                    .account(&key)
+                    .is_some_and(|account| account.status == AccountStatus::Active);
                 let source = match (&credential, &remembered) {
                     (Credential::GhCli, _) => TokenSource::GhCli,
                     (Credential::Token { .. }, Ok(())) => TokenSource::Keyring,
@@ -936,6 +958,29 @@ impl Session {
         self.renewals.insert(key.clone(), task);
     }
 
+    /// Tries again a renewal that could not reach GitHub, after the account's backoff
+    /// ([`OFFLINE_FIRST_RETRY`], doubling up to [`OFFLINE_MAX_RETRY`]). The account stays
+    /// signed in meanwhile; a 401 from any request also tries at once.
+    fn retry_renewal(&mut self, key: &AccountKey, cx: &mut Context<'_, Self>) {
+        let delay = self
+            .renewal_backoff
+            .get(key)
+            .copied()
+            .unwrap_or(OFFLINE_FIRST_RETRY);
+        self.renewal_backoff
+            .insert(key.clone(), (delay * 2).min(OFFLINE_MAX_RETRY));
+        let timer = cx.background_executor().timer(delay);
+        let key_for_task = key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |session, cx| {
+                session.renewals.remove(&key_for_task);
+                session.recover_or_sign_out(&key_for_task, cx);
+            });
+        });
+        self.renewals.insert(key.clone(), task);
+    }
+
     /// Fetches the account's profile in the background (start-up check of a stored token).
     fn check_profile(&mut self, key: &AccountKey, cx: &mut Context<'_, Self>) {
         let Some(client) = self.client_for_account(key) else {
@@ -989,10 +1034,30 @@ impl Session {
                 }
                 let source = entry.account.token_source;
                 match recovered {
-                    Some((credential, token)) => {
+                    Recovery::Recovered(credential, token, not_stored) => {
+                        session.renewal_backoff.remove(&key_for_task);
+                        // The keyring holds a spent refresh token now: this run goes on with
+                        // the renewed pair, and the user hears at once that the next start
+                        // will ask them to sign in (an account already kept only for this
+                        // run was told so when it signed in).
+                        let source = match not_stored {
+                            Some(error) if source == TokenSource::Keyring => {
+                                session.post_not_remembered(&error, cx);
+                                TokenSource::Session
+                            }
+                            _ => source,
+                        };
                         session.install(&key_for_task, credential, source, Some(token), None, cx);
                     }
-                    None => session.mark_signed_out(&key_for_task, cx),
+                    Recovery::Unreachable(error) => {
+                        session.report_error(&key_for_task, &error, cx);
+                        session.retry_renewal(&key_for_task, cx);
+                        // Nothing changed about the account: announcing it would send every
+                        // view that stopped at a 401 back to GitHub, whose next 401 would
+                        // renew again at once instead of after the backoff.
+                        return;
+                    }
+                    Recovery::Refused => session.mark_signed_out(&key_for_task, cx),
                 }
                 cx.emit(SessionEvent::AccountsChanged);
                 cx.notify();
@@ -1014,6 +1079,7 @@ impl Session {
         self.git_credentials.set(key, None, None);
         self.checks.remove(key);
         self.renewals.remove(key);
+        self.renewal_backoff.remove(key);
         self.post_signed_out(key, cx);
         cx.emit(SessionEvent::SignedOut(key.clone()));
     }
@@ -1242,37 +1308,78 @@ fn read_stored_accounts(
     found
 }
 
+/// Whether GitHub answered a renewal with a client error (4xx, not a rate limit): the
+/// refresh token cannot be used, unlike after no answer or a failure on GitHub's side.
+fn is_refusal(error: &ApiError) -> bool {
+    match error {
+        ApiError::Unauthorized
+        | ApiError::SsoRequired { .. }
+        | ApiError::NotFound
+        | ApiError::Validation { .. }
+        | ApiError::AlreadyExists { .. } => true,
+        ApiError::Http { status, .. } => status.is_client_error(),
+        _ => false,
+    }
+}
+
+/// How a recovery ended.
+enum Recovery {
+    /// A working token, with the credential to keep and, when the secret store would not
+    /// take a renewed pair, why: the pair it holds is spent, so the next start cannot renew.
+    Recovered(Credential, Secret, Option<SecretError>),
+    /// GitHub's OAuth endpoint gave no OAuth answer (no network, a timeout, a 5xx, a rate
+    /// limit, a page that is not its JSON): nothing is known about the refresh token, so the
+    /// account stays and the renewal is retried.
+    Unreachable(ApiError),
+    /// No token can be had: the account must sign in again.
+    Refused,
+}
+
 /// Tries to get a working token after a 401: a new one from `gh`, or a renewed device-flow
-/// token (stored before it is returned). `None` means the account must sign in again.
+/// token (stored before it is returned).
 async fn recover(
     services: &SessionServices,
     key: &AccountKey,
     credential: Credential,
     rejected: Option<&Secret>,
     cx: &mut AsyncApp,
-) -> Option<(Credential, Secret)> {
+) -> Recovery {
     match credential {
         Credential::GhCli => {
             // `gh` may have refreshed or replaced its token; the rejected one is no use.
             let gh = services.gh.clone();
             let host = key.host.clone();
-            let token = cx.background_spawn(async move { gh.token(&host) }).await?;
-            (!same_token(Some(&token), rejected)).then_some((Credential::GhCli, token))
+            match cx.background_spawn(async move { gh.token(&host) }).await {
+                Some(token) if !same_token(Some(&token), rejected) => {
+                    Recovery::Recovered(Credential::GhCli, token, None)
+                }
+                _ => Recovery::Refused,
+            }
         }
         Credential::Token {
             refresh: Some(refresh),
             ..
         } => {
-            let host = Host::new(&key.host).ok()?;
+            let Ok(host) = Host::new(&key.host) else {
+                return Recovery::Refused;
+            };
             let flow = DeviceFlow::new(host, refresh.client_id.clone(), services.transport.clone());
             let renewed = match flow.refresh(&refresh.token).await {
                 Ok(renewed) => renewed,
+                // No answer, a 5xx, a rate limit or a page that is not OAuth JSON (a captive
+                // portal) says nothing about the refresh token; a 4xx is GitHub refusing.
+                Err(DeviceFlowError::Api(error)) if !is_refusal(&error) => {
+                    tracing::info!(account = %key, %error, "could not reach GitHub to renew the token");
+                    return Recovery::Unreachable(error);
+                }
                 Err(error) => {
                     tracing::info!(account = %key, %error, "could not renew the token");
-                    return None;
+                    return Recovery::Refused;
                 }
             };
-            let credential = renewed_credential(renewed, refresh.client_id)?;
+            let Some(credential) = renewed_credential(renewed, refresh.client_id) else {
+                return Recovery::Refused;
+            };
             let stored = credential.encode();
             let secrets = services.secrets.clone();
             let store_key = key.clone();
@@ -1280,16 +1387,16 @@ async fn recover(
             let saved = cx
                 .background_spawn(async move { secrets.set(&store_key, &stored) })
                 .await;
-            if let Err(error) = saved {
+            if let Err(error) = &saved {
                 tracing::warn!(account = %key, %error, "could not store the renewed token");
             }
             let Credential::Token { token, .. } = &credential else {
-                return None;
+                return Recovery::Refused;
             };
             let token = token.clone();
-            Some((credential, token))
+            Recovery::Recovered(credential, token, saved.err())
         }
-        Credential::Token { refresh: None, .. } => None,
+        Credential::Token { refresh: None, .. } => Recovery::Refused,
     }
 }
 

@@ -80,6 +80,12 @@ impl SyncButton {
         ) && on_branch
             && has_remote
             && tracks_upstream(snapshot);
+        // A force push replaces the branch a push goes to, when it is known here.
+        let replaces = self
+            .controller
+            .read(cx)
+            .active_model(cx)
+            .is_some_and(|model| super::force_push::Plan::for_model(&model, cx).is_some());
         let focus = window.focused(cx);
         let shortcut = |action: &dyn gpui::Action, window: &Window, cx: &App| {
             focus
@@ -137,7 +143,7 @@ impl SyncButton {
                 MenuEntry::new("Force push…", |window, cx| {
                     window.dispatch_action(Box::new(ForcePush), cx);
                 })
-                .disabled(!tracking)
+                .disabled(!replaces)
                 .destructive(),
             )
         });
@@ -248,7 +254,7 @@ impl SyncButton {
 }
 
 /// Whether the current branch tracks an upstream that still exists.
-fn tracks_upstream(snapshot: &RepoSnapshot) -> bool {
+pub(super) fn tracks_upstream(snapshot: &RepoSnapshot) -> bool {
     snapshot
         .head
         .branch_name()

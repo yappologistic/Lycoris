@@ -807,3 +807,51 @@ fn a_rows_menu_copies_its_link_and_marks_it_done(cx: &mut TestAppContext) {
     advance(cx, 8);
     assert_eq!(sent(&transport), ["DELETE /notifications/threads/92"]);
 }
+
+/// A row's menu belongs to the thread it was opened on. When that thread leaves the listing
+/// while the menu is open (done on github.com, seen by the next poll), the cursor moves to
+/// the row that took its place; the menu closes with its thread rather than run its entries
+/// on that other row.
+#[gpui::test]
+fn a_rows_menu_closes_when_its_thread_leaves_the_listing(cx: &mut TestAppContext) {
+    let first = thread("91", "Release", 12, "subscribed", true, 20);
+    let second = thread("92", "Release", 13, "subscribed", true, 10);
+    let third = thread("93", "Release", 14, "subscribed", true, 5);
+    let exchanges = vec![
+        viewer(),
+        listing(None, "W/\"e1\"", &[first.clone(), second, third.clone()]),
+        // Thread 92 was marked done elsewhere: the next poll no longer lists it.
+        listing(Some("W/\"e1\""), "W/\"e2\"", &[first, third]),
+    ];
+    let (_shell, transport, cx) = open_inbox_app(&exchanges, cx);
+    sign_in(cx);
+    cx.simulate_keystrokes("ctrl-6");
+    cx.run_until_parked();
+    assert_eq!(shown(cx), ["91", "92", "93"]);
+
+    right_click("inbox-row-1", cx);
+    assert_eq!(cursor(cx).as_deref(), Some("92"), "the menu's row");
+    let menu_open = |cx: &mut VisualTestContext| {
+        let screen = inbox_screen(cx);
+        screen.read_with(cx, |screen, _| screen.row_menu().is_some())
+    };
+    assert!(menu_open(cx));
+
+    advance(cx, 60);
+    assert_eq!(
+        shown(cx),
+        ["91", "93"],
+        "the poll dropped the menu's thread"
+    );
+    assert!(!menu_open(cx), "the menu went with its thread");
+    assert_eq!(
+        cursor(cx).as_deref(),
+        Some("93"),
+        "the row that took its place"
+    );
+    assert_eq!(
+        sent(&transport),
+        Vec::<String>::new(),
+        "nothing was written"
+    );
+}

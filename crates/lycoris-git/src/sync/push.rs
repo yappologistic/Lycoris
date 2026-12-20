@@ -326,6 +326,14 @@ impl Repository {
                     .strip_prefix(tracking("").as_bytes())
                     .map(|name| name.to_str_lossy().into_owned()),
                 gix::refs::TargetRef::Object(_) => None,
+            })
+            // The remote renamed its default branch and a fetch pruned the old name: git
+            // leaves the recorded HEAD pointing at a branch that is gone, which says nothing.
+            .filter(|name| {
+                repo.try_find_reference(tracking(name).as_str())
+                    .ok()
+                    .flatten()
+                    .is_some()
             });
         // A remote added by hand (not cloned) records no HEAD until `git remote set-head`:
         // the usual names stand in, as for a merge's default base.
@@ -432,8 +440,8 @@ impl PushRoute {
 pub struct PushPlan {
     /// Where the push goes.
     pub route: PushRoute,
-    /// The branch `refs/remotes/<remote>/HEAD` names, else `main` or `master` when the remote
-    /// has one; `None` when neither is known.
+    /// The branch `refs/remotes/<remote>/HEAD` names when the remote still has it, else
+    /// `main` or `master` when the remote has one; `None` when neither is known.
     pub default_branch: Option<String>,
     /// The user confirmed pushing to exactly this destination before
     /// ([`Repository::remember_push_destination`]).

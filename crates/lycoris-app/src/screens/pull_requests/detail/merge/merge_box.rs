@@ -279,6 +279,20 @@ impl MergeBox {
                 .is_some_and(|method| method != MergeMethod::Rebase)
     }
 
+    /// Whether the confirmation for `intent` offers "Delete the branch after merging": a
+    /// merge that lands now (not auto-merge, not the queue), in a repository that keeps
+    /// merged branches, of a head branch the viewer may delete. Sending honours the tick only
+    /// where this holds.
+    fn offers_delete_after(&self, intent: Intent) -> bool {
+        let Some(status) = &self.status else {
+            return false;
+        };
+        intent != Intent::AutoMerge
+            && status.offer.route != Some(MergeRoute::Queue)
+            && !status.offer.deletes_branch_on_merge
+            && self.facts.viewer.delete_head_ref
+    }
+
     fn fill_message(&mut self, cx: &mut Context<'_, Self>) {
         let message = self
             .method
@@ -341,10 +355,15 @@ impl MergeBox {
             return;
         };
         self.error = None;
-        self.delete_when_merged = self.delete_after && !self.facts.delete_branch_on_merge;
+        // The tick counts only where the confirmation showed it. Remembered from another pull
+        // request of this repository, it must not delete a branch the viewer was never asked
+        // about: a fork's branch, or (the fork gone) a branch of this repository that only
+        // shares its name.
+        let offered = self.offers_delete_after(intent);
+        self.delete_when_merged = offered && self.delete_after;
         // Where the tick is offered, the next merge box of this repository starts with it
         // as it was sent.
-        if !self.facts.delete_branch_on_merge {
+        if offered {
             crate::ui_state::remember_merge_deletes_branch(&self.repo, self.delete_after, cx);
         }
         self.phase = Phase::Sending(intent);
@@ -860,10 +879,7 @@ impl MergeBox {
         let send = entity.clone();
         let cancel = entity.clone();
         let toggle = entity;
-        let deletes = intent != Intent::AutoMerge
-            && status.offer.route != Some(MergeRoute::Queue)
-            && !status.offer.deletes_branch_on_merge
-            && self.facts.viewer.delete_head_ref;
+        let deletes = self.offers_delete_after(intent);
         div()
             .flex()
             .flex_col()

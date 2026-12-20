@@ -1601,3 +1601,50 @@ pub(crate) fn menu_shortcut(
     let rest = entry.split_once("shortcut: Some(\"")?.1;
     Some(rest.split_once('"')?.0.to_owned())
 }
+
+/// A row's menu belongs to the pull request it was opened on. When that pull request leaves
+/// the list while the menu is open (merged on github.com, seen by the next poll), the menu
+/// closes with it rather than have "Open" open the first row instead.
+#[gpui::test]
+fn a_rows_menu_closes_when_its_pull_request_leaves_the_list(cx: &mut TestAppContext) {
+    let mut exchanges = first_show(two_rows(), vec![]);
+    // #11 was merged elsewhere: the poll's probe answers anew and the page, read again, no
+    // longer lists it.
+    let mut changed = json!({
+        "response": {
+            "status": 200,
+            "headers": { "etag": "W/\"6f2a1d\"" },
+            "body": [{ "number": 11, "state": "closed", "updated_at": "2026-12-04T08:00:00Z" }]
+        }
+    });
+    changed["request"] =
+        json!({ "method": "GET", "url": PROBE, "headers": { "if-none-match": ETAG } });
+    exchanges.push(changed.to_string());
+    exchanges.push(open_page(
+        vec![labelled(12, "Add the widget")],
+        1,
+        None,
+        None,
+    ));
+    exchanges.extend(badge_runs(PULL_LIST_INTERVAL.as_secs()));
+    let (app, transport, cx) = signed_in(Some(widgets()), exchanges, cx);
+    show_screen(cx);
+    let row = cx.debug_bounds("pull-row-1").expect("#11 is drawn");
+    cx.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(row.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    let menu_open = |cx: &mut VisualTestContext| {
+        list(&app, cx).read_with(cx, |list, _| list.row_menu().is_some())
+    };
+    assert!(menu_open(cx), "the menu of #11");
+
+    cx.executor().advance_clock(PULL_LIST_INTERVAL);
+    redraw(cx);
+    assert_eq!(
+        numbers(&app, cx),
+        [12],
+        "the poll dropped the menu's pull request"
+    );
+    assert!(!menu_open(cx), "the menu went with its pull request");
+    assert_eq!(unmatched(&transport), Vec::<String>::new());
+}

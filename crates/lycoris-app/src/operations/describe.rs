@@ -447,6 +447,7 @@ mod tests {
             head_name: Some("feature".into()),
             onto: Some(oid(9)),
             stopped_at: Some(oid(3)),
+            awaits_commit: true,
         };
         let spec = banner(&rebase, 1, &[], None, &[], &Head::Detached { oid: oid(4) }).unwrap();
         assert_eq!(

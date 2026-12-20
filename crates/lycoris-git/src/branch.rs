@@ -335,8 +335,9 @@ impl Repository {
     }
 
     /// The repository's default branch: the branch `refs/remotes/<remote>/HEAD` names
-    /// (`origin` first, then the other remotes by name), else the first local branch among
-    /// `init.defaultBranch`, `main` and `master`. `None` when none of these exists.
+    /// (`origin` first, then the other remotes by name) while the remote still has it, else
+    /// the first local branch among `init.defaultBranch`, `main` and `master`. `None` when
+    /// none of these exists.
     ///
     /// A read (gix, no process); the refs and the configuration are read afresh.
     pub fn default_branch(&self) -> Result<Option<DefaultBranch>, GitError> {
@@ -375,13 +376,17 @@ impl Repository {
             else {
                 continue;
             };
+            // The remote renamed its default branch and a fetch pruned the old name: git
+            // leaves the recorded HEAD pointing at a branch that is gone. It says nothing
+            // then, even while a local branch of the old name is left.
+            if !exists(tracking)? {
+                continue;
+            }
             let local = branch_ref(name.as_bstr());
             let full_name = if exists(local.as_bstr())? {
                 local
-            } else if exists(tracking)? {
-                tracking.to_owned()
             } else {
-                continue;
+                tracking.to_owned()
             };
             return Ok(Some(DefaultBranch {
                 name: name.into(),
