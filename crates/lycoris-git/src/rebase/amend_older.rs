@@ -22,7 +22,7 @@
 use std::path::Path;
 
 use super::{PlanError, TodoItem, TodoList, Verb};
-use crate::{IntegrationOutcome, Interrupt, Oid, Repository};
+use crate::{GitError, IntegrationOutcome, Interrupt, Oid, Repository};
 
 /// The file in `<git dir>/rebase-merge/` that marks a stopped amend of an older commit; it
 /// holds the full id of the commit the `fixup!` commit was made on (module docs).
@@ -69,6 +69,14 @@ impl Repository {
         let head = self.head_commit()?;
         if !self.is_ancestor(target, head)? {
             return Ok(AmendOlder::NotOnBranch);
+        }
+        // A shallow clone's cut-off commit reads as a root, but it has a parent that was
+        // never downloaded: rewriting it as a root would cut the branch's history off there.
+        if crate::diff::is_shallow_boundary(&self.gix(), target)? {
+            return Err(GitError::NotFound {
+                what: format!("the parent of {target}, which this shallow clone has not fetched"),
+            }
+            .into());
         }
         let base = self.first_parent(target)?;
         // Refuses a range with merges before the fixup commit exists.

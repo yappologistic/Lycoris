@@ -311,3 +311,44 @@ fn the_default_branch_is_not_the_old_name_the_remote_renamed_away_from() {
         "a recorded HEAD whose branch is gone from the remote says nothing"
     );
 }
+
+#[test]
+fn amending_the_oldest_commit_of_a_shallow_clone_is_refused_and_changes_nothing() {
+    let origin = TestRepo::new_bare();
+    let seed = TestRepo::script(
+        "write a.txt one\ncommit first\nwrite a.txt two\ncommit second\n\
+         write b.txt b\ncommit third\nwrite b.txt three\ncommit fourth",
+    );
+    seed.git(&["push", "-q", path(&origin), "main"]);
+    let holder = TestRepo::new();
+    let dest = holder.path().join("shallow");
+    let url = format!("file://{}", path(&origin));
+    lycoris_testkit::git_in(
+        holder.path(),
+        &["clone", "-q", "--depth", "2", &url, dest.to_str().unwrap()],
+    );
+    let options = RepositoryOptions {
+        env: env(&holder),
+        ..RepositoryOptions::default()
+    };
+    let repo = Repository::discover_with(&dest, options).unwrap();
+    let head = lycoris_testkit::git_in(&dest, &["rev-parse", "HEAD"]);
+    let boundary = lycoris_testkit::git_in(&dest, &["rev-parse", "HEAD~1"]);
+    fs::write(dest.join("a.txt"), "amended\n").unwrap();
+    lycoris_testkit::git_in(&dest, &["add", "a.txt"]);
+
+    let scratch = holder.home().join("amend-scratch");
+    fs::create_dir_all(&scratch).unwrap();
+    let target = boundary.trim().parse().unwrap();
+    let refused = repo.amend_older(target, &scratch);
+    assert!(refused.is_err(), "{refused:?}");
+
+    // Nothing moved: HEAD, the history below it and the staged change are as they were.
+    assert_eq!(lycoris_testkit::git_in(&dest, &["rev-parse", "HEAD"]), head);
+    let recorded = lycoris_testkit::git_in(&dest, &["cat-file", "-p", boundary.trim()]);
+    assert!(recorded.contains("\nparent "), "{recorded}");
+    assert_eq!(
+        lycoris_testkit::git_in(&dest, &["diff", "--cached", "--name-only"]),
+        "a.txt\n"
+    );
+}
