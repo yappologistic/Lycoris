@@ -1,0 +1,42 @@
+diff --git a/f.txt b/f.txt
+index ac9837c..499a33a 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,5 +1,5 @@
+ line 1
+-line 2
++line two
+ line 3
+ line 4
+ line 5
+@@ -25,6 +25,6 @@ line 24
+ line 25
+ line 26
+ line 27
+-line 28
++line twenty-eight
+ line 29
+ line 30
+diff --git a/s.rs b/s.rs
+index 4a480fd..4a013ed 100644
+--- a/s.rs
++++ b/s.rs
+@@ -4,7 +4,7 @@ fn alpha() {
+     a3
+     a4
+     a5
+-    a6
++    a6 changed
+     a7
+     a8
+     a9
+@@ -21,7 +21,8 @@ fn beta() {
+     b6
+     b7
+     b8
+-    b9
++    b9 changed
++    b9b
+     b10
+     b11
+     b12

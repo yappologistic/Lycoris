@@ -1,0 +1,211 @@
+{
+  "description": "The merge box's other writes on #1347: auto-merge on (squash, with the head seen) and off, updating the branch by merge and by rebase, deleting the head branch fetch-scheduler and restoring it at the head commit, and a nested branch name deleted with its slashes as path separators. Written from docs.github.com/en/graphql/reference/mutations (enablePullRequestAutoMerge, disablePullRequestAutoMerge, updatePullRequestBranch) and docs.github.com/en/rest/git/refs?apiVersion=2026-03-10 (create and delete a reference), read 2026-12-05. Write calls are never made against GitHub to record fixtures; response bodies are trimmed to what the docs' schemas name.",
+  "source": "https://docs.github.com/en/graphql/reference/mutations#enablepullrequestautomerge",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "EnableAutoMerge",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01",
+            "method": "SQUASH",
+            "head": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "headline": "Back off fetches when the remote is rate limited (#1347)",
+            "body": "* Honour retry-after"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "enablePullRequestAutoMerge": {
+              "pullRequest": {
+                "autoMergeRequest": {
+                  "mergeMethod": "SQUASH"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "DisableAutoMerge",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "disablePullRequestAutoMerge": {
+              "pullRequest": {
+                "autoMergeRequest": null
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UpdatePullBranch",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01",
+            "head": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "method": "MERGE"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "updatePullRequestBranch": {
+              "pullRequest": {
+                "headRefOid": "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UpdatePullBranch",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01",
+            "head": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "method": "REBASE"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "updatePullRequestBranch": {
+              "pullRequest": {
+                "headRefOid": "8a2b5c3d4e5f60718293a4b5c6d7e8f901234567"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octocat/Hello-World/git/refs/heads/fetch-scheduler"
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": null
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/git/refs",
+        "body": {
+          "ref": "refs/heads/fetch-scheduler",
+          "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "ref": "refs/heads/fetch-scheduler",
+          "node_id": "REF_kwDOAAABmbNyZWZzL2hlYWRzL2ZldGNo",
+          "url": "https://api.github.com/repos/octocat/Hello-World/git/refs/heads/fetch-scheduler",
+          "object": {
+            "type": "commit",
+            "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "url": "https://api.github.com/repos/octocat/Hello-World/git/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octocat/Hello-World/git/refs/heads/feature/retry-after"
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": null
+      }
+    }
+  ]
+}

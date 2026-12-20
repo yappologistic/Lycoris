@@ -1,0 +1,61 @@
+{
+  "description": "POST /user/repos: 201 with the new, empty private repository.",
+  "source": "Written from the response examples of `repos/create-for-authenticated-user` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04); write calls are never made against GitHub to record fixtures, and organisation memberships would be personal data; link templates removed, nested objects trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/user/repos",
+        "body": {
+          "name": "Hello-World",
+          "description": "This is your first repo!",
+          "private": true
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 1296269,
+          "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+          "name": "Hello-World",
+          "full_name": "octocat/Hello-World",
+          "owner": {
+            "login": "octocat",
+            "id": 1,
+            "type": "User"
+          },
+          "private": true,
+          "html_url": "https://github.com/octocat/Hello-World",
+          "description": "This is your first repo!",
+          "fork": false,
+          "url": "https://api.github.com/repos/octocat/Hello-World",
+          "clone_url": "https://github.com/octocat/Hello-World.git",
+          "ssh_url": "git@github.com:octocat/Hello-World.git",
+          "default_branch": "main",
+          "archived": false,
+          "disabled": false,
+          "visibility": "private",
+          "size": 0,
+          "pushed_at": "2026-12-04T06:30:00Z",
+          "created_at": "2026-12-04T06:30:00Z",
+          "updated_at": "2026-12-04T06:30:00Z",
+          "permissions": {
+            "admin": true,
+            "maintain": true,
+            "push": true,
+            "triage": true,
+            "pull": true
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+diff --git a/edit me.txt b/edit me.txt
+index 5626abf..f719efd 100644
+--- a/edit me.txt	
++++ b/edit me.txt	
+@@ -1 +1 @@
+-one
++two
+diff --git a/with space.txt b/still spaced.txt
+similarity index 100%
+rename from with space.txt
+rename to still spaced.txt

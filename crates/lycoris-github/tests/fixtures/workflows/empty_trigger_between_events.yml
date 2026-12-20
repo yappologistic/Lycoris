@@ -1,0 +1,24 @@
+# source: https://github.com/rust-lang/rust-analyzer/blob/0291da19c049629e2de86354ec9a94fb56210378/.github/workflows/release.yaml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: release
+on:
+  schedule:
+    - cron: "0 0 * * *" # midnight UTC
+
+  workflow_dispatch:
+
+  push:
+    branches:
+      - release
+      - trigger-nightly
+
+permissions: {}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTFLAGS: "-D warnings -W unreachable-pub"
+  RUSTUP_MAX_RETRIES: 10
+  FETCH_DEPTH: 0 # pull in the tags for the version string
+  MACOSX_DEPLOYMENT_TARGET: 15.0
+

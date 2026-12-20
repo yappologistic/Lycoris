@@ -1,0 +1,162 @@
+# A later page of an issue's conversation timeline (the first comes with IssueDetail), with
+# the same item types and fragments.
+query IssueTimeline($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(
+        first: 100
+        after: $after
+        itemTypes: [
+          ISSUE_COMMENT
+          LABELED_EVENT
+          UNLABELED_EVENT
+          ASSIGNED_EVENT
+          UNASSIGNED_EVENT
+          CROSS_REFERENCED_EVENT
+          REFERENCED_EVENT
+          CLOSED_EVENT
+          REOPENED_EVENT
+          RENAMED_TITLE_EVENT
+          MILESTONED_EVENT
+          DEMILESTONED_EVENT
+          LOCKED_EVENT
+          UNLOCKED_EVENT
+          CONNECTED_EVENT
+          DISCONNECTED_EVENT
+          MARKED_AS_DUPLICATE_EVENT
+          TRANSFERRED_EVENT
+          PINNED_EVENT
+          UNPINNED_EVENT
+          ISSUE_TYPE_ADDED_EVENT
+          ISSUE_TYPE_CHANGED_EVENT
+          ISSUE_TYPE_REMOVED_EVENT
+          SUB_ISSUE_ADDED_EVENT
+          SUB_ISSUE_REMOVED_EVENT
+          PARENT_ISSUE_ADDED_EVENT
+          PARENT_ISSUE_REMOVED_EVENT
+          BLOCKED_BY_ADDED_EVENT
+          BLOCKED_BY_REMOVED_EVENT
+          BLOCKING_ADDED_EVENT
+          BLOCKING_REMOVED_EVENT
+        ]
+      ) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          __typename
+          ...Comment
+          ... on LabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on UnlabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on AssignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on UnassignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on CrossReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            willCloseTarget
+            source { ...SubjectFields }
+          }
+          ... on ReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            referencedCommit: commit { oid messageHeadline }
+            commitRepository { nameWithOwner }
+          }
+          ... on ClosedEvent { actor { ...ActorFields } createdAt stateReason }
+          ... on ReopenedEvent { actor { ...ActorFields } createdAt }
+          ... on RenamedTitleEvent { actor { ...ActorFields } createdAt previousTitle currentTitle }
+          ... on MilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on DemilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on LockedEvent { actor { ...ActorFields } createdAt lockReason }
+          ... on UnlockedEvent { actor { ...ActorFields } createdAt }
+          ... on ConnectedEvent {
+            actor { ...ActorFields }
+            createdAt
+            source { ...SubjectFields }
+            subject { ...SubjectFields }
+          }
+          ... on DisconnectedEvent {
+            actor { ...ActorFields }
+            createdAt
+            source { ...SubjectFields }
+            subject { ...SubjectFields }
+          }
+          ... on MarkedAsDuplicateEvent { actor { ...ActorFields } createdAt canonical { ...SubjectFields } }
+          ... on TransferredEvent { actor { ...ActorFields } createdAt fromRepository { nameWithOwner } }
+          ... on PinnedEvent { actor { ...ActorFields } createdAt }
+          ... on UnpinnedEvent { actor { ...ActorFields } createdAt }
+          ... on IssueTypeAddedEvent { actor { ...ActorFields } createdAt issueType { name } }
+          ... on IssueTypeChangedEvent {
+            actor { ...ActorFields }
+            createdAt
+            issueType { name }
+            prevIssueType { name }
+          }
+          ... on IssueTypeRemovedEvent { actor { ...ActorFields } createdAt issueType { name } }
+          ... on SubIssueAddedEvent { actor { ...ActorFields } createdAt subIssue { ...SubjectFields } }
+          ... on SubIssueRemovedEvent { actor { ...ActorFields } createdAt subIssue { ...SubjectFields } }
+          ... on ParentIssueAddedEvent { actor { ...ActorFields } createdAt parent { ...SubjectFields } }
+          ... on ParentIssueRemovedEvent { actor { ...ActorFields } createdAt parent { ...SubjectFields } }
+          ... on BlockedByAddedEvent { actor { ...ActorFields } createdAt blockingIssue { ...SubjectFields } }
+          ... on BlockedByRemovedEvent { actor { ...ActorFields } createdAt blockingIssue { ...SubjectFields } }
+          ... on BlockingAddedEvent { actor { ...ActorFields } createdAt blockedIssue { ...SubjectFields } }
+          ... on BlockingRemovedEvent { actor { ...ActorFields } createdAt blockedIssue { ...SubjectFields } }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}
+
+fragment AssigneeFields on Assignee {
+  ... on Actor { login }
+}
+
+fragment SubjectFields on ReferencedSubject {
+  ... on Issue {
+    number
+    title
+    url
+    issueState: state
+    stateReason
+    repository { nameWithOwner }
+  }
+  ... on PullRequest {
+    number
+    title
+    url
+    pullState: state
+    repository { nameWithOwner }
+  }
+}
+
+fragment Reactions on Reactable {
+  reactionGroups {
+    content
+    viewerHasReacted
+    reactors { totalCount }
+  }
+}
+
+fragment Comment on IssueComment {
+  id
+  fullDatabaseId
+  author { ...ActorFields }
+  authorAssociation
+  body
+  bodyHTML
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanReact
+  viewerDidAuthor
+  ...Reactions
+}

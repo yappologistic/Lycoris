@@ -1,0 +1,84 @@
+{
+  "description": "GET \u2026/actions/runs/{run_id}: one run opened from a link.",
+  "source": "Shape of the `workflow-run` example of `actions/get-workflow-run` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04), docs page https://docs.github.com/rest/actions/workflow-runs#get-a-workflow-run; names and ids invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "11",
+          "etag": "\"run-30433642\""
+        },
+        "body": {
+          "id": 30433642,
+          "name": "CI",
+          "node_id": "WFR_kwLOAAA",
+          "head_branch": "main",
+          "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+          "path": ".github/workflows/ci.yml",
+          "display_title": "Fix the flaky retry test",
+          "run_number": 1234,
+          "event": "push",
+          "status": "completed",
+          "conclusion": "failure",
+          "workflow_id": 161335,
+          "check_suite_id": 414944374,
+          "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642",
+          "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433642",
+          "pull_requests": [],
+          "created_at": "2026-12-04T06:00:00Z",
+          "updated_at": "2026-12-04T06:03:17Z",
+          "run_attempt": 1,
+          "run_started_at": "2026-12-04T06:00:05Z",
+          "actor": {
+            "login": "monalisa",
+            "id": 2
+          },
+          "triggering_actor": {
+            "login": "monalisa",
+            "id": 2
+          },
+          "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/jobs",
+          "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/logs",
+          "head_commit": {
+            "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+            "message": "Fix the flaky retry test",
+            "timestamp": "2026-12-04T06:00:00Z",
+            "author": {
+              "name": "Mona Octocat"
+            }
+          },
+          "repository": {
+            "id": 1296269,
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1
+            },
+            "private": false
+          },
+          "head_repository": {
+            "id": 1296269,
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1
+            },
+            "private": false
+          }
+        }
+      }
+    }
+  ]
+}

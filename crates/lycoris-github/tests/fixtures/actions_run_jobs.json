@@ -1,0 +1,370 @@
+{
+  "description": "GET \u2026/actions/runs/{run_id}/jobs?filter=latest: a running run (test running at step 3, lint done, deploy queued), a 304 while nothing changed, then the finished run (test failed in step 3, deploy skipped).",
+  "source": "Shape of the `job-paginated` example of `actions/list-jobs-for-workflow-run` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04), docs page https://docs.github.com/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run; step names follow a real Rust workflow, ids invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/jobs?filter=latest&per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "12",
+          "etag": "W/\"jobs-1\""
+        },
+        "body": {
+          "total_count": 3,
+          "jobs": [
+            {
+              "id": 399444496,
+              "run_id": 30433650,
+              "run_attempt": 1,
+              "workflow_name": "CI",
+              "head_branch": "parser-cache",
+              "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "node_id": "CR_1",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444496",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650/job/399444496",
+              "status": "in_progress",
+              "conclusion": null,
+              "created_at": "2026-12-04T06:20:01Z",
+              "started_at": "2026-12-04T06:20:10Z",
+              "completed_at": null,
+              "name": "test",
+              "steps": [
+                {
+                  "name": "Set up job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 1,
+                  "started_at": "2026-12-04T06:20:10Z",
+                  "completed_at": "2026-12-04T06:20:12Z"
+                },
+                {
+                  "name": "Run actions/checkout@v5",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 2,
+                  "started_at": "2026-12-04T06:20:12Z",
+                  "completed_at": "2026-12-04T06:20:15Z"
+                },
+                {
+                  "name": "Run cargo test",
+                  "status": "in_progress",
+                  "conclusion": null,
+                  "number": 3,
+                  "started_at": "2026-12-04T06:20:15Z",
+                  "completed_at": null
+                },
+                {
+                  "name": "Post Run actions/checkout@v5",
+                  "status": "pending",
+                  "conclusion": null,
+                  "number": 4,
+                  "started_at": null,
+                  "completed_at": null
+                },
+                {
+                  "name": "Complete job",
+                  "status": "pending",
+                  "conclusion": null,
+                  "number": 5,
+                  "started_at": null,
+                  "completed_at": null
+                }
+              ],
+              "check_run_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444496",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "runner_id": 1,
+              "runner_name": "GitHub Actions 2",
+              "runner_group_id": 2,
+              "runner_group_name": "GitHub Actions"
+            },
+            {
+              "id": 399444497,
+              "run_id": 30433650,
+              "run_attempt": 1,
+              "workflow_name": "CI",
+              "head_branch": "parser-cache",
+              "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "node_id": "CR_1",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444497",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650/job/399444497",
+              "status": "completed",
+              "conclusion": "success",
+              "created_at": "2026-12-04T06:20:01Z",
+              "started_at": "2026-12-04T06:20:08Z",
+              "completed_at": "2026-12-04T06:21:30Z",
+              "name": "lint",
+              "steps": [
+                {
+                  "name": "Set up job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 1,
+                  "started_at": "2026-12-04T06:20:08Z",
+                  "completed_at": "2026-12-04T06:20:10Z"
+                },
+                {
+                  "name": "Run cargo clippy",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 2,
+                  "started_at": "2026-12-04T06:20:10Z",
+                  "completed_at": "2026-12-04T06:21:28Z"
+                },
+                {
+                  "name": "Complete job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 3,
+                  "started_at": "2026-12-04T06:21:28Z",
+                  "completed_at": "2026-12-04T06:21:30Z"
+                }
+              ],
+              "check_run_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444497",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "runner_id": 1,
+              "runner_name": "GitHub Actions 2",
+              "runner_group_id": 2,
+              "runner_group_name": "GitHub Actions"
+            },
+            {
+              "id": 399444498,
+              "run_id": 30433650,
+              "run_attempt": 1,
+              "workflow_name": "CI",
+              "head_branch": "parser-cache",
+              "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "node_id": "CR_1",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444498",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650/job/399444498",
+              "status": "queued",
+              "conclusion": null,
+              "created_at": "2026-12-04T06:20:01Z",
+              "started_at": null,
+              "completed_at": null,
+              "name": "deploy",
+              "steps": [],
+              "check_run_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444498",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "runner_id": null,
+              "runner_name": null,
+              "runner_group_id": null,
+              "runner_group_name": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/jobs?filter=latest&per_page=100",
+        "headers": {
+          "if-none-match": "W/\"jobs-1\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "12",
+          "etag": "W/\"jobs-1\""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/jobs?filter=latest&per_page=100",
+        "headers": {
+          "if-none-match": "W/\"jobs-1\""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4987",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "13",
+          "etag": "W/\"jobs-2\""
+        },
+        "body": {
+          "total_count": 3,
+          "jobs": [
+            {
+              "id": 399444496,
+              "run_id": 30433650,
+              "run_attempt": 1,
+              "workflow_name": "CI",
+              "head_branch": "parser-cache",
+              "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "node_id": "CR_1",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444496",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650/job/399444496",
+              "status": "completed",
+              "conclusion": "failure",
+              "created_at": "2026-12-04T06:20:01Z",
+              "started_at": "2026-12-04T06:20:10Z",
+              "completed_at": "2026-12-04T06:26:41Z",
+              "name": "test",
+              "steps": [
+                {
+                  "name": "Set up job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 1,
+                  "started_at": "2026-12-04T06:20:10Z",
+                  "completed_at": "2026-12-04T06:20:12Z"
+                },
+                {
+                  "name": "Run actions/checkout@v5",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 2,
+                  "started_at": "2026-12-04T06:20:12Z",
+                  "completed_at": "2026-12-04T06:20:15Z"
+                },
+                {
+                  "name": "Run cargo test",
+                  "status": "completed",
+                  "conclusion": "failure",
+                  "number": 3,
+                  "started_at": "2026-12-04T06:20:15Z",
+                  "completed_at": "2026-12-04T06:26:38Z"
+                },
+                {
+                  "name": "Post Run actions/checkout@v5",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 4,
+                  "started_at": "2026-12-04T06:26:38Z",
+                  "completed_at": "2026-12-04T06:26:40Z"
+                },
+                {
+                  "name": "Complete job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 5,
+                  "started_at": "2026-12-04T06:26:40Z",
+                  "completed_at": "2026-12-04T06:26:41Z"
+                }
+              ],
+              "check_run_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444496",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "runner_id": 1,
+              "runner_name": "GitHub Actions 2",
+              "runner_group_id": 2,
+              "runner_group_name": "GitHub Actions"
+            },
+            {
+              "id": 399444497,
+              "run_id": 30433650,
+              "run_attempt": 1,
+              "workflow_name": "CI",
+              "head_branch": "parser-cache",
+              "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "node_id": "CR_1",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444497",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650/job/399444497",
+              "status": "completed",
+              "conclusion": "success",
+              "created_at": "2026-12-04T06:20:01Z",
+              "started_at": "2026-12-04T06:20:08Z",
+              "completed_at": "2026-12-04T06:21:30Z",
+              "name": "lint",
+              "steps": [
+                {
+                  "name": "Set up job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 1,
+                  "started_at": "2026-12-04T06:20:08Z",
+                  "completed_at": "2026-12-04T06:20:10Z"
+                },
+                {
+                  "name": "Run cargo clippy",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 2,
+                  "started_at": "2026-12-04T06:20:10Z",
+                  "completed_at": "2026-12-04T06:21:28Z"
+                },
+                {
+                  "name": "Complete job",
+                  "status": "completed",
+                  "conclusion": "success",
+                  "number": 3,
+                  "started_at": "2026-12-04T06:21:28Z",
+                  "completed_at": "2026-12-04T06:21:30Z"
+                }
+              ],
+              "check_run_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444497",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "runner_id": 1,
+              "runner_name": "GitHub Actions 2",
+              "runner_group_id": 2,
+              "runner_group_name": "GitHub Actions"
+            },
+            {
+              "id": 399444498,
+              "run_id": 30433650,
+              "run_attempt": 1,
+              "workflow_name": "CI",
+              "head_branch": "parser-cache",
+              "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "node_id": "CR_1",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444498",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650/job/399444498",
+              "status": "completed",
+              "conclusion": "skipped",
+              "created_at": "2026-12-04T06:20:01Z",
+              "started_at": "2026-12-04T06:26:42Z",
+              "completed_at": "2026-12-04T06:26:42Z",
+              "name": "deploy",
+              "steps": [],
+              "check_run_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444498",
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "runner_id": 1,
+              "runner_name": "GitHub Actions 2",
+              "runner_group_id": 2,
+              "runner_group_name": "GitHub Actions"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

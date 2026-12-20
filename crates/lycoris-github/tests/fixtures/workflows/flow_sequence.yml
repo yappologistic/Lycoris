@@ -1,0 +1,10 @@
+# source: https://github.com/sumerc/yappi/blob/2cbeb5cec9a95f55283273c39ed30b53bc5732e4/.github/workflows/main.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: CI
+
+on: [push, workflow_dispatch]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+

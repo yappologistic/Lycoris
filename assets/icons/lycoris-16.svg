@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Lycoris</title>
+  <!-- Lycoris app icon: red spider lily (Lycoris radiata). Tuned for 16 px. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="48" x2="0" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#29292f"/>
+      <stop offset="1" stop-color="#131315"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="48" x2="0" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".14"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".03"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".06"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="226" r="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8354a" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#e8354a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="petal" x1="0" y1="156" x2="0" y2="376" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0384a"/>
+      <stop offset="1" stop-color="#a8102a"/>
+    </linearGradient>
+  </defs>
+  <!-- Tile: near-black squircle, faint top-lit rim -->
+  <path d="M185.2 32H326.8C370.9 32 393 34.1 416.7 39.5C442.6 44.9 467.1 69.4 472.5 95.3C477.9 119 480 141.1 480 185.2V326.8C480 370.9 477.9 393 472.5 416.7C467.1 442.6 442.6 467.1 416.7 472.5C393 477.9 370.9 480 326.8 480H185.2C141.1 480 119 477.9 95.3 472.5C69.4 467.1 44.9 442.6 39.5 416.7C34.1 393 32 370.9 32 326.8V185.2C32 141.1 34.1 119 39.5 95.3C44.9 69.4 69.4 44.9 95.3 39.5C119 34.1 141.1 32 185.2 32Z" fill="url(#tile)"/>
+  <path d="M185.2 32H326.8C370.9 32 393 34.1 416.7 39.5C442.6 44.9 467.1 69.4 472.5 95.3C477.9 119 480 141.1 480 185.2V326.8C480 370.9 477.9 393 472.5 416.7C467.1 442.6 442.6 467.1 416.7 472.5C393 477.9 370.9 480 326.8 480H185.2C141.1 480 119 477.9 95.3 472.5C69.4 467.1 44.9 442.6 39.5 416.7C34.1 393 32 370.9 32 326.8V185.2C32 141.1 34.1 119 39.5 95.3C44.9 69.4 69.4 44.9 95.3 39.5C119 34.1 141.1 32 185.2 32Z" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <!-- Leafless scape, running off the bottom edge -->
+  <path d="M245 302C244 366.3 246.8 426.8 250.5 481.1L276.5 478.9C271.2 425.2 268 365.7 267 302A11 11 0 0 1 245 302Z" fill="#3a5a45"/>
+  <!-- Near florets: long arching stamens (filaments + anthers) -->
+  <path d="M275.6 291.8C358.7 274.2 426 286 430 212M268.9 280.7C323.5 215.6 364 186 368 112M256 276C256 191 252 152 256 78M236.4 291.8C153.3 274.2 86 286 82 212M243.1 280.7C188.5 215.6 148 186 144 112" fill="none" stroke="#ec4652" stroke-width="24" stroke-linecap="round"/>
+  <g fill="#f6707a"><circle cx="430" cy="212" r="28"/><circle cx="368" cy="112" r="28"/><circle cx="256" cy="78" r="28"/><circle cx="82" cy="212" r="28"/><circle cx="144" cy="112" r="28"/></g>
+  <!-- Recurved, rolled-back tepals -->
+  <path d="M251.6 318.7C304.3 338.2 317.1 342.5 293 364C357.3 365.7 338.4 291.3 264.3 274.4A23 23 0 0 1 251.6 318.7ZM267.9 315.8C330.1 290.5 341.5 285.3 337.9 317.4C386.9 275.6 322.1 233.1 247.7 274.5A23 23 0 0 1 267.9 315.8ZM247.7 274.4C173.6 291.3 154.7 365.7 219 364C194.9 342.5 207.7 338.2 260.4 318.7A23 23 0 0 1 247.7 274.4ZM264.3 274.5C189.9 233.1 125.1 275.6 174.1 317.4C170.5 285.3 181.9 290.5 244.1 315.8A23 23 0 0 1 264.3 274.5Z" fill="url(#petal)"/>
+  <circle cx="256" cy="296" r="24" fill="url(#petal)"/>
+</svg>

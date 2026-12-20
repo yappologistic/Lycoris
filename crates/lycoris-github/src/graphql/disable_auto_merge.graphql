@@ -1,0 +1,7 @@
+# Turns auto-merge off.
+# docs.github.com/en/graphql/reference/mutations#disablepullrequestautomerge
+mutation DisableAutoMerge($id: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $id }) {
+    pullRequest { autoMergeRequest { mergeMethod } }
+  }
+}

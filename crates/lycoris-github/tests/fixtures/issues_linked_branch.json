@@ -1,0 +1,44 @@
+{
+  "description": "CreateLinkedBranch for octo-org/hello-world#231 at the default branch's head.",
+  "source": "Hand-written for Lycoris in the shape documented at https://docs.github.com/en/graphql/reference/mutations#createlinkedbranch and https://docs.github.com/en/graphql/reference/objects#linkedbranch, API version 2026-03-10, read 2026-12-12.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "CreateLinkedBranch",
+          "variables": {
+            "issueId": "I_kwDOExtras231",
+            "oid": "0123456789abcdef0123456789abcdef01234567",
+            "name": "231-fetch-scheduler-stalls"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "createLinkedBranch": {
+              "linkedBranch": {
+                "ref": {
+                  "name": "231-fetch-scheduler-stalls",
+                  "repository": {
+                    "nameWithOwner": "octo-org/hello-world"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

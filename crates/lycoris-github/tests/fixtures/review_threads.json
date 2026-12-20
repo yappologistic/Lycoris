@@ -1,0 +1,614 @@
+{
+  "description": "The review threads of octocat/Hello-World#1347 over two pages: a thread with a reply by the viewer, an outdated multi-line thread whose reply was hidden as spam, and on the second page a resolved thread on the old side of README.md.",
+  "source": "Written for these tests from the GraphQL reference (docs.github.com/en/graphql/reference/objects#pullrequestreviewthread, objects#pullrequestreviewcomment, objects#pullrequestreviewthreadconnection; read 2026-12-05) using the committed src/graphql/review_threads.graphql. Names, ids, cursors and texts are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "ReviewThreads",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347,
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "totalCount": 3,
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK0",
+                    "hasNextPage": true
+                  },
+                  "nodes": [
+                    {
+                      "id": "PRRT_kwDOAAABmc000001",
+                      "path": "src/backoff.rs",
+                      "line": 12,
+                      "originalLine": 12,
+                      "startLine": null,
+                      "originalStartLine": null,
+                      "diffSide": "RIGHT",
+                      "startDiffSide": null,
+                      "isResolved": false,
+                      "isOutdated": false,
+                      "subjectType": "LINE",
+                      "resolvedBy": null,
+                      "viewerCanResolve": true,
+                      "viewerCanUnresolve": false,
+                      "viewerCanReply": true,
+                      "comments": {
+                        "totalCount": 2,
+                        "nodes": [
+                          {
+                            "id": "PRRC_kwDOAAABmc000001",
+                            "fullDatabaseId": "2000001",
+                            "author": {
+                              "__typename": "User",
+                              "login": "hubot",
+                              "avatarUrl": "https://avatars.githubusercontent.com/u/1?u=hubot&v=4"
+                            },
+                            "body": "Should the jitter be capped?",
+                            "bodyHTML": "<p>Should the jitter be capped?</p>",
+                            "createdAt": "2026-12-02T09:01:00Z",
+                            "lastEditedAt": null,
+                            "diffHunk": "@@ -10,6 +10,8 @@ impl Backoff {\n     fn wait(&self) -> Duration {\n-        self.base\n+        let jitter = self.jitter();\n+        self.base + jitter",
+                            "url": "https://github.com/octocat/Hello-World/pull/1347#discussion_r2000001",
+                            "pullRequestReview": {
+                              "id": "PRR_kwDOAAABmc000001"
+                            },
+                            "replyTo": null,
+                            "originalCommit": {
+                              "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                            },
+                            "isMinimized": false,
+                            "minimizedReason": null,
+                            "viewerCanUpdate": false,
+                            "viewerCanDelete": false,
+                            "viewerCanMinimize": true,
+                            "viewerCanUnminimize": false,
+                            "viewerCanReact": true,
+                            "viewerDidAuthor": false,
+                            "reactionGroups": [
+                              {
+                                "content": "THUMBS_UP",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 2
+                                }
+                              },
+                              {
+                                "content": "THUMBS_DOWN",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "LAUGH",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HOORAY",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "CONFUSED",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HEART",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "ROCKET",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "EYES",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "PRRC_kwDOAAABmc000002",
+                            "fullDatabaseId": "2000002",
+                            "author": {
+                              "__typename": "User",
+                              "login": "octocat",
+                              "avatarUrl": "https://avatars.githubusercontent.com/u/1?u=octocat&v=4"
+                            },
+                            "body": "Capped at the base, see below.",
+                            "bodyHTML": "<p>Capped at the base, see below.</p>",
+                            "createdAt": "2026-12-03T09:02:00Z",
+                            "lastEditedAt": null,
+                            "diffHunk": "@@ -10,6 +10,8 @@ impl Backoff {\n     fn wait(&self) -> Duration {\n-        self.base\n+        let jitter = self.jitter();\n+        self.base + jitter",
+                            "url": "https://github.com/octocat/Hello-World/pull/1347#discussion_r2000002",
+                            "pullRequestReview": {
+                              "id": "PRR_kwDOAAABmc000002"
+                            },
+                            "replyTo": {
+                              "id": "PRRC_kwDOAAABmc000001"
+                            },
+                            "originalCommit": {
+                              "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                            },
+                            "isMinimized": false,
+                            "minimizedReason": null,
+                            "viewerCanUpdate": true,
+                            "viewerCanDelete": true,
+                            "viewerCanMinimize": true,
+                            "viewerCanUnminimize": false,
+                            "viewerCanReact": true,
+                            "viewerDidAuthor": true,
+                            "reactionGroups": [
+                              {
+                                "content": "THUMBS_UP",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "THUMBS_DOWN",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "LAUGH",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HOORAY",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "CONFUSED",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HEART",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "ROCKET",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "EYES",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "id": "PRRT_kwDOAAABmc000002",
+                      "path": "src/fetch.rs",
+                      "line": null,
+                      "originalLine": 40,
+                      "startLine": null,
+                      "originalStartLine": 38,
+                      "diffSide": "RIGHT",
+                      "startDiffSide": "RIGHT",
+                      "isResolved": false,
+                      "isOutdated": true,
+                      "subjectType": "LINE",
+                      "resolvedBy": null,
+                      "viewerCanResolve": true,
+                      "viewerCanUnresolve": false,
+                      "viewerCanReply": true,
+                      "comments": {
+                        "totalCount": 2,
+                        "nodes": [
+                          {
+                            "id": "PRRC_kwDOAAABmc000003",
+                            "fullDatabaseId": "2000003",
+                            "author": {
+                              "__typename": "User",
+                              "login": "hubot",
+                              "avatarUrl": "https://avatars.githubusercontent.com/u/1?u=hubot&v=4"
+                            },
+                            "body": "This retries forever.",
+                            "bodyHTML": "<p>This retries forever.</p>",
+                            "createdAt": "2026-12-04T09:03:00Z",
+                            "lastEditedAt": null,
+                            "diffHunk": "@@ -10,6 +10,8 @@ impl Backoff {\n     fn wait(&self) -> Duration {\n-        self.base\n+        let jitter = self.jitter();\n+        self.base + jitter",
+                            "url": "https://github.com/octocat/Hello-World/pull/1347#discussion_r2000003",
+                            "pullRequestReview": {
+                              "id": "PRR_kwDOAAABmc000001"
+                            },
+                            "replyTo": null,
+                            "originalCommit": {
+                              "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                            },
+                            "isMinimized": false,
+                            "minimizedReason": null,
+                            "viewerCanUpdate": false,
+                            "viewerCanDelete": false,
+                            "viewerCanMinimize": true,
+                            "viewerCanUnminimize": false,
+                            "viewerCanReact": true,
+                            "viewerDidAuthor": false,
+                            "reactionGroups": [
+                              {
+                                "content": "THUMBS_UP",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "THUMBS_DOWN",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "LAUGH",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HOORAY",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "CONFUSED",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HEART",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "ROCKET",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "EYES",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "PRRC_kwDOAAABmc000004",
+                            "fullDatabaseId": "2000004",
+                            "author": {
+                              "__typename": "User",
+                              "login": "spammer",
+                              "avatarUrl": "https://avatars.githubusercontent.com/u/1?u=spammer&v=4"
+                            },
+                            "body": "Buy now",
+                            "bodyHTML": "<p>Buy now</p>",
+                            "createdAt": "2026-12-01T09:04:00Z",
+                            "lastEditedAt": null,
+                            "diffHunk": "@@ -10,6 +10,8 @@ impl Backoff {\n     fn wait(&self) -> Duration {\n-        self.base\n+        let jitter = self.jitter();\n+        self.base + jitter",
+                            "url": "https://github.com/octocat/Hello-World/pull/1347#discussion_r2000004",
+                            "pullRequestReview": {
+                              "id": "PRR_kwDOAAABmc000002"
+                            },
+                            "replyTo": {
+                              "id": "PRRC_kwDOAAABmc000003"
+                            },
+                            "originalCommit": {
+                              "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                            },
+                            "isMinimized": true,
+                            "minimizedReason": "SPAM",
+                            "viewerCanUpdate": false,
+                            "viewerCanDelete": false,
+                            "viewerCanMinimize": true,
+                            "viewerCanUnminimize": true,
+                            "viewerCanReact": true,
+                            "viewerDidAuthor": false,
+                            "reactionGroups": [
+                              {
+                                "content": "THUMBS_UP",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "THUMBS_DOWN",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "LAUGH",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HOORAY",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "CONFUSED",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HEART",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "ROCKET",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "EYES",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "ReviewThreads",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347,
+            "after": "Y3Vyc29yOnYyOpK0"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "totalCount": 3,
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpK1",
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "id": "PRRT_kwDOAAABmc000003",
+                      "path": "README.md",
+                      "line": 3,
+                      "originalLine": 3,
+                      "startLine": null,
+                      "originalStartLine": null,
+                      "diffSide": "LEFT",
+                      "startDiffSide": null,
+                      "isResolved": true,
+                      "isOutdated": false,
+                      "subjectType": "LINE",
+                      "resolvedBy": {
+                        "login": "hubot"
+                      },
+                      "viewerCanResolve": false,
+                      "viewerCanUnresolve": true,
+                      "viewerCanReply": true,
+                      "comments": {
+                        "totalCount": 1,
+                        "nodes": [
+                          {
+                            "id": "PRRC_kwDOAAABmc000005",
+                            "fullDatabaseId": "2000005",
+                            "author": {
+                              "__typename": "User",
+                              "login": "octocat",
+                              "avatarUrl": "https://avatars.githubusercontent.com/u/1?u=octocat&v=4"
+                            },
+                            "body": "Typo: recieve.",
+                            "bodyHTML": "<p>Typo: recieve.</p>",
+                            "createdAt": "2026-12-02T09:05:00Z",
+                            "lastEditedAt": null,
+                            "diffHunk": "@@ -10,6 +10,8 @@ impl Backoff {\n     fn wait(&self) -> Duration {\n-        self.base\n+        let jitter = self.jitter();\n+        self.base + jitter",
+                            "url": "https://github.com/octocat/Hello-World/pull/1347#discussion_r2000005",
+                            "pullRequestReview": {
+                              "id": "PRR_kwDOAAABmc000002"
+                            },
+                            "replyTo": null,
+                            "originalCommit": {
+                              "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                            },
+                            "isMinimized": false,
+                            "minimizedReason": null,
+                            "viewerCanUpdate": true,
+                            "viewerCanDelete": true,
+                            "viewerCanMinimize": true,
+                            "viewerCanUnminimize": false,
+                            "viewerCanReact": true,
+                            "viewerDidAuthor": true,
+                            "reactionGroups": [
+                              {
+                                "content": "THUMBS_UP",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "THUMBS_DOWN",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "LAUGH",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HOORAY",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "CONFUSED",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "HEART",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "ROCKET",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              },
+                              {
+                                "content": "EYES",
+                                "viewerHasReacted": false,
+                                "reactors": {
+                                  "totalCount": 0
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "description": "A GraphQL query refused by the GraphQL primary rate limit: 200 with a RATE_LIMITED error and x-ratelimit-remaining 0, then a REST request that still goes because the core budget is separate.",
+  "source": "Written from GitHub's \"Rate limits and query limits for the GraphQL API\" page (docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api, checked 2026-12-04: the response status stays 200, with an error and x-ratelimit-remaining 0); cannot be recorded without exhausting a real budget.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": { "operationName": "ViewerLogin" }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "5000"
+        },
+        "body": {
+          "errors": [
+            {
+              "type": "RATE_LIMITED",
+              "message": "API rate limit already exceeded for user ID 583231."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/cli"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:01 GMT",
+          "etag": "W/\"c3bf\"",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": { "full_name": "cli/cli" }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": { "operationName": "ViewerLogin" }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 07:27:30 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1796372850",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1"
+        },
+        "body": { "data": { "viewer": { "login": "octocat" } } }
+      }
+    }
+  ]
+}

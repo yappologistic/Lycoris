@@ -1,0 +1,138 @@
+{
+  "description": "Applying a suggested change on GitHub for octocat/Hello-World#1347: read the file at the pull request's head through the contents API (raw media type), commit the new contents with createCommitOnBranch on the head branch, and the same commit again after the branch moved, which GitHub refuses. Write calls are never made against GitHub to record fixtures; response bodies are trimmed to what the docs' schemas name, and the refusal's words are GitHub's for a stale expectedHeadOid.",
+  "source": "https://docs.github.com/en/rest/repos/contents#get-repository-content and https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch (read 2026-12-05)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/src/back%20off.rs?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "core"
+        },
+        "body_text": "fn backoff() -> u64 {\n    100\n}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "CreateCommitOnBranch",
+          "variables": {
+            "input": {
+              "branch": {
+                "repositoryNameWithOwner": "octocat/Hello-World",
+                "branchName": "feature/backoff"
+              },
+              "expectedHeadOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+              "message": {
+                "headline": "Apply suggestions from code review",
+                "body": "Co-authored-by: Mona Reviewer <mona@localhost>"
+              },
+              "fileChanges": {
+                "additions": [
+                  {
+                    "path": "src/back off.rs",
+                    "contents": "Zm4gYmFja29mZigpIC0+IHU2NCB7CiAgICAyMDAKfQo="
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "graphql"
+        },
+        "body": {
+          "data": {
+            "createCommitOnBranch": {
+              "commit": {
+                "oid": "7638417db6d59f3c431d3e1f261cc637155684cd"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "CreateCommitOnBranch",
+          "variables": {
+            "input": {
+              "branch": {
+                "repositoryNameWithOwner": "octocat/Hello-World",
+                "branchName": "feature/backoff"
+              },
+              "expectedHeadOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+              "message": {
+                "headline": "Apply suggestions from code review",
+                "body": "Co-authored-by: Mona Reviewer <mona@localhost>"
+              },
+              "fileChanges": {
+                "additions": [
+                  {
+                    "path": "src/back off.rs",
+                    "contents": "Zm4gYmFja29mZigpIC0+IHU2NCB7CiAgICAyMDAKfQo="
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "graphql"
+        },
+        "body": {
+          "data": {
+            "createCommitOnBranch": null
+          },
+          "errors": [
+            {
+              "type": "STALE_DATA",
+              "path": [
+                "createCommitOnBranch"
+              ],
+              "locations": [
+                {
+                  "line": 4,
+                  "column": 3
+                }
+              ],
+              "message": "Expected branch to point to \"6dcb09b5b57875f334f61aebed695e2e4193db5e\" but it did not. Pull and try again."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+# ReviewThreads for a GitHub Enterprise Server whose schema refuses it (older_servers.rs):
+# the same query without `viewerCanUnminimize`, which PullRequestReviewComment has only from
+# 3.19 on. Accepted by 3.17 and later (checked against the published 3.17 schema). The decoder
+# then lets showing a hidden comment follow `viewerCanMinimize`. Keep the rest identical to
+# review_threads.graphql; a test compares.
+query ReviewThreadsBasic($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 50, after: $after) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          id
+          path
+          line
+          originalLine
+          startLine
+          originalStartLine
+          diffSide
+          startDiffSide
+          isResolved
+          isOutdated
+          subjectType
+          resolvedBy { login }
+          viewerCanResolve
+          viewerCanUnresolve
+          viewerCanReply
+          comments(first: 50) {
+            totalCount
+            nodes {
+              id
+              fullDatabaseId
+              author { ...ActorFields }
+              body
+              bodyHTML
+              createdAt
+              lastEditedAt
+              diffHunk
+              url
+              pullRequestReview { id }
+              replyTo { id }
+              originalCommit { oid }
+              isMinimized
+              minimizedReason
+              viewerCanUpdate
+              viewerCanDelete
+              viewerCanMinimize
+              viewerCanReact
+              viewerDidAuthor
+              reactionGroups { content viewerHasReacted reactors { totalCount } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}

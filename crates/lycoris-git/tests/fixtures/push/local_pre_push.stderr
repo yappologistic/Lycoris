@@ -1,0 +1,3 @@
+running the test suite before pushing
+3 tests failed
+error: failed to push some refs to 'https://github.com/octo-org/hello.git'

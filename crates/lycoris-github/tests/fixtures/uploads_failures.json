@@ -1,0 +1,89 @@
+{
+  "description": "Upload failures gh names: 404 (no write access), 422 with GitHub's message, 429 with Retry-After, then a 502, then a 200 without a URL.",
+  "source": "Written from the GitHub CLI's attachment upload, `cli/cli` `internal/attachments/client.go` (`postAsset`, `uploadError`) and `userasset.go` (`contentTypes`, size limits) at commit a2e5290fb623f189fd78b631d755e295a454ee42 (2026-12-04): the endpoint, query, headers and `{\"url\": ...}` answer; the service is not documented on docs.github.com, whose \"Attaching files\" page (docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files) gives the same limits (10 MB images, 100 MB videos on paid plans). gh accepts any 2xx; the status, ids and asset URLs here are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://uploads.github.com/user-attachments/assets?name=Screen%20Shot.png&content_type=image%2Fpng&repository_id=212613049",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "message": "Not Found"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://uploads.github.com/user-attachments/assets?name=Screen%20Shot.png&content_type=image%2Fpng&repository_id=212613049",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "message": "File type is not supported"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://uploads.github.com/user-attachments/assets?name=Screen%20Shot.png&content_type=image%2Fpng&repository_id=212613049",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "retry-after": "30"
+        },
+        "body": {
+          "message": "Too many requests"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://uploads.github.com/user-attachments/assets?name=Screen%20Shot.png&content_type=image%2Fpng&repository_id=212613049",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "response": {
+        "status": 502,
+        "body": {
+          "message": "Server Error"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://uploads.github.com/user-attachments/assets?name=Screen%20Shot.png&content_type=image%2Fpng&repository_id=212613049",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "url": ""
+        }
+      }
+    }
+  ]
+}

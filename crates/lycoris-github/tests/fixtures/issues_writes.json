@@ -1,0 +1,153 @@
+{
+  "description": "Creating an issue, then closing #231 as not planned, as a duplicate of another issue, and reopening it.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/rest/issues/issues#create-an-issue and https://docs.github.com/en/rest/issues/issues#update-an-issue (state, state_reason, duplicate_issue_id), API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues",
+        "body": {
+          "title": "Crash on start",
+          "labels": [
+            "bug"
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 3500000245,
+          "node_id": "I_kwDOHello245",
+          "number": 245,
+          "title": "Fetch scheduler stalls after sleep",
+          "state": "open",
+          "state_reason": null,
+          "html_url": "https://github.com/octo-org/hello-world/issues/245",
+          "updated_at": "2026-12-04T09:00:00Z",
+          "user": {
+            "login": "hubot",
+            "id": 1
+          },
+          "labels": [],
+          "assignees": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues/231",
+        "body": {
+          "state": "closed",
+          "state_reason": "not_planned"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 3500000231,
+          "node_id": "I_kwDOHello231",
+          "number": 231,
+          "title": "Fetch scheduler stalls after sleep",
+          "state": "closed",
+          "state_reason": "not_planned",
+          "html_url": "https://github.com/octo-org/hello-world/issues/231",
+          "updated_at": "2026-12-04T09:00:00Z",
+          "user": {
+            "login": "hubot",
+            "id": 1
+          },
+          "labels": [],
+          "assignees": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues/231",
+        "body": {
+          "state": "closed",
+          "state_reason": "duplicate",
+          "duplicate_issue_id": 3500000198
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 3500000231,
+          "node_id": "I_kwDOHello231",
+          "number": 231,
+          "title": "Fetch scheduler stalls after sleep",
+          "state": "closed",
+          "state_reason": "duplicate",
+          "html_url": "https://github.com/octo-org/hello-world/issues/231",
+          "updated_at": "2026-12-04T09:00:00Z",
+          "user": {
+            "login": "hubot",
+            "id": 1
+          },
+          "labels": [],
+          "assignees": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues/231",
+        "body": {
+          "state": "open",
+          "state_reason": "reopened"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 3500000231,
+          "node_id": "I_kwDOHello231",
+          "number": 231,
+          "title": "Fetch scheduler stalls after sleep",
+          "state": "open",
+          "state_reason": "reopened",
+          "html_url": "https://github.com/octo-org/hello-world/issues/231",
+          "updated_at": "2026-12-04T09:00:00Z",
+          "user": {
+            "login": "hubot",
+            "id": 1
+          },
+          "labels": [],
+          "assignees": []
+        }
+      }
+    }
+  ]
+}

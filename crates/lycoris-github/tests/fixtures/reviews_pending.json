@@ -1,0 +1,135 @@
+{
+  "description": "The viewer's pending review of octocat/Hello-World#1347: a multi-line comment on src/backoff.rs and an outdated reply in an existing thread; then the same pull request with no pending review.",
+  "source": "Written for these tests from the GraphQL reference (docs.github.com/en/graphql/reference/objects#pullrequestreview, objects#pullrequestreviewcomment, queries; read 2026-12-05) using the committed src/graphql/pending_review.graphql. Names, ids and texts are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PendingReview",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "id": "PR_kwDOAAABmc5xyz01",
+                "headRefOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                "reviews": {
+                  "nodes": [
+                    {
+                      "id": "PRR_kwDOAAABmc000009",
+                      "databaseId": 9009,
+                      "body": "",
+                      "createdAt": "2026-12-05T09:30:00Z",
+                      "commit": {
+                        "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                      },
+                      "comments": {
+                        "totalCount": 2,
+                        "nodes": [
+                          {
+                            "id": "PRRC_kwDOAAABmc000091",
+                            "databaseId": 9091,
+                            "body": "Should this back off longer?",
+                            "path": "src/backoff.rs",
+                            "line": 12,
+                            "startLine": 10,
+                            "originalLine": 12,
+                            "originalStartLine": 10,
+                            "outdated": false,
+                            "createdAt": "2026-12-05T09:31:00Z",
+                            "replyTo": null
+                          },
+                          {
+                            "id": "PRRC_kwDOAAABmc000092",
+                            "databaseId": 9092,
+                            "body": "Agreed with the above.",
+                            "path": "README.md",
+                            "line": null,
+                            "startLine": null,
+                            "originalLine": 3,
+                            "originalStartLine": null,
+                            "outdated": true,
+                            "createdAt": "2026-12-05T09:32:00Z",
+                            "replyTo": {
+                              "id": "PRRC_kwDOAAABmc000001"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T11:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PendingReview",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "id": "PR_kwDOAAABmc5xyz01",
+                "headRefOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                "reviews": {
+                  "nodes": []
+                }
+              }
+            },
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T11:00:00Z"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

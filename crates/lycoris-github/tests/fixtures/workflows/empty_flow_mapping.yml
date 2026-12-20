@@ -1,0 +1,14 @@
+# source: https://github.com/kubernetes/repo-infra/blob/5e8b466e4935655dad075af113ffdd8fd3d416ad/.github/workflows/build-test.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: build-test
+
+on:
+  push:
+    branches:
+    - master
+  pull_request:
+    branches:
+    - master
+  workflow_dispatch: {}
+
+

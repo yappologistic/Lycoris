@@ -1,0 +1,1863 @@
+# Lycoris default key bindings.
+#
+# This file is compiled into the binary. To change a binding, copy the entry into
+# `$XDG_CONFIG_HOME/lycoris/keymap.toml` (same format) and edit it there. The user file loads
+# after this one. When it binds an action, that action's default bindings are dropped. An
+# entry with `action = "none"` makes its keys do nothing. The user file is read again each
+# time the window gains focus.
+#
+# Each entry has:
+#   keys     one keystroke or a space-separated sequence: "ctrl-k", "ctrl-shift-up", "g g"
+#   action   the action's full name, "namespace::Action"
+#   context  optional; the binding only applies while focus is inside that key context (and
+#            everything inside it). Without a context the binding is global. Contexts:
+#              Workspace (the whole window), Sidebar
+#              Changes, ChangesList, CommitEditor, Diff (the diff pane in any screen)
+#              History, HistoryList, HistoryFiles
+#              RebaseEditor, Conflicts (the conflicts panel)
+#              BranchSwitcher, BranchList
+#              StashList, Settings, ChecksPopover
+#              Inbox, InboxList, InboxFilters (the Inbox screen, its list and filter column)
+#              IssueList, IssueFilter, IssueCreate, IssueDetail
+#              PullRequestList, PullRequestFilter, PullRequestSections
+#              PullRequestDetail, Composer (a pull request's or issue's comment composer),
+#              MetaSidebar (a conversation's metadata column)
+#              ConversationFind (the find field of a pull request's or issue's conversation)
+#              Search (the Search screen)
+#              RunList, RunJobs, LogView (the Actions screen's runs, a run's jobs, the log)
+#              Palette, Menu, Dialog, TextInput, TextArea, CodeView, Button, Select
+#              (components)
+#              Dragging (a list while rows are dragged over it)
+#              RepositorySwitcher (the repository switcher's popover)
+#            "Changes > Diff" means a Diff inside Changes: keys one screen adds to its diff.
+#            Likewise "Changes > Conflicts" is the conflicts panel inside Changes.
+#
+# Bindings are added together with the action they trigger; only existing actions appear here.
+
+# Application
+
+[[binding]]
+keys = "ctrl-q"
+action = "app::Quit"
+
+[[binding]]
+keys = "ctrl-="
+action = "app::ZoomIn"
+
+[[binding]]
+keys = "ctrl--"
+action = "app::ZoomOut"
+
+[[binding]]
+keys = "ctrl-0"
+action = "app::ResetZoom"
+
+# Window
+
+[[binding]]
+keys = "ctrl-\\"
+action = "workspace::ToggleSidebar"
+context = "Workspace"
+
+[[binding]]
+keys = "f5"
+action = "workspace::Refresh"
+context = "Workspace"
+
+[[binding]]
+keys = "alt-left"
+action = "navigation::GoBack"
+context = "Workspace"
+
+[[binding]]
+keys = "alt-right"
+action = "navigation::GoForward"
+context = "Workspace"
+
+# Command palette
+
+[[binding]]
+keys = "ctrl-k"
+action = "palette::Toggle"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-p"
+action = "palette::Toggle"
+context = "Workspace"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "Palette"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "Palette"
+
+[[binding]]
+keys = "pageup"
+action = "menu::SelectFirst"
+context = "Palette"
+
+[[binding]]
+keys = "pagedown"
+action = "menu::SelectLast"
+context = "Palette"
+
+# Settings, accounts and stashes
+
+[[binding]]
+keys = "ctrl-,"
+action = "settings::Show"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-f"
+action = "settings::Search"
+context = "Settings"
+
+[[binding]]
+keys = "ctrl-alt-u"
+action = "accounts::ToggleAccountMenu"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-h"
+action = "stashes::Show"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-s"
+action = "stashes::StashAll"
+context = "Workspace"
+
+[[binding]]
+keys = "enter"
+action = "stashes::ApplySelected"
+context = "StashList"
+
+[[binding]]
+keys = "delete"
+action = "stashes::DropSelected"
+context = "StashList"
+
+# Operations, conflicts, history editing and undo
+
+[[binding]]
+keys = "ctrl-z"
+action = "undo::Undo"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-z"
+action = "undo::Redo"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-m"
+action = "operations::MergeIntoCurrent"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-h"
+action = "operations::SquashMerge"
+context = "Workspace"
+
+# IBus may take Ctrl+Shift+U (Unicode entry) first; the shortcut sheet says so. Rebind it in
+# keymap.toml if it does.
+[[binding]]
+keys = "ctrl-shift-u"
+action = "operations::UpdateFromDefault"
+context = "Workspace"
+
+[[binding]]
+keys = "p"
+action = "rebase_editor::Pick"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "r"
+action = "rebase_editor::Reword"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "e"
+action = "rebase_editor::Edit"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "s"
+action = "rebase_editor::Squash"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "f"
+action = "rebase_editor::Fixup"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "d"
+action = "rebase_editor::Drop"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "alt-up"
+action = "rebase_editor::MoveUp"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "alt-down"
+action = "rebase_editor::MoveDown"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "rebase_editor::Start"
+context = "RebaseEditor"
+
+[[binding]]
+keys = "escape"
+action = "rebase_editor::Cancel"
+context = "RebaseEditor"
+
+# Repositories
+
+[[binding]]
+keys = "ctrl-t"
+action = "repositories::Switch"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-n"
+action = "repositories::Create"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-o"
+action = "repositories::AddLocal"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-o"
+action = "repositories::Clone"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-backspace"
+action = "repositories::Remove"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "repositories::OpenOnGitHub"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-a"
+action = "integrations::OpenInEditor"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-`"
+action = "integrations::OpenInTerminal"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-f"
+action = "integrations::RevealInFileManager"
+context = "Workspace"
+
+# History
+
+[[binding]]
+keys = "ctrl-2"
+action = "history::Show"
+context = "Workspace"
+
+[[binding]]
+keys = "down"
+action = "history::SelectNext"
+context = "HistoryList"
+
+[[binding]]
+keys = "up"
+action = "history::SelectPrevious"
+context = "HistoryList"
+
+[[binding]]
+keys = "shift-down"
+action = "history::ExtendNext"
+context = "HistoryList"
+
+[[binding]]
+keys = "shift-up"
+action = "history::ExtendPrevious"
+context = "HistoryList"
+
+[[binding]]
+keys = "home"
+action = "history::JumpToHead"
+context = "HistoryList"
+
+[[binding]]
+keys = "ctrl-c"
+action = "history::CopySha"
+context = "HistoryList"
+
+[[binding]]
+keys = "enter"
+action = "history::OpenFiles"
+context = "HistoryList"
+
+[[binding]]
+keys = "escape"
+action = "history::Back"
+context = "History"
+
+# Compare: the current branch against another branch, a tag or a commit. Contexts:
+# Compare (the comparison's sheet), CompareList (its Behind and Ahead lists).
+
+[[binding]]
+keys = "ctrl-shift-b"
+action = "compare::Open"
+context = "Workspace"
+
+[[binding]]
+keys = "down"
+action = "compare::SelectNext"
+context = "CompareList"
+
+[[binding]]
+keys = "up"
+action = "compare::SelectPrevious"
+context = "CompareList"
+
+[[binding]]
+keys = "home"
+action = "compare::SelectFirst"
+context = "CompareList"
+
+[[binding]]
+keys = "end"
+action = "compare::SelectLast"
+context = "CompareList"
+
+[[binding]]
+keys = "right"
+action = "compare::NextTab"
+context = "Compare && !TextInput"
+
+[[binding]]
+keys = "left"
+action = "compare::PreviousTab"
+context = "Compare && !TextInput"
+
+[[binding]]
+keys = "enter"
+action = "compare::ShowCommit"
+context = "CompareList"
+
+[[binding]]
+keys = "escape"
+action = "compare::Close"
+context = "Compare && !TextInput"
+
+[[binding]]
+keys = "ctrl-f"
+action = "history::SearchCommits"
+context = "HistoryList"
+
+[[binding]]
+keys = "p"
+action = "history::OpenCommitPull"
+context = "HistoryList"
+
+[[binding]]
+keys = "f2"
+action = "history::Reword"
+context = "HistoryList"
+
+[[binding]]
+keys = "s"
+action = "history::SquashIntoParent"
+context = "HistoryList"
+
+[[binding]]
+keys = "f"
+action = "history::FixupIntoParent"
+context = "HistoryList"
+
+[[binding]]
+keys = "delete"
+action = "history::Drop"
+context = "HistoryList"
+
+[[binding]]
+keys = "alt-up"
+action = "history::MoveUp"
+context = "HistoryList"
+
+[[binding]]
+keys = "alt-down"
+action = "history::MoveDown"
+context = "HistoryList"
+
+[[binding]]
+keys = "b"
+action = "history::CreateBranchHere"
+context = "HistoryList"
+
+[[binding]]
+keys = "t"
+action = "history::CreateTagHere"
+context = "HistoryList"
+
+# Changes
+
+[[binding]]
+keys = "ctrl-1"
+action = "changes::Show"
+context = "Workspace"
+
+[[binding]]
+keys = "space"
+action = "changes::ToggleStage"
+context = "ChangesList"
+
+[[binding]]
+keys = "enter"
+action = "changes::FocusDiff"
+context = "ChangesList"
+
+[[binding]]
+keys = "ctrl-a"
+action = "changes::SelectAll"
+context = "ChangesList"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "ChangesList"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "ChangesList"
+
+[[binding]]
+keys = "home"
+action = "menu::SelectFirst"
+context = "ChangesList"
+
+[[binding]]
+keys = "end"
+action = "menu::SelectLast"
+context = "ChangesList"
+
+[[binding]]
+keys = "shift-down"
+action = "changes::ExtendNext"
+context = "ChangesList"
+
+[[binding]]
+keys = "shift-up"
+action = "changes::ExtendPrevious"
+context = "ChangesList"
+
+[[binding]]
+keys = "ctrl-alt-a"
+action = "changes::StageAll"
+context = "Changes"
+
+[[binding]]
+keys = "ctrl-alt-shift-a"
+action = "changes::UnstageAll"
+context = "Changes"
+
+[[binding]]
+keys = "ctrl-shift-backspace"
+action = "changes::DiscardAll"
+context = "Changes"
+
+[[binding]]
+keys = "delete"
+action = "changes::Discard"
+context = "ChangesList"
+
+[[binding]]
+keys = "backspace"
+action = "changes::Discard"
+context = "ChangesList"
+
+[[binding]]
+keys = "delete"
+action = "changes::Discard"
+context = "Changes > Diff"
+
+[[binding]]
+keys = "backspace"
+action = "changes::Discard"
+context = "Changes > Diff"
+
+[[binding]]
+keys = "ctrl-l"
+action = "changes::Filter"
+context = "Changes"
+
+[[binding]]
+keys = "ctrl-g"
+action = "changes::FocusSummary"
+context = "Changes"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "changes::Commit"
+context = "CommitEditor"
+
+[[binding]]
+keys = "ctrl-shift-enter"
+action = "changes::CommitAndPush"
+context = "CommitEditor"
+
+[[binding]]
+keys = "alt-up"
+action = "changes::RecallMessage"
+context = "CommitEditor"
+
+# While the commit message's #/@/: completion list is open these keys move
+# in it instead of the text (they win over the field's own).
+
+[[binding]]
+keys = "down"
+action = "conversation::NextCompletion"
+context = "CommitEditor && completing > TextInput"
+
+[[binding]]
+keys = "up"
+action = "conversation::PreviousCompletion"
+context = "CommitEditor && completing > TextInput"
+
+[[binding]]
+keys = "enter"
+action = "conversation::AcceptCompletion"
+context = "CommitEditor && completing > TextInput"
+
+[[binding]]
+keys = "tab"
+action = "conversation::AcceptCompletion"
+context = "CommitEditor && completing > TextInput"
+
+[[binding]]
+keys = "escape"
+action = "conversation::DismissCompletion"
+context = "CommitEditor && completing > TextInput"
+
+[[binding]]
+keys = "down"
+action = "conversation::NextCompletion"
+context = "CommitEditor && completing > TextArea"
+
+[[binding]]
+keys = "up"
+action = "conversation::PreviousCompletion"
+context = "CommitEditor && completing > TextArea"
+
+[[binding]]
+keys = "enter"
+action = "conversation::AcceptCompletion"
+context = "CommitEditor && completing > TextArea"
+
+[[binding]]
+keys = "tab"
+action = "conversation::AcceptCompletion"
+context = "CommitEditor && completing > TextArea"
+
+[[binding]]
+keys = "escape"
+action = "conversation::DismissCompletion"
+context = "CommitEditor && completing > TextArea"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "changes::Commit"
+context = "ChangesList"
+
+[[binding]]
+keys = "ctrl-shift-enter"
+action = "changes::CommitAndPush"
+context = "ChangesList"
+
+[[binding]]
+keys = "l"
+action = "changes::ToggleLineSelection"
+context = "Changes > Diff"
+
+# A conflicted file is resolved, not staged: on the conflicts panel's rows these keys stage
+# and discard nothing, and the panel says how to resolve the file instead.
+[[binding]]
+keys = "space"
+action = "changes::ToggleStage"
+context = "Changes > Conflicts"
+
+[[binding]]
+keys = "delete"
+action = "changes::Discard"
+context = "Changes > Conflicts"
+
+[[binding]]
+keys = "backspace"
+action = "changes::Discard"
+context = "Changes > Conflicts"
+
+[[binding]]
+keys = "ctrl-f"
+action = "diff_pane::Find"
+context = "Diff"
+
+[[binding]]
+keys = "alt-z"
+action = "diff_pane::ToggleWrap"
+context = "Diff"
+
+[[binding]]
+keys = "ctrl-alt-v"
+action = "diff_pane::ToggleLayout"
+context = "Diff"
+
+[[binding]]
+keys = "ctrl-alt-down"
+action = "diff_pane::NextFile"
+context = "Diff"
+
+[[binding]]
+keys = "ctrl-alt-up"
+action = "diff_pane::PreviousFile"
+context = "Diff"
+
+# Branches, tags and sync
+
+[[binding]]
+keys = "ctrl-b"
+action = "branches::Switch"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-n"
+action = "branches::New"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-r"
+action = "branches::Rename"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-e"
+action = "branches::RebaseCurrent"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-d"
+action = "branches::DeleteCurrent"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-up"
+action = "sync::Push"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-down"
+action = "sync::Pull"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-t"
+action = "sync::Fetch"
+context = "Workspace"
+
+[[binding]]
+keys = "enter"
+action = "branch_switcher::Checkout"
+context = "BranchSwitcher"
+
+[[binding]]
+keys = "ctrl-tab"
+action = "branch_switcher::NextTab"
+context = "BranchSwitcher"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "BranchSwitcher"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "BranchSwitcher"
+
+[[binding]]
+keys = "enter"
+action = "branches::CheckoutSelected"
+context = "BranchList"
+
+[[binding]]
+keys = "f2"
+action = "branches::RenameSelected"
+context = "BranchList"
+
+[[binding]]
+keys = "delete"
+action = "branches::DeleteSelected"
+context = "BranchList"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "BranchList"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "BranchList"
+
+# Navigation, commands and the task centre
+
+[[binding]]
+keys = "f6"
+action = "panes::NextPane"
+context = "Workspace"
+
+[[binding]]
+keys = "shift-f6"
+action = "panes::PreviousPane"
+context = "Workspace"
+
+[[binding]]
+keys = "shift-f10"
+action = "panes::ContextMenu"
+context = "Workspace"
+
+[[binding]]
+keys = "menu"
+action = "panes::ContextMenu"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-9"
+action = "panes::GrowPane"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-8"
+action = "panes::ShrinkPane"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-p"
+action = "goto::Toggle"
+context = "Workspace"
+
+[[binding]]
+keys = "tab"
+action = "palette::SecondaryActions"
+context = "Palette"
+
+[[binding]]
+keys = "ctrl-/"
+action = "shortcuts::Show"
+context = "Workspace"
+
+# GitHub's key for the same sheet; a single character, so never while typing.
+[[binding]]
+keys = "?"
+action = "shortcuts::Show"
+context = "Workspace && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "f10"
+action = "app::ApplicationMenu"
+context = "Workspace"
+
+[[binding]]
+keys = "f11"
+action = "app::ToggleFullScreen"
+context = "Workspace"
+
+# Pull requests.
+[[binding]]
+keys = "ctrl-r"
+action = "pull_requests::Create"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-alt-p"
+action = "pull_requests::Preview"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "branch_switcher::CheckoutPullRequest"
+context = "BranchSwitcher"
+
+[[binding]]
+keys = "ctrl-shift-c"
+action = "branches::CompareOnGitHub"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-alt-b"
+action = "branches::OpenBranchOnGitHub"
+context = "Workspace"
+
+# Pull request list and dashboard.
+
+[[binding]]
+keys = "ctrl-3"
+action = "screens::PullRequests"
+context = "Workspace"
+
+[[binding]]
+keys = "enter"
+action = "pull_requests::Open"
+context = "PullRequestList"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "pull_requests::Checkout"
+context = "PullRequestList"
+
+[[binding]]
+keys = "/"
+action = "pull_requests::Filter"
+context = "PullRequestList"
+
+[[binding]]
+keys = "ctrl-f"
+action = "pull_requests::Filter"
+context = "PullRequestList"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "PullRequestList"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "PullRequestList"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "PullRequestFilter"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "PullRequestFilter"
+
+[[binding]]
+keys = "tab"
+action = "pull_requests::AcceptCompletion"
+context = "PullRequestFilter"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "PullRequestSections"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "PullRequestSections"
+
+[[binding]]
+keys = "ctrl-tab"
+action = "pull_requests::NextTab"
+context = "PullRequestList"
+
+[[binding]]
+keys = "ctrl-tab"
+action = "pull_requests::NextTab"
+context = "PullRequestFilter"
+
+[[binding]]
+keys = "ctrl-tab"
+action = "pull_requests::NextTab"
+context = "PullRequestSections"
+
+[[binding]]
+keys = "ctrl-shift-tab"
+action = "pull_requests::PreviousTab"
+context = "PullRequestList"
+
+[[binding]]
+keys = "ctrl-shift-tab"
+action = "pull_requests::PreviousTab"
+context = "PullRequestFilter"
+
+[[binding]]
+keys = "ctrl-shift-tab"
+action = "pull_requests::PreviousTab"
+context = "PullRequestSections"
+
+# Pull request detail.
+
+[[binding]]
+keys = "escape"
+action = "pull_requests::Back"
+context = "PullRequestDetail"
+
+[[binding]]
+keys = "alt-1"
+action = "pull_requests::ShowConversation"
+context = "PullRequestDetail"
+
+[[binding]]
+keys = "alt-2"
+action = "pull_requests::ShowCommits"
+context = "PullRequestDetail"
+
+[[binding]]
+keys = "alt-3"
+action = "pull_requests::ShowChecks"
+context = "PullRequestDetail"
+
+# Find in the conversation (the Files tab's diff keeps its own Ctrl+F, in `Diff`).
+[[binding]]
+keys = "ctrl-f"
+action = "conversation::Find"
+context = "PullRequestDetail"
+
+[[binding]]
+keys = "ctrl-f"
+action = "conversation::Find"
+context = "IssueDetail"
+
+# Enter and Esc end in the find field: the screen's own Esc (back to the list) is not reached.
+[[binding]]
+keys = "enter"
+action = "conversation::FindNext"
+context = "ConversationFind"
+
+[[binding]]
+keys = "escape"
+action = "conversation::CloseFind"
+context = "ConversationFind"
+
+[[binding]]
+keys = "shift-enter"
+action = "conversation::FindPrevious"
+context = "ConversationFind"
+
+[[binding]]
+keys = "f3"
+action = "conversation::FindNext"
+context = "ConversationFind"
+
+[[binding]]
+keys = "shift-f3"
+action = "conversation::FindPrevious"
+context = "ConversationFind"
+
+# The Files tab, and the Commits tab's keyboard.
+[[binding]]
+keys = "alt-4"
+action = "pull_requests::ShowFiles"
+context = "PullRequestDetail"
+
+# A single letter, so never while the filter field, a comment composer in the diff or a menu
+# has focus.
+[[binding]]
+keys = "v"
+action = "pull_requests::ToggleViewed"
+context = "PullFiles && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "PullCommits"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "PullCommits"
+
+[[binding]]
+keys = "enter"
+action = "menu::Confirm"
+context = "PullCommits"
+
+[[binding]]
+keys = "ctrl-c"
+action = "pull_requests::CopySha"
+context = "PullCommits"
+
+[[binding]]
+keys = "f2"
+action = "pull_requests::EditTitle"
+context = "PullRequestDetail"
+
+# A single letter, so never while a field, the composer or a menu has focus.
+[[binding]]
+keys = "c"
+action = "pull_requests::Comment"
+context = "PullRequestDetail && !TextArea && !TextInput && !Menu"
+
+# Conversations: the composer of a pull request or an issue. While the @/# completion list
+# is open these keys move in it instead of the text (they win over the text area's own).
+
+[[binding]]
+keys = "ctrl-enter"
+action = "conversation::Submit"
+context = "Composer"
+
+# Writing aids. In the composer's text these win over the workspace's Ctrl+K
+# (palette; also on Ctrl+Shift+P), Ctrl+B (branches) and Ctrl+I (new issue). Outside a list
+# item Enter, Tab and Shift+Tab do what they do anywhere else. These rows stay above the
+# completion rows: of two bindings at the same depth the later one wins, and while the
+# completion list is open Enter and Tab belong to it.
+
+[[binding]]
+keys = "ctrl-b"
+action = "conversation::Bold"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "ctrl-i"
+action = "conversation::Italic"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "ctrl-k"
+action = "conversation::InsertLink"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "ctrl-e"
+action = "conversation::Code"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "ctrl-."
+action = "conversation::InsertSavedReply"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "enter"
+action = "conversation::ContinueList"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "tab"
+action = "conversation::IndentListItem"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "shift-tab"
+action = "conversation::OutdentListItem"
+context = "Composer > TextArea"
+
+[[binding]]
+keys = "down"
+action = "conversation::NextCompletion"
+context = "Composer && completing > TextArea"
+
+[[binding]]
+keys = "up"
+action = "conversation::PreviousCompletion"
+context = "Composer && completing > TextArea"
+
+[[binding]]
+keys = "enter"
+action = "conversation::AcceptCompletion"
+context = "Composer && completing > TextArea"
+
+[[binding]]
+keys = "tab"
+action = "conversation::AcceptCompletion"
+context = "Composer && completing > TextArea"
+
+[[binding]]
+keys = "escape"
+action = "conversation::DismissCompletion"
+context = "Composer && completing > TextArea"
+
+# Issues.
+
+[[binding]]
+keys = "ctrl-4"
+action = "screens::Issues"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-i"
+action = "issues::Create"
+context = "Workspace"
+
+[[binding]]
+keys = "enter"
+action = "issues::Open"
+context = "IssueList"
+
+[[binding]]
+keys = "/"
+action = "issues::Filter"
+context = "IssueList"
+
+[[binding]]
+keys = "ctrl-f"
+action = "issues::Filter"
+context = "IssueList"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "IssueFilter"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "IssueFilter"
+
+[[binding]]
+keys = "tab"
+action = "issues::AcceptCompletion"
+context = "IssueFilter"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "issues::SubmitIssue"
+context = "IssueCreate"
+
+[[binding]]
+keys = "escape"
+action = "issues::Back"
+context = "IssueCreate"
+
+[[binding]]
+keys = "escape"
+action = "issues::Back"
+context = "IssueDetail"
+
+[[binding]]
+keys = "f2"
+action = "issues::EditTitle"
+context = "IssueDetail"
+
+# A single letter, so never while a field, the composer or a menu has focus.
+[[binding]]
+keys = "c"
+action = "issues::Comment"
+context = "IssueDetail && !TextArea && !TextInput && !Menu"
+
+# Actions, checks and logs.
+
+[[binding]]
+keys = "ctrl-5"
+action = "screens::Actions"
+context = "Workspace"
+
+[[binding]]
+keys = "enter"
+action = "actions::Open"
+context = "RunList"
+
+[[binding]]
+keys = "/"
+action = "actions::Filter"
+context = "RunList"
+
+[[binding]]
+keys = "ctrl-f"
+action = "actions::Filter"
+context = "RunList"
+
+[[binding]]
+keys = "ctrl-f"
+action = "log_view::Find"
+context = "LogView"
+
+[[binding]]
+keys = "ctrl-e"
+action = "log_view::NextError"
+context = "LogView"
+
+# Operation in progress. These come after the changes list's Commit so they are tried first;
+# Continue passes Ctrl+Enter on to Commit when no operation can continue. Skip and Abort drop
+# work and stay palette-only, as does "Show checks" (Ctrl+Shift+C compares on GitHub).
+
+[[binding]]
+keys = "ctrl-enter"
+action = "operations::Continue"
+context = "ChangesList"
+
+[[binding]]
+keys = "ctrl-enter"
+action = "operations::Continue"
+context = "Conflicts"
+
+# The conflicts panel: arrows pick a file, and the resolutions act on the selected one.
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "Conflicts"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "Conflicts"
+
+[[binding]]
+keys = "alt-1"
+action = "conflicts::UseOurs"
+context = "Conflicts"
+
+[[binding]]
+keys = "alt-2"
+action = "conflicts::UseTheirs"
+context = "Conflicts"
+
+[[binding]]
+keys = "alt-3"
+action = "conflicts::MarkResolved"
+context = "Conflicts"
+
+[[binding]]
+keys = "shift-delete"
+action = "conflicts::DeleteFile"
+context = "Conflicts"
+
+# Inbox
+
+[[binding]]
+keys = "ctrl-6"
+action = "inbox::Show"
+context = "Workspace"
+
+# The Search screen (issues and pull requests across repositories).
+[[binding]]
+keys = "ctrl-shift-k"
+action = "search::Show"
+context = "Workspace"
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "Search"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "Search"
+
+[[binding]]
+keys = "enter"
+action = "search::Confirm"
+context = "Search"
+
+[[binding]]
+keys = "tab"
+action = "search::AcceptCompletion"
+context = "Search > TextInput"
+
+[[binding]]
+keys = "enter"
+action = "inbox::Open"
+context = "InboxList"
+
+[[binding]]
+keys = "e"
+action = "inbox::Done"
+context = "InboxList"
+
+[[binding]]
+keys = "shift-i"
+action = "inbox::MarkRead"
+context = "InboxList"
+
+[[binding]]
+keys = "s"
+action = "inbox::Save"
+context = "InboxList"
+
+[[binding]]
+keys = "m"
+action = "inbox::Unsubscribe"
+context = "InboxList"
+
+[[binding]]
+keys = "x"
+action = "inbox::ToggleSelect"
+context = "InboxList"
+
+[[binding]]
+keys = "shift-down"
+action = "inbox::ExtendNext"
+context = "InboxList"
+
+[[binding]]
+keys = "shift-up"
+action = "inbox::ExtendPrevious"
+context = "InboxList"
+
+# The views, as the pull request detail's tabs (Alt+1…).
+[[binding]]
+keys = "alt-1"
+action = "inbox::ShowUnread"
+context = "Inbox"
+
+[[binding]]
+keys = "alt-2"
+action = "inbox::ShowAll"
+context = "Inbox"
+
+[[binding]]
+keys = "alt-3"
+action = "inbox::ShowParticipating"
+context = "Inbox"
+
+[[binding]]
+keys = "alt-4"
+action = "inbox::ShowSaved"
+context = "Inbox"
+
+# Review threads (a pull request's conversation). A single letter, so never while a field,
+# the composer or a menu has focus.
+[[binding]]
+keys = "n"
+action = "review::NextThread"
+context = "PullRequestDetail && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "shift-n"
+action = "review::PreviousThread"
+context = "PullRequestDetail && !TextArea && !TextInput && !Menu"
+
+# Review: finishing a review in its submit panel.
+[[binding]]
+keys = "ctrl-shift-enter"
+action = "review::SubmitReview"
+context = "ReviewSubmit"
+
+# Conflicts: Enter on a conflicts panel row opens the conflict editor; the editor's
+# keys follow. While its text field edits a block, the field keeps Enter, Ctrl+Z and Esc.
+[[binding]]
+keys = "enter"
+action = "conflicts::OpenEditor"
+context = "Conflicts"
+
+[[binding]]
+keys = "f7"
+action = "conflict_editor::NextConflict"
+context = "ConflictEditor"
+
+[[binding]]
+keys = "shift-f7"
+action = "conflict_editor::PreviousConflict"
+context = "ConflictEditor"
+
+[[binding]]
+keys = "alt-1"
+action = "conflict_editor::TakeOurs"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "alt-2"
+action = "conflict_editor::TakeTheirs"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "alt-3"
+action = "conflict_editor::TakeBoth"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "enter"
+action = "conflict_editor::EditBlock"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "ctrl-z"
+action = "conflict_editor::UndoChoice"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "ctrl-shift-z"
+action = "conflict_editor::RedoChoice"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "ctrl-s"
+action = "conflict_editor::SaveResolution"
+context = "ConflictEditor && !TextArea"
+
+[[binding]]
+keys = "escape"
+action = "conflict_editor::CloseEditor"
+context = "ConflictEditor && !TextArea"
+
+# Drag: Esc cancels a drag while rows are dragged over a list.
+
+[[binding]]
+keys = "escape"
+action = "drag::Cancel"
+context = "Dragging"
+
+# Repository switcher: Alt+Up and Alt+Down move the highlighted repository
+# within its group (the manual order).
+
+[[binding]]
+keys = "alt-up"
+action = "repositories::MoveRepositoryUp"
+context = "RepositorySwitcher"
+
+[[binding]]
+keys = "alt-down"
+action = "repositories::MoveRepositoryDown"
+context = "RepositorySwitcher"
+
+# Blame: the blame sheet, the file history sheet and the file picker behind
+# "Blame…" and "File history…". Contexts: Blame (the blame sheet), FileHistory (the file
+# history sheet), FileHistoryList (its commit list), FilePicker (the file picker).
+# Enter, the single letters and Esc never while the find or go-to-line field has focus:
+# there Enter and Esc belong to the field.
+
+[[binding]]
+keys = "enter"
+action = "blame::ShowCommit"
+context = "Blame && !TextInput"
+
+[[binding]]
+keys = "b"
+action = "blame::BlamePrior"
+context = "Blame && !TextInput"
+
+[[binding]]
+keys = "l"
+action = "blame::LineHistory"
+context = "Blame && !TextInput"
+
+[[binding]]
+keys = "alt-left"
+action = "blame::Back"
+context = "Blame"
+
+[[binding]]
+keys = "ctrl-alt-c"
+action = "blame::CopyPermalink"
+context = "Blame"
+
+[[binding]]
+keys = "ctrl-f"
+action = "blame::Find"
+context = "Blame"
+
+[[binding]]
+keys = "ctrl-g"
+action = "blame::GoToLine"
+context = "Blame"
+
+[[binding]]
+keys = "escape"
+action = "blame::Close"
+context = "Blame && !TextInput"
+
+[[binding]]
+keys = "down"
+action = "file_history::SelectNext"
+context = "FileHistoryList"
+
+[[binding]]
+keys = "up"
+action = "file_history::SelectPrevious"
+context = "FileHistoryList"
+
+[[binding]]
+keys = "home"
+action = "file_history::SelectFirst"
+context = "FileHistoryList"
+
+[[binding]]
+keys = "end"
+action = "file_history::SelectLast"
+context = "FileHistoryList"
+
+[[binding]]
+keys = "enter"
+action = "file_history::ShowCommit"
+context = "FileHistoryList"
+
+[[binding]]
+keys = "b"
+action = "file_history::Blame"
+context = "FileHistoryList"
+
+[[binding]]
+keys = "escape"
+action = "file_history::Close"
+context = "FileHistory && !TextInput"
+
+[[binding]]
+keys = "down"
+action = "file_history::PickNext"
+context = "FilePicker"
+
+[[binding]]
+keys = "up"
+action = "file_history::PickPrevious"
+context = "FilePicker"
+
+# Code: the Code screen, the files of a revision. Contexts: Code (the whole screen),
+# CodeTree (its file tree), CodeFile (the open file), CodePicker ("Go to file" and the
+# revision picker), CodeSearch (the code search panel).
+
+[[binding]]
+keys = "ctrl-7"
+action = "browse::Show"
+context = "Workspace"
+
+[[binding]]
+keys = "down"
+action = "browse::SelectNext"
+context = "CodeTree"
+
+[[binding]]
+keys = "up"
+action = "browse::SelectPrevious"
+context = "CodeTree"
+
+[[binding]]
+keys = "right"
+action = "browse::Expand"
+context = "CodeTree"
+
+[[binding]]
+keys = "left"
+action = "browse::Collapse"
+context = "CodeTree"
+
+[[binding]]
+keys = "enter"
+action = "browse::Open"
+context = "CodeTree"
+
+[[binding]]
+keys = "escape"
+action = "browse::Back"
+context = "CodeFile"
+
+[[binding]]
+keys = "ctrl-alt-c"
+action = "browse::CopyPermalink"
+context = "CodeFile"
+
+[[binding]]
+keys = "t"
+action = "browse::GoToFile"
+context = "Code && !TextInput"
+
+[[binding]]
+keys = "/"
+action = "browse::SearchCode"
+context = "Code && !TextInput"
+
+[[binding]]
+keys = "down"
+action = "browse::SelectNext"
+context = "CodePicker"
+
+[[binding]]
+keys = "up"
+action = "browse::SelectPrevious"
+context = "CodePicker"
+
+[[binding]]
+keys = "down"
+action = "browse::NextResult"
+context = "CodeSearch"
+
+[[binding]]
+keys = "up"
+action = "browse::PreviousResult"
+context = "CodeSearch"
+
+[[binding]]
+keys = "alt-r"
+action = "browse::ToggleRegex"
+context = "CodeSearch"
+
+[[binding]]
+keys = "alt-c"
+action = "browse::ToggleCase"
+context = "CodeSearch"
+
+# Worktrees: each worktree is a repository entry; these open the switcher and
+# "New worktree" for the active repository.
+
+[[binding]]
+keys = "ctrl-alt-w"
+action = "worktrees::Switch"
+context = "Workspace"
+
+[[binding]]
+keys = "ctrl-shift-w"
+action = "worktrees::New"
+context = "Workspace"
+
+# Open on GitHub: Ctrl+Shift+G opens what is in view, not always the
+# repository's home. The deepest context wins, so the `Workspace` row above stays the
+# fallback. Contexts: Releases (the Releases screen).
+[[binding]]
+keys = "ctrl-shift-g"
+action = "pull_requests::OpenOnGitHub"
+context = "PullRequestDetail"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "issues::OpenOnGitHub"
+context = "IssueDetail"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "issues::OpenOnGitHub"
+context = "IssueList"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "inbox::OpenOnGitHub"
+context = "InboxList"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "actions::OpenOnGitHub"
+context = "RunJobs"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "actions::OpenOnGitHub"
+context = "LogView"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "history::ViewOnGitHub"
+context = "History"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "browse::OpenOnGitHub"
+context = "Code"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "releases::OpenOnGitHub"
+context = "Releases"
+
+# The pull request list and the run list open the row under the cursor; their
+# actions elsewhere open the checked-out branch's pull request and the run shown.
+[[binding]]
+keys = "ctrl-shift-g"
+action = "pull_requests::OpenOnGitHub"
+context = "PullRequestList"
+
+[[binding]]
+keys = "ctrl-shift-g"
+action = "actions::OpenOnGitHub"
+context = "RunList"
+
+# Code: find and go to line in the open file. Context: CodeFind (the open find or
+# line field's row). Enter and Esc end in that row; F3 and Shift+F3 also work from the field.
+[[binding]]
+keys = "ctrl-f"
+action = "browse::Find"
+context = "CodeFile"
+
+[[binding]]
+keys = "ctrl-g"
+action = "browse::GoToLine"
+context = "CodeFile"
+
+[[binding]]
+keys = "f3"
+action = "diff::NextMatch"
+context = "CodeFile"
+
+[[binding]]
+keys = "shift-f3"
+action = "diff::PreviousMatch"
+context = "CodeFile"
+
+[[binding]]
+keys = "shift-enter"
+action = "diff::PreviousMatch"
+context = "CodeFind"
+
+# Releases: a cursor over the releases; Enter opens the one under it on GitHub.
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "Releases"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "Releases"
+
+[[binding]]
+keys = "enter"
+action = "menu::Confirm"
+context = "Releases"
+
+# GitHub's list keys: J and K move the cursor like Down and Up. Single letters, so
+# never while a field of the list has the keyboard, and never in a menu opened over the list
+# (there a letter is the menu's type-ahead).
+[[binding]]
+keys = "j"
+action = "menu::SelectNext"
+context = "InboxList && !TextInput && !(InboxList > Menu)"
+
+[[binding]]
+keys = "k"
+action = "menu::SelectPrevious"
+context = "InboxList && !TextInput && !(InboxList > Menu)"
+
+[[binding]]
+keys = "j"
+action = "menu::SelectNext"
+context = "PullRequestList && !TextInput && !(PullRequestList > Menu)"
+
+[[binding]]
+keys = "k"
+action = "menu::SelectPrevious"
+context = "PullRequestList && !TextInput && !(PullRequestList > Menu)"
+
+[[binding]]
+keys = "j"
+action = "menu::SelectNext"
+context = "IssueList && !TextInput && !(IssueList > Menu)"
+
+[[binding]]
+keys = "k"
+action = "menu::SelectPrevious"
+context = "IssueList && !TextInput && !(IssueList > Menu)"
+
+[[binding]]
+keys = "j"
+action = "menu::SelectNext"
+context = "RunList && !TextInput && !(RunList > Menu)"
+
+[[binding]]
+keys = "k"
+action = "menu::SelectPrevious"
+context = "RunList && !TextInput && !(RunList > Menu)"
+
+[[binding]]
+keys = "j"
+action = "history::SelectNext"
+context = "HistoryList && !TextInput && !(HistoryList > Menu)"
+
+[[binding]]
+keys = "k"
+action = "history::SelectPrevious"
+context = "HistoryList && !TextInput && !(HistoryList > Menu)"
+
+[[binding]]
+keys = "j"
+action = "menu::SelectNext"
+context = "ChangesList && !TextInput && !(ChangesList > Menu)"
+
+[[binding]]
+keys = "k"
+action = "menu::SelectPrevious"
+context = "ChangesList && !TextInput && !(ChangesList > Menu)"
+
+[[binding]]
+keys = "j"
+action = "browse::SelectNext"
+context = "CodeTree && !TextInput && !(CodeTree > Menu)"
+
+[[binding]]
+keys = "k"
+action = "browse::SelectPrevious"
+context = "CodeTree && !TextInput && !(CodeTree > Menu)"
+
+[[binding]]
+keys = "j"
+action = "menu::SelectNext"
+context = "Releases && !TextInput && !(Releases > Menu)"
+
+[[binding]]
+keys = "k"
+action = "menu::SelectPrevious"
+context = "Releases && !TextInput && !(Releases > Menu)"
+
+# GitHub's "go to" sequences: G then a letter shows a screen. Never while typing or
+# in a menu. The second set serves the lists that sit in a `Menu` context for their arrows
+# (Inbox, Issues, workflow runs), again not in a menu opened over them.
+[[binding]]
+keys = "g p"
+action = "screens::PullRequests"
+context = "Workspace && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "g i"
+action = "screens::Issues"
+context = "Workspace && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "g n"
+action = "inbox::Show"
+context = "Workspace && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "g a"
+action = "screens::Actions"
+context = "Workspace && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "g c"
+action = "browse::Show"
+context = "Workspace && !TextArea && !TextInput && !Menu"
+
+[[binding]]
+keys = "g p"
+action = "screens::PullRequests"
+context = "InboxList && !(InboxList > Menu) || IssueList && !(IssueList > Menu) || RunList && !(RunList > Menu)"
+
+[[binding]]
+keys = "g i"
+action = "screens::Issues"
+context = "InboxList && !(InboxList > Menu) || IssueList && !(IssueList > Menu) || RunList && !(RunList > Menu)"
+
+[[binding]]
+keys = "g n"
+action = "inbox::Show"
+context = "InboxList && !(InboxList > Menu) || IssueList && !(IssueList > Menu) || RunList && !(RunList > Menu)"
+
+[[binding]]
+keys = "g a"
+action = "screens::Actions"
+context = "InboxList && !(InboxList > Menu) || IssueList && !(IssueList > Menu) || RunList && !(RunList > Menu)"
+
+[[binding]]
+keys = "g c"
+action = "browse::Show"
+context = "InboxList && !(InboxList > Menu) || IssueList && !(IssueList > Menu) || RunList && !(RunList > Menu)"
+
+# Review: R opens the panel behind "Review changes". A single letter, so never while
+# a field, the composer or a menu has focus.
+[[binding]]
+keys = "r"
+action = "review::OpenReview"
+context = "PullRequestDetail && !TextArea && !TextInput && !Menu"
+
+# Review: Shift+C opens the review composer under the diff's cursor line, or the
+# range Shift+Up/Down picked, in a pull request's Files tab. Never while typing.
+[[binding]]
+keys = "shift-c"
+action = "pull_requests::CommentOnLines"
+context = "PullFiles && !TextArea && !TextInput && !Menu"

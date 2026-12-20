@@ -1,0 +1,234 @@
+{
+  "description": "Cloning octocat/Hello-World as an account that can read it but not push to it (FORK-03): the repository read whose `permissions.push` is false, the fork into the account (202 with the fork's description), then the fork answering.",
+  "source": "Shapes as in `forks_create.json` (`repos/create-fork`, GitHub's REST reference for API version 2026-03-10, https://docs.github.com/rest/repos/forks#create-a-fork, read 2026-12-06) and `repos/get` (https://docs.github.com/rest/repos/repos#get-a-repository): the `permissions` object of an authenticated read, the 202 status and the `full-repository` shape; not read again for this fixture. Responses are cut to the fields the client reads, names adapted. That forking a repository the account already forked answers with the existing fork is GitHub's documented behaviour, not recorded here: the same exchanges stand for it. Write calls are never made against GitHub to record fixtures.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 13 Dec 2026 00:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797125400",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"read-only\""
+        },
+        "body": {
+          "id": 1296269,
+          "node_id": "R_kgDOFAKE1296269",
+          "name": "Hello-World",
+          "full_name": "octocat/Hello-World",
+          "owner": {
+            "login": "octocat",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/octocat/Hello-World",
+          "clone_url": "https://github.com/octocat/Hello-World.git",
+          "ssh_url": "git@github.com:octocat/Hello-World.git",
+          "permissions": {
+            "admin": false,
+            "maintain": false,
+            "push": false,
+            "triage": false,
+            "pull": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/forks"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Sun, 13 Dec 2026 00:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797125400",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 1296270,
+          "node_id": "R_kgDOFAKE1296270",
+          "name": "Hello-World",
+          "full_name": "ada/Hello-World",
+          "owner": {
+            "login": "ada",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": true,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/ada/Hello-World",
+          "clone_url": "https://github.com/ada/Hello-World.git",
+          "ssh_url": "git@github.com:ada/Hello-World.git",
+          "permissions": {
+            "admin": true,
+            "maintain": true,
+            "push": true,
+            "triage": true,
+            "pull": true
+          },
+          "parent": {
+            "id": 1296269,
+            "node_id": "R_kgDOFAKE1296269",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          },
+          "source": {
+            "id": 1296269,
+            "node_id": "R_kgDOFAKE1296269",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/ada/Hello-World"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 13 Dec 2026 00:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797125400",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"fork-ready\""
+        },
+        "body": {
+          "id": 1296270,
+          "node_id": "R_kgDOFAKE1296270",
+          "name": "Hello-World",
+          "full_name": "ada/Hello-World",
+          "owner": {
+            "login": "ada",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": true,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/ada/Hello-World",
+          "clone_url": "https://github.com/ada/Hello-World.git",
+          "ssh_url": "git@github.com:ada/Hello-World.git",
+          "permissions": {
+            "admin": true,
+            "maintain": true,
+            "push": true,
+            "triage": true,
+            "pull": true
+          },
+          "parent": {
+            "id": 1296269,
+            "node_id": "R_kgDOFAKE1296269",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          },
+          "source": {
+            "id": 1296269,
+            "node_id": "R_kgDOFAKE1296269",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          }
+        }
+      }
+    }
+  ]
+}

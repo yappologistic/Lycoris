@@ -1,0 +1,86 @@
+{
+  "description": "A token without the user:email scope: /user/emails answers 404 and 403; an account without keys.",
+  "source": "Response shapes from 'List email addresses for the authenticated user' (fields email, primary, verified, visibility), 'List GPG keys for a user' (GPG Key objects: id, name, primary_key_id, key_id, public_key, emails, subkeys, can_sign, can_encrypt_comms, can_encrypt_storage, can_certify, created_at, expires_at, revoked, raw_key) and 'List SSH signing keys for a user' (key, id, title, created_at) in GitHub's REST reference for API version 2026-03-10 (https://docs.github.com/rest/users/emails, https://docs.github.com/rest/users/gpg-keys, https://docs.github.com/rest/users/ssh-signing-keys, read 2026-12-12). The pages give schemas, not examples: values written by hand after them. The 404 is GitHub's usual error object.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user/emails?per_page=100"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/users/emails#list-email-addresses-for-the-authenticated-user",
+          "status": "404"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user/emails?per_page=100"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Resource not accessible by integration",
+          "documentation_url": "https://docs.github.com/rest/users/emails#list-email-addresses-for-the-authenticated-user",
+          "status": "403"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/users/ada/gpg_keys?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/users/ada/ssh_signing_keys?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": []
+      }
+    }
+  ]
+}

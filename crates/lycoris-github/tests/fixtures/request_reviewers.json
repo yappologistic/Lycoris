@@ -1,0 +1,150 @@
+{
+  "description": "POST …/pulls/1347/requested_reviewers for two logins: 201 with the pull request.",
+  "source": "Written from the response example of `pulls/request-reviewers` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04); write calls are never made against GitHub to record fixtures; link templates removed, nested objects trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers",
+        "body": {
+          "reviewers": [
+            "monalisa",
+            "hubot"
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347",
+          "id": 1,
+          "node_id": "MDExOlB1bGxSZXF1ZXN0MQ==",
+          "html_url": "https://github.com/octocat/Hello-World/pull/1347",
+          "number": 1347,
+          "state": "open",
+          "locked": true,
+          "title": "Amazing new feature",
+          "user": {
+            "login": "octocat",
+            "id": 1,
+            "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+            "type": "User"
+          },
+          "body": "Please pull these awesome changes in!",
+          "labels": [
+            {
+              "name": "bug",
+              "color": "f29513"
+            }
+          ],
+          "milestone": null,
+          "active_lock_reason": "too heated",
+          "created_at": "2011-01-26T19:01:12Z",
+          "updated_at": "2011-01-26T19:01:12Z",
+          "closed_at": "2011-01-26T19:01:12Z",
+          "merged_at": "2011-01-26T19:01:12Z",
+          "merge_commit_sha": "e5bd3914e2e596debea16f433f57875b5b90bcd6",
+          "assignee": {
+            "login": "octocat",
+            "id": 1,
+            "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+            "type": "User"
+          },
+          "assignees": [
+            {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            {
+              "login": "hubot",
+              "id": 1,
+              "type": "User"
+            }
+          ],
+          "requested_reviewers": [
+            {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            {
+              "login": "hubot",
+              "id": 1,
+              "type": "User"
+            },
+            {
+              "login": "other_user",
+              "id": 1,
+              "type": "User"
+            }
+          ],
+          "requested_teams": [
+            {
+              "slug": "justice-league"
+            }
+          ],
+          "head": {
+            "label": "octocat:new-topic",
+            "ref": "new-topic",
+            "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "user": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "repo": {
+              "id": 1296269,
+              "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+              "name": "Hello-World",
+              "full_name": "octocat/Hello-World",
+              "owner": {
+                "login": "octocat",
+                "id": 1,
+                "type": "User"
+              },
+              "private": false,
+              "html_url": "https://github.com/octocat/Hello-World",
+              "fork": false
+            }
+          },
+          "base": {
+            "label": "octocat:master",
+            "ref": "master",
+            "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "user": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "repo": {
+              "id": 1296269,
+              "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+              "name": "Hello-World",
+              "full_name": "octocat/Hello-World",
+              "owner": {
+                "login": "octocat",
+                "id": 1,
+                "type": "User"
+              },
+              "private": false,
+              "html_url": "https://github.com/octocat/Hello-World",
+              "fork": false
+            }
+          },
+          "author_association": "OWNER",
+          "auto_merge": null,
+          "draft": false
+        }
+      }
+    }
+  ]
+}

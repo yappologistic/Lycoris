@@ -1,0 +1,791 @@
+diff -ru a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
+--- a/src/cosmic_text_system.rs
++++ b/src/cosmic_text_system.rs
+@@ -12,16 +12,138 @@
+ };
+ 
+ use itertools::Itertools;
+-use parking_lot::RwLock;
++use parking_lot::{Condvar, Mutex, RwLock};
+ use smallvec::SmallVec;
+-use std::{borrow::Cow, ops::Range, sync::Arc};
++use std::{
++    borrow::Cow,
++    ops::Range,
++    sync::{
++        Arc,
++        atomic::{AtomicBool, AtomicUsize, Ordering},
++    },
++    time::Instant,
++};
+ use swash::{
+     scale::{Render, ScaleContext, Source, StrikeWith},
+     zeno::{Format, Vector},
+ };
+ use unicode_segmentation::UnicodeSegmentation;
+ 
+-pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
++/// The second field tracks fonts that are still being loaded on a background thread: see
++/// [`CosmicTextSystem::new`].
++pub struct CosmicTextSystem(Arc<RwLock<CosmicTextSystemState>>, Arc<DeferredFonts>);
++
++/// Fonts that a background thread loads for a [`CosmicTextSystem`].
++///
++/// Calls that the fonts registered so far can answer never look at this. A call that needs
++/// the background fonts (a family that is not registered, the list of families, text with a
++/// character none of its fonts has) waits here until they are loaded and adds them to the
++/// text system, so its answer is the one it would have had if every font had been loaded up
++/// front.
++///
++/// The fonts are added by the first call that needs them, not when loading ends. A text
++/// system that only ever draws with registered fonts therefore never has the others in its
++/// database: cosmic-text builds a list of every face for each new combination of family,
++/// weight and style, opening each face's file to do it, which costs about 20 ms per
++/// combination with a thousand system faces installed. And what a call returns never depends
++/// on how far the background thread happens to be.
++struct DeferredFonts {
++    /// True until the background fonts have been added to the text system.
++    pending: AtomicBool,
++    progress: Mutex<DeferredProgress>,
++    loaded: Condvar,
++    waits: AtomicUsize,
++}
++
++/// How far the background fonts of a [`DeferredFonts`] are.
++enum DeferredProgress {
++    /// The background thread is still at it.
++    Loading,
++    /// Loaded; the first call that needs them adds them.
++    Loaded {
++        locale: String,
++        fonts: cosmic_text::fontdb::Database,
++    },
++    /// Added to the text system, or there were none.
++    Added,
++}
++
++impl DeferredFonts {
++    fn new(pending: bool) -> Arc<Self> {
++        Arc::new(Self {
++            pending: AtomicBool::new(pending),
++            progress: Mutex::new(if pending {
++                DeferredProgress::Loading
++            } else {
++                DeferredProgress::Added
++            }),
++            loaded: Condvar::new(),
++            waits: AtomicUsize::new(0),
++        })
++    }
++
++    fn is_pending(&self) -> bool {
++        self.pending.load(Ordering::Acquire)
++    }
++
++    /// Hands over what the background thread loaded and wakes the calls waiting for it.
++    fn deliver(&self, locale: String, fonts: cosmic_text::fontdb::Database) {
++        let mut progress = self.progress.lock();
++        if matches!(*progress, DeferredProgress::Loading) {
++            *progress = DeferredProgress::Loaded { locale, fonts };
++        }
++        self.loaded.notify_all();
++    }
++
++    /// Blocks until the background fonts are loaded and adds them to `state`, unless an
++    /// earlier call did. The caller must hold no lock on `state`.
++    fn add_to(&self, state: &RwLock<CosmicTextSystemState>) {
++        let mut progress = self.progress.lock();
++        while matches!(*progress, DeferredProgress::Loading) {
++            self.loaded.wait(&mut progress);
++        }
++        if let DeferredProgress::Loaded { locale, fonts } =
++            std::mem::replace(&mut *progress, DeferredProgress::Added)
++        {
++            state.write().adopt_fonts(locale, fonts);
++            self.pending.store(false, Ordering::Release);
++        }
++    }
++
++    /// [`Self::add_to`] for a call that needs the background fonts, counted and logged.
++    /// `reason` says what needed them.
++    fn wait(&self, state: &RwLock<CosmicTextSystemState>, reason: impl FnOnce() -> String) {
++        if !self.is_pending() {
++            return;
++        }
++        self.waits.fetch_add(1, Ordering::AcqRel);
++        let started = Instant::now();
++        self.add_to(state);
++        log::info!(
++            "waited {} ms for fonts loading in the background: {}",
++            started.elapsed().as_millis(),
++            reason()
++        );
++    }
++}
++
++/// Releases the waiters even if loading the fonts panicked: they go on with no fonts added.
++struct FinishDeferredFonts(Arc<DeferredFonts>);
++
++impl Drop for FinishDeferredFonts {
++    fn drop(&mut self) {
++        self.0
++            .deliver("en-US".to_string(), cosmic_text::fontdb::Database::new());
++    }
++}
++
++/// What a background thread loads into a [`CosmicTextSystem`].
++enum DeferredFontSource {
++    /// Every font installed on the system, as `FontSystem::new` finds them.
++    System,
++    /// Font data, as [`PlatformTextSystem::add_fonts`] takes it.
++    Fonts(Box<dyn FnOnce() -> Vec<Cow<'static, [u8]>> + Send>),
++}
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+ struct FontKey {
+@@ -128,39 +250,107 @@
+             .missing_glyphs(text, font_runs, missing_text_indices)
+     }
+ 
++    /// Creates a text system with every font installed on the system.
++    ///
++    /// Finding and parsing the installed fonts takes seconds when their files are not in the
++    /// page cache, so it happens on a background thread, and this returns at once with no
++    /// fonts. Fonts added with [`PlatformTextSystem::add_fonts`] are usable immediately. A
++    /// call that needs a system font waits for the scan and adds the system fonts (see
++    /// [`DeferredFonts`]), so every answer is the same as if the scan had finished here.
+     pub fn new(system_font_fallback: &str) -> Self {
+-        let font_system = FontSystem::new();
+-
+-        Self(RwLock::new(CosmicTextSystemState {
+-            font_system,
+-            scratch: ShapeBuffer::default(),
+-            swash_scale_context: ScaleContext::new(),
+-            pending_glyph_images: HashMap::default(),
+-            loaded_fonts: Vec::new(),
+-            loaded_font_ids_by_key: HashMap::default(),
+-            font_ids_by_family_cache: HashMap::default(),
+-            system_font_fallback: system_font_fallback.to_string(),
+-            missing_glyph_sink: None,
+-        }))
++        Self::new_deferred(system_font_fallback, DeferredFontSource::System)
+     }
+ 
+     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
+-        let font_system = FontSystem::new_with_locale_and_db(
+-            "en-US".to_string(),
+-            cosmic_text::fontdb::Database::new(),
+-        );
++        Self(
++            Arc::new(RwLock::new(CosmicTextSystemState::empty(
++                system_font_fallback,
++            ))),
++            DeferredFonts::new(false),
++        )
++    }
++
++    /// Creates a text system without system fonts that loads the fonts `load` returns on a
++    /// background thread, the way [`Self::new`] loads the system's. A call that needs them
++    /// waits for `load` and adds them.
++    pub fn new_with_deferred_fonts(
++        system_font_fallback: &str,
++        load: impl FnOnce() -> Vec<Cow<'static, [u8]>> + Send + 'static,
++    ) -> Self {
++        Self::new_deferred(
++            system_font_fallback,
++            DeferredFontSource::Fonts(Box::new(load)),
++        )
++    }
+ 
+-        Self(RwLock::new(CosmicTextSystemState {
+-            font_system,
+-            scratch: ShapeBuffer::default(),
+-            swash_scale_context: ScaleContext::new(),
+-            pending_glyph_images: HashMap::default(),
+-            loaded_fonts: Vec::new(),
+-            loaded_font_ids_by_key: HashMap::default(),
+-            font_ids_by_family_cache: HashMap::default(),
+-            system_font_fallback: system_font_fallback.to_string(),
+-            missing_glyph_sink: None,
+-        }))
++    /// How many calls needed the fonts loaded in the background before those were added.
++    ///
++    /// Zero after startup means nothing drawn so far needed a font beyond the registered ones.
++    pub fn deferred_font_waits(&self) -> usize {
++        self.1.waits.load(Ordering::Acquire)
++    }
++
++    /// Whether the fonts loaded in the background, if any, have been added to this text
++    /// system. They are added by the first call that needs them, or by
++    /// [`Self::wait_for_deferred_fonts`].
++    pub fn deferred_fonts_loaded(&self) -> bool {
++        !self.1.is_pending()
++    }
++
++    /// Blocks until the fonts loaded in the background, if any, are loaded, and adds them.
++    /// Not counted by [`Self::deferred_font_waits`].
++    pub fn wait_for_deferred_fonts(&self) {
++        self.1.add_to(&self.0);
++    }
++
++    fn new_deferred(system_font_fallback: &str, source: DeferredFontSource) -> Self {
++        let state = Arc::new(RwLock::new(CosmicTextSystemState::empty(
++            system_font_fallback,
++        )));
++        let deferred = DeferredFonts::new(true);
++        // Kept in a slot so that the fonts can still be loaded here if no thread can start.
++        let job = Arc::new(Mutex::new(Some({
++            let deferred = deferred.clone();
++            move || {
++                let _finish = FinishDeferredFonts(deferred.clone());
++                let started = Instant::now();
++                let (locale, fonts) = match source {
++                    DeferredFontSource::System => FontSystem::new().into_locale_and_db(),
++                    DeferredFontSource::Fonts(load) => {
++                        let mut fonts = cosmic_text::fontdb::Database::new();
++                        for bytes in load() {
++                            fonts.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(
++                                bytes,
++                            )));
++                        }
++                        ("en-US".to_string(), fonts)
++                    }
++                };
++                log::info!(
++                    "loaded {} font faces in the background in {} ms",
++                    fonts.len(),
++                    started.elapsed().as_millis()
++                );
++                deferred.deliver(locale, fonts);
++            }
++        })));
++        let spawned = std::thread::Builder::new().name("font-scan".into()).spawn({
++            let job = job.clone();
++            move || {
++                let job = job.lock().take();
++                if let Some(job) = job {
++                    job();
++                }
++            }
++        });
++        if let Err(error) = spawned {
++            log::warn!("cannot start the font-scan thread ({error}); loading fonts now");
++            let job = job.lock().take();
++            if let Some(job) = job {
++                job();
++            }
++        }
++        Self(state, deferred)
+     }
+ }
+ 
+@@ -174,6 +364,10 @@
+     }
+ 
+     fn all_font_names(&self) -> Vec<String> {
++        if self.1.is_pending() {
++            self.1
++                .wait(&self.0, || "the list of font families".to_string());
++        }
+         let mut result = self
+             .0
+             .read()
+@@ -188,6 +382,14 @@
+     }
+ 
+     fn font_id(&self, font: &Font) -> Result<FontId> {
++        if self.1.is_pending() {
++            // As in `layout_line`: no lock is held while waiting.
++            let can_resolve_now = self.0.read().can_resolve_now(font);
++            if !can_resolve_now {
++                self.1
++                    .wait(&self.0, || format!("the font family {:?}", font.family));
++            }
++        }
+         let mut state = self.0.write();
+         let key = FontKey::new(
+             font.family.clone(),
+@@ -271,6 +473,19 @@
+     }
+ 
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
++        if self.1.is_pending() {
++            // Looked up in a statement of its own: the read lock must be released before
++            // waiting, because adding the fonts takes the write lock.
++            let uncovered = self.0.read().first_uncovered_character(text, runs);
++            if let Some(character) = uncovered {
++                self.1.wait(&self.0, || {
++                    format!(
++                        "no font in use has {character:?} (U+{:04X})",
++                        u32::from(character)
++                    )
++                });
++            }
++        }
+         self.0.write().layout_line(text, font_size, runs)
+     }
+ 
+@@ -284,6 +499,102 @@
+ }
+ 
+ impl CosmicTextSystemState {
++    /// A state with no fonts.
++    fn empty(system_font_fallback: &str) -> Self {
++        Self {
++            font_system: FontSystem::new_with_locale_and_db(
++                "en-US".to_string(),
++                cosmic_text::fontdb::Database::new(),
++            ),
++            scratch: ShapeBuffer::default(),
++            swash_scale_context: ScaleContext::new(),
++            pending_glyph_images: HashMap::default(),
++            loaded_fonts: Vec::new(),
++            loaded_font_ids_by_key: HashMap::default(),
++            font_ids_by_family_cache: HashMap::default(),
++            system_font_fallback: system_font_fallback.to_string(),
++            missing_glyph_sink: None,
++        }
++    }
++
++    /// Adds every face of `fonts`, which a background thread loaded, and takes over `locale`
++    /// and the generic families (`serif`, `monospace`, …) it names. Called once, by the first
++    /// call that needs them (see [`DeferredFonts`]).
++    ///
++    /// The faces already here keep their database ids, so every [`FontId`] handed out stays
++    /// valid; the new faces get fresh ids. The font system is rebuilt around the grown
++    /// database, which drops its match caches and recomputes its list of monospace faces.
++    fn adopt_fonts(&mut self, locale: String, fonts: cosmic_text::fontdb::Database) {
++        let placeholder = FontSystem::new_with_locale_and_db(
++            String::new(),
++            cosmic_text::fontdb::Database::new(),
++        );
++        let (_, mut database) =
++            std::mem::replace(&mut self.font_system, placeholder).into_locale_and_db();
++        database.set_serif_family(fonts.family_name(&Family::Serif));
++        database.set_sans_serif_family(fonts.family_name(&Family::SansSerif));
++        database.set_cursive_family(fonts.family_name(&Family::Cursive));
++        database.set_fantasy_family(fonts.family_name(&Family::Fantasy));
++        database.set_monospace_family(fonts.family_name(&Family::Monospace));
++        for face in fonts.faces() {
++            database.push_face_info(face.clone());
++        }
++        self.font_system = FontSystem::new_with_locale_and_db(locale, database);
++        self.font_ids_by_family_cache.clear();
++    }
++
++    /// Whether `font` resolves the same way now as it will once the fonts loaded in the
++    /// background are added: its family and every fallback family it names are registered.
++    fn can_resolve_now(&self, font: &Font) -> bool {
++        let key = FontKey::new(
++            font.family.clone(),
++            font.features.clone(),
++            font.fallbacks.clone(),
++        );
++        if self.font_ids_by_family_cache.contains_key(&key) {
++            return true;
++        }
++        let is_registered = |family: &str| {
++            let family = gpui::font_name_with_fallbacks(family, &self.system_font_fallback);
++            self.font_system
++                .db()
++                .faces()
++                .any(|face| face.families.iter().any(|name| name.0 == family))
++        };
++        is_registered(&font.family)
++            && font.fallbacks.as_ref().is_none_or(|fallbacks| {
++                fallbacks
++                    .fallback_list()
++                    .iter()
++                    .all(|family| is_registered(family))
++            })
++    }
++
++    /// The first character of `text` that needs a glyph and that neither its run's font nor
++    /// that font's fallback chain has: laying it out searches every font in the database.
++    fn first_uncovered_character(&self, text: &str, font_runs: &[FontRun]) -> Option<char> {
++        let mut offset = 0;
++        for run in font_runs {
++            let run_text = text.get(offset..offset + run.len)?;
++            offset += run.len;
++            let Some(font) = self.loaded_fonts.get(run.font_id.0) else {
++                continue;
++            };
++            let uncovered = run_text.chars().find(|&character| {
++                needs_glyph(character)
++                    && !charmap_covers(&self.loaded_fonts, run.font_id, character)
++                    && !font
++                        .user_fallback_chain
++                        .iter()
++                        .any(|(id, _)| charmap_covers(&self.loaded_fonts, *id, character))
++            });
++            if uncovered.is_some() {
++                return uncovered;
++            }
++        }
++        None
++    }
++
+     fn loaded_font(&self, font_id: FontId) -> &LoadedFont {
+         &self.loaded_fonts[font_id.0]
+     }
+@@ -382,15 +693,33 @@
+             _ => Arc::from(Vec::new()),
+         };
+ 
++        let is_default_family = name.starts_with('.');
+         let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
+ 
+-        let families = self
+-            .font_system
+-            .db()
+-            .faces()
+-            .filter(|face| face.families.iter().any(|family| *name == family.0))
+-            .map(|face| (face.id, face.post_script_name.clone()))
+-            .collect::<SmallVec<[_; 4]>>();
++        let faces_of = |name: &str| {
++            self.font_system
++                .db()
++                .faces()
++                .filter(|face| face.families.iter().any(|family| *name == family.0))
++                .map(|face| (face.id, face.post_script_name.clone()))
++                .collect::<SmallVec<[_; 4]>>()
++        };
++        let mut families = faces_of(name);
++        // The families GPUI names itself (`.SystemUIFont`, `.ZedSans`, `.ZedMono`) stand for
++        // "a usable default", and GPUI's own fallback stack starts with them. When the font
++        // such a name maps to is not installed, the first family in the database serves (a
++        // registered font, when any is registered), so that resolving a family nobody has
++        // ends in a font instead of the panic in `TextSystem::resolve_font`.
++        if families.is_empty() && is_default_family {
++            let first_family = self
++                .font_system
++                .db()
++                .faces()
++                .find_map(|face| face.families.first().map(|family| family.0.clone()));
++            if let Some(first_family) = first_family {
++                families = faces_of(&first_family);
++            }
++        }
+ 
+         let cosmic_features = cosmic_font_features(features)?;
+ 
+@@ -513,7 +842,12 @@
+         &mut self,
+         params: &RenderGlyphParams,
+     ) -> Result<swash::scale::image::Image> {
+-        let loaded_font = &self.loaded_fonts[params.font_id.0];
++        // An id this text system never handed out (kept from another one, say) is an error
++        // for the caller to handle, like a glyph that cannot be drawn, not a panic.
++        let loaded_font = self
++            .loaded_fonts
++            .get(params.font_id.0)
++            .with_context(|| format!("no font with id {}", params.font_id.0))?;
+         let font_ref = loaded_font.font.as_swash();
+         let pixel_size = f32::from(params.font_size);
+ 
+@@ -1141,6 +1475,36 @@
+         .position(|(fb_id, _)| covers(*fb_id, ch))
+ }
+ 
++/// Whether drawing `character` takes a glyph of its own. ASCII is taken as present in every
++/// primary font, like [`pick_covering_slot`] does; whitespace, controls and the characters
++/// Unicode calls default-ignorable (joiners, variation selectors, direction marks) are shaped
++/// without one.
++fn needs_glyph(character: char) -> bool {
++    !(character.is_ascii()
++        || character.is_whitespace()
++        || character.is_control()
++        || matches!(
++            u32::from(character),
++            0x00AD
++                | 0x034F
++                | 0x061C
++                | 0x115F..=0x1160
++                | 0x17B4..=0x17B5
++                | 0x180B..=0x180F
++                | 0x200B..=0x200F
++                | 0x202A..=0x202E
++                | 0x2060..=0x206F
++                | 0x3164
++                | 0xFE00..=0xFE0F
++                | 0xFEFF
++                | 0xFFA0
++                | 0xFFF0..=0xFFF8
++                | 0x1BCA0..=0x1BCA3
++                | 0x1D173..=0x1D17A
++                | 0xE0000..=0xE0FFF
++        ))
++}
++
+ fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
+     loaded_fonts
+         .get(id.0)
+diff -ru a/src/wgpu_context.rs b/src/wgpu_context.rs
+--- a/src/wgpu_context.rs
++++ b/src/wgpu_context.rs
+@@ -7,9 +7,14 @@
+ use gpui_util::ResultExt;
+ use parking_lot::Mutex;
+ use std::sync::Arc;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+ use wgpu::TextureFormat;
+ 
++/// The bits of every backend an instance was created with: see
++/// [`WgpuContext::initialized_backends`].
++#[cfg(not(target_family = "wasm"))]
++static INITIALIZED_BACKENDS: AtomicU32 = AtomicU32::new(0);
++
+ #[derive(Clone)]
+ pub struct WgpuContext {
+     pub instance: wgpu::Instance,
+@@ -137,7 +142,7 @@
+         config: &WgpuSurfaceConfig,
+         compositor_gpu: Option<CompositorGpuHint>,
+     ) -> anyhow::Result<Self> {
+-        Self::new_with_options(instance, surface, config, compositor_gpu, false)
++        Self::new_with_options(instance, surface, config, compositor_gpu, false, false)
+     }
+ 
+     #[cfg(not(target_family = "wasm"))]
+@@ -147,7 +152,7 @@
+         config: &WgpuSurfaceConfig,
+         compositor_gpu: Option<CompositorGpuHint>,
+     ) -> anyhow::Result<Self> {
+-        Self::new_with_options(instance, surface, config, compositor_gpu, true)
++        Self::new_with_options(instance, surface, config, compositor_gpu, true, false)
+     }
+ 
+     #[cfg(not(target_family = "wasm"))]
+@@ -157,6 +162,7 @@
+         config: &WgpuSurfaceConfig,
+         compositor_gpu: Option<CompositorGpuHint>,
+         reject_software: bool,
++        hardware_only: bool,
+     ) -> anyhow::Result<Self> {
+         let device_id_filter = Self::device_id_filter();
+ 
+@@ -170,6 +176,7 @@
+                 config,
+                 compositor_gpu.as_ref(),
+                 reject_software,
++                hardware_only,
+             ))?;
+ 
+         Ok(Self::from_native_adapter_and_device(
+@@ -209,7 +216,17 @@
+         any(test, feature = "bench-support", feature = "test-support")
+     ))]
+     fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+-        let instance = Self::instance(None);
++        Self::preferring_vulkan(|| None, Self::create_headless_on)
++    }
++
++    #[cfg(all(
++        not(target_family = "wasm"),
++        any(test, feature = "bench-support", feature = "test-support")
++    ))]
++    fn create_headless_on(
++        instance: wgpu::Instance,
++        hardware_only: bool,
++    ) -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+         let device_id_filter = Self::device_id_filter();
+         let (adapter, device, queue, dual_source_blending, color_texture_format, target_format) =
+             gpui::block_on(async {
+@@ -218,6 +235,9 @@
+ 
+                 for adapter in adapters {
+                     let adapter_info = adapter.get_info();
++                    if hardware_only && !Self::is_hardware(&adapter_info) {
++                        continue;
++                    }
+                     let Some(target_format) = Self::headless_target_format(&adapter) else {
+                         log::warn!(
+                             "Adapter {:?} has no supported headless render target format",
+@@ -484,8 +504,91 @@
+ 
+     #[cfg(not(target_family = "wasm"))]
+     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
++        Self::instance_with_backends(wgpu::Backends::VULKAN | wgpu::Backends::GL, display)
++    }
++
++    /// The backends of every instance this process has created through [`Self::instance`]
++    /// or [`Self::preferring_vulkan`]: what start-up paid to initialise.
++    #[cfg(not(target_family = "wasm"))]
++    pub fn initialized_backends() -> wgpu::Backends {
++        wgpu::Backends::from_bits_truncate(INITIALIZED_BACKENDS.load(Ordering::Acquire))
++    }
++
++    /// The backends [`Self::preferring_vulkan`] tries, in order: Vulkan alone, then all of
++    /// them.
++    #[cfg(not(target_family = "wasm"))]
++    pub const BACKEND_ATTEMPTS: [wgpu::Backends; 2] = [
++        wgpu::Backends::VULKAN,
++        wgpu::Backends::VULKAN.union(wgpu::Backends::GL),
++    ];
++
++    /// Runs `create` on a Vulkan-only instance, asking it to accept hardware adapters only,
++    /// and, if that fails, on an instance with every backend with no such limit (what
++    /// [`Self::instance`] gives, so the fallback behaves as GPUI did before).
++    ///
++    /// Creating the GL backend initialises EGL and loads the GL driver: hundreds of
++    /// milliseconds, seconds from a cold disk, spent on every launch even though a Vulkan
++    /// adapter is chosen whenever one works. A machine without hardware Vulkan pays for one
++    /// extra Vulkan enumeration instead.
++    #[cfg(not(target_family = "wasm"))]
++    pub fn preferring_vulkan<T>(
++        mut display: impl FnMut() -> Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++        mut create: impl FnMut(wgpu::Instance, bool) -> anyhow::Result<T>,
++    ) -> anyhow::Result<T> {
++        let [vulkan_only, every_backend] = Self::BACKEND_ATTEMPTS;
++        match create(Self::instance_with_backends(vulkan_only, display()), true) {
++            Ok(created) => {
++                log::info!("GPU: using Vulkan; the GL backend was not initialised");
++                Ok(created)
++            }
++            Err(error) => {
++                log::info!("GPU: no hardware Vulkan adapter ({error:#}); trying every backend");
++                create(Self::instance_with_backends(every_backend, display()), false)
++            }
++        }
++    }
++
++    /// Creates the context for a process's first window together with the window's surface,
++    /// which must come from the same instance: see [`Self::preferring_vulkan`].
++    #[cfg(not(target_family = "wasm"))]
++    pub fn new_preferring_vulkan<'surface>(
++        display: impl FnMut() -> Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++        mut create_surface: impl FnMut(&wgpu::Instance) -> anyhow::Result<wgpu::Surface<'surface>>,
++        config: &WgpuSurfaceConfig,
++        compositor_gpu: Option<CompositorGpuHint>,
++    ) -> anyhow::Result<(Self, wgpu::Surface<'surface>)> {
++        Self::preferring_vulkan(display, |instance, hardware_only| {
++            let surface = create_surface(&instance)?;
++            let context = Self::new_with_options(
++                instance,
++                &surface,
++                config,
++                compositor_gpu,
++                false,
++                hardware_only,
++            )?;
++            Ok((context, surface))
++        })
++    }
++
++    /// Whether `info` describes a physical GPU, as opposed to a software, virtual or
++    /// unclassified one.
++    #[cfg(not(target_family = "wasm"))]
++    fn is_hardware(info: &wgpu::AdapterInfo) -> bool {
++        matches!(
++            info.device_type,
++            wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
++        )
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    fn instance_with_backends(
++        backends: wgpu::Backends,
++        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++    ) -> wgpu::Instance {
++        INITIALIZED_BACKENDS.fetch_or(backends.bits(), Ordering::AcqRel);
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
++            backends,
+             flags: wgpu::InstanceFlags::default(),
+             backend_options: wgpu::BackendOptions::default(),
+             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+@@ -521,6 +624,7 @@
+         config: &WgpuSurfaceConfig,
+         compositor_gpu: Option<&CompositorGpuHint>,
+         reject_software: bool,
++        hardware_only: bool,
+     ) -> anyhow::Result<(
+         wgpu::Adapter,
+         wgpu::Device,
+@@ -558,6 +662,15 @@
+         for adapter in adapters {
+             let info = adapter.get_info();
+ 
++            if hardware_only && !Self::is_hardware(&info) {
++                log::info!(
++                    "Skipping non-hardware adapter: {} ({:?})",
++                    info.name,
++                    info.backend
++                );
++                continue;
++            }
++
+             if reject_software && info.device_type == wgpu::DeviceType::Cpu {
+                 log::info!(
+                     "Skipping software renderer: {} ({:?})",
+diff -ru a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -310,43 +310,42 @@
+             .window_handle()
+             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+ 
+-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+-            // Fall back to the display handle already provided via InstanceDescriptor::display.
+-            raw_display_handle: None,
+-            raw_window_handle: window_handle.as_raw(),
+-        };
+-
+-        // Use the existing context's instance if available, otherwise create a new one.
+         // The surface must be created with the same instance that will be used for
+         // adapter selection, otherwise wgpu will panic.
+-        let instance = gpu_context
+-            .borrow()
+-            .as_ref()
+-            .map(|ctx| ctx.instance.clone())
+-            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
+-
++        //
+         // Safety: The caller guarantees that the window handle is valid for the
+         // lifetime of this renderer. In practice, the RawWindow struct is created
+         // from the native window handles and the surface is dropped before the window.
+-        let surface = unsafe {
++        let create_surface = |instance: &wgpu::Instance| unsafe {
+             instance
+-                .create_surface_unsafe(target)
+-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
++                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
++                    // Fall back to the display handle already provided via
++                    // InstanceDescriptor::display.
++                    raw_display_handle: None,
++                    raw_window_handle: window_handle.as_raw(),
++                })
++                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))
+         };
+ 
+         let mut ctx_ref = gpu_context.borrow_mut();
+         let surface_configured = ctx_ref.is_none();
+-        let context = match ctx_ref.as_mut() {
++        // Use the existing context's instance if available, otherwise create a new one:
++        // Vulkan alone when that works, so that GL is not initialised for nothing.
++        let (context, surface) = match ctx_ref.as_mut() {
+             Some(context) => {
++                let surface = create_surface(&context.instance)?;
+                 context.check_compatible_with_surface(&surface)?;
+-                context
++                (context, surface)
++            }
++            None => {
++                let (context, surface) = WgpuContext::new_preferring_vulkan(
++                    || Some(Box::new(window.clone())),
++                    create_surface,
++                    &config,
++                    compositor_gpu,
++                )?;
++                (ctx_ref.insert(context), surface)
+             }
+-            None => ctx_ref.insert(WgpuContext::new(
+-                instance,
+-                &surface,
+-                &config,
+-                compositor_gpu,
+-            )?),
+         };
+ 
+         let atlas = Arc::new(WgpuAtlas::from_context(context));

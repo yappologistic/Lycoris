@@ -1,0 +1,118 @@
+<h2 dir="auto">What this changes</h2>
+<p dir="auto">Form scripts now see two globals that XFA forms check before anything else:</p>
+<ul dir="auto">
+<li><code class="notranslate">xfa_version</code> (3.5) in every document;</li>
+<li><code class="notranslate">xfa_installed</code> (<code class="notranslate">true</code>) only in documents with an XFA form.</li>
+</ul>
+<p dir="auto">On <code class="notranslate">main</code> neither exists, so an XFA form's version check decides the viewer is too old.</p>
+<p dir="auto">DA Form 31 (<em>Request and Authority for Leave</em>, a public blank form) is a real-world case, found while filling it. One of its document-level scripts begins:</p>
+<div class="highlight highlight-source-js notranslate position-relative overflow-auto" dir="auto" data-snippet-clipboard-copy-content="if (typeof(xfa_installed) == &quot;undefined&quot; || typeof(xfa_version) == &quot;undefined&quot; || xfa_version &lt; 2.8)"><pre class="notranslate"><span class="pl-k">if</span> <span class="pl-kos">(</span><span class="pl-k">typeof</span><span class="pl-kos">(</span><span class="pl-s1">xfa_installed</span><span class="pl-kos">)</span> <span class="pl-c1">==</span> <span class="pl-s">"undefined"</span> <span class="pl-c1">||</span> <span class="pl-k">typeof</span><span class="pl-kos">(</span><span class="pl-s1">xfa_version</span><span class="pl-kos">)</span> <span class="pl-c1">==</span> <span class="pl-s">"undefined"</span> <span class="pl-c1">||</span> <span class="pl-s1">xfa_version</span> <span class="pl-c1">&lt;</span> <span class="pl-c1">2.8</span><span class="pl-kos">)</span><span class="pl-kos"></span></pre></div>
+<p dir="auto">When that test is true, the script alerts that the form "requires a newer version" and then calls <code class="notranslate">app.findComponent</code>, which PaperKit doesn't define. PaperKit runs document-level scripts before every script. So on <code class="notranslate">main</code>, every script in this form, down to <code class="notranslate">1 + 1</code> in the <code class="notranslate">js_run</code> console, raises that alert and then fails with <code class="notranslate">TypeError: not a callable function</code>.</p>
+<p dir="auto">No existing issue or PR (searched for xfa_installed and xfa_version).</p>
+<h3 dir="auto">Where the values come from</h3>
+<p dir="auto">The values come from black-box measurement in another viewer, with two synthetic files: a plain AcroForm and a one-field XFA form. Each prints <code class="notranslate">typeof</code> and the value of both globals.</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th></th>
+<th>plain form</th>
+<th>XFA form</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">xfa_version</code></td>
+<td>number, 3.5</td>
+<td>number, 3.5</td>
+</tr>
+<tr>
+<td><code class="notranslate">xfa_installed</code></td>
+<td>undefined</td>
+<td>boolean, <code class="notranslate">true</code></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">This branch gives the same four answers. A document counts as an XFA form when its AcroForm has an <code class="notranslate">/XFA</code> entry (<code class="notranslate">paperkit_xfa::xfa_shape</code>), so a form whose XFA was stripped reads as a plain form again.</p>
+<h2 dir="auto">How you verified it</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <code class="notranslate">cargo fmt --check</code></li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> clippy with <code class="notranslate">-D warnings</code> on the crates I changed (<code class="notranslate">paperkit-js</code>, <code class="notranslate">paperkit-engine</code>, plus <code class="notranslate">paperkit-automation</code>, which runs them)</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> tests pass on the crates I changed: 682 across those three crates</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Incomplete task"> <code class="notranslate">cargo xtask layers</code> and <code class="notranslate">cargo xtask assets</code>: not needed; <code class="notranslate">paperkit-engine</code> already depends on <code class="notranslate">paperkit-xfa</code>, and no asset changed</li>
+</ul>
+<p dir="auto">New tests, each seen failing with the fix reverted:</p>
+<ul dir="auto">
+<li><code class="notranslate">crates/js/src/tests.rs::an_xfa_form_sees_the_xfa_plugin_installed</code>: the version check passes and gives no alert.</li>
+<li><code class="notranslate">crates/js/src/tests.rs::a_plain_form_sees_the_xfa_version_but_not_installed</code>: the check still alerts, as it does in the other viewer.</li>
+<li><code class="notranslate">crates/engine/src/tests.rs::scripts_in_an_xfa_form_see_the_xfa_plugin_installed</code>: an XFA fixture and a plain form, through <code class="notranslate">Session::run_javascript</code>.</li>
+</ul>
+<p dir="auto">End to end, on DA 31 through <code class="notranslate">paperkit-cli run</code> with <code class="notranslate">js_run</code>:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Script</th>
+<th><code class="notranslate">main</code></th>
+<th>This branch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">1 + 1</code></td>
+<td>the "requires a newer version" alert, then <code class="notranslate">TypeError: not a callable function</code></td>
+<td><code class="notranslate">2</code>, no alert, no error</td>
+</tr>
+<tr>
+<td><code class="notranslate">typeof xfa_installed + ' ' + xfa_installed + ' ' + xfa_version</code></td>
+<td>the same alert and error</td>
+<td><code class="notranslate">boolean true 3.5</code></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h2 dir="auto">Never-crash</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No new <code class="notranslate">unwrap</code>/<code class="notranslate">expect</code>/<code class="notranslate">panic!</code>/<code class="notranslate">unreachable!</code>/<code class="notranslate">todo!</code> outside tests</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No indexing, slicing or arithmetic on input</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No <code class="notranslate">unsafe</code></li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Not a crash fix</li>
+</ul>
+<h2 dir="auto">Provenance</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No asset from an Adobe product</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No font files committed</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No GPL/AGPL code copied in</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Behaviour comes from black-box observation with synthetic files, not from reading another implementation's source</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No new assets</li>
+</ul>
+<h2 dir="auto">Security</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <code class="notranslate">--root</code> confinement unchanged</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> MCP and the control channel unchanged</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No new outbound network access</li>
+</ul>
+<h2 dir="auto">Parity and reach</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <code class="notranslate">parity/acrobat-features.toml</code>: <code class="notranslate">form.js-host</code> cites the new tests. Its notes now name the two globals and say <code class="notranslate">app.findComponent</code> is still missing.</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Reachable headlessly: <code class="notranslate">js_run</code> and every form script see the globals</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No documented behaviour changes</li>
+</ul>
+<h2 dir="auto">Anything a reviewer should look at first</h2>
+<ul dir="auto">
+<li><strong>The value 3.5:</strong> forms test for <code class="notranslate">xfa_version &gt;= 2.8</code>, so any value from 2.8 up would pass. I used what the other viewer reports rather than choosing one.</li>
+<li><strong><code class="notranslate">app.findComponent</code> is still missing:</strong> it is only reached when the check fails, which now happens only in documents without XFA, as in the other viewer. It can follow separately.</li>
+</ul>
+
+
+<h2 dir="auto">Summary by CodeRabbit</h2>
+<ul dir="auto">
+<li><strong>New Features</strong>
+<ul dir="auto">
+<li>JavaScript in PDF documents can now read <code class="notranslate">xfa_version</code>, which reports <code class="notranslate">3.5</code>.</li>
+<li>Scripts can check <code class="notranslate">xfa_installed</code> to determine whether the document contains an XFA form. This value is available only in XFA documents.</li>
+</ul>
+</li>
+<li><strong>Documentation</strong>
+<ul dir="auto">
+<li>Updated the documented JavaScript support details for XFA-related properties.</li>
+</ul>
+</li>
+</ul>

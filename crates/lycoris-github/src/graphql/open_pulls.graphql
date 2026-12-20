@@ -1,0 +1,44 @@
+# One page of a repository's open pull requests with their head CI rollup, newest activity
+# first: what the branch switcher draws. Kept light, because GitHub answers a
+# heavy page of a busy repository with a 502: `$first` is small (the rollup of 100 pull
+# requests takes close to GitHub's time limit, of 50 a quarter of it), and neither the review
+# decision nor the state is asked for (the switcher draws neither; every one listed is open).
+query OpenPulls($owner: String!, $name: String!, $first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: $first, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo {
+        endCursor
+        hasNextPage
+      }
+      nodes {
+        number
+        title
+        isDraft
+        url
+        updatedAt
+        maintainerCanModify
+        author {
+          login
+        }
+        baseRefName
+        headRefName
+        headRefOid
+        headRepository {
+          name
+          owner {
+            login
+          }
+        }
+        commits(last: 1) {
+          nodes {
+            commit {
+              statusCheckRollup {
+                state
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "description": "A REST answer that leaves less than a tenth of the core budget (499 of 5000), then a request the user started, which still goes.",
+  "source": "Written from GitHub's \"Rate limits for the REST API\" page (docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api, checked 2026-12-04: x-ratelimit-* headers on every response); the 10 % reserve is Lycoris's policy.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "url": "https://api.github.com/repos/cli/cli" },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "etag": "W/\"c3bf\"",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "499",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core"
+        },
+        "body": { "full_name": "cli/cli" }
+      }
+    },
+    {
+      "request": { "method": "GET", "url": "https://api.github.com/repos/cli/cli" },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:01 GMT",
+          "etag": "W/\"c3bf\"",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "498",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core"
+        },
+        "body": { "full_name": "cli/cli" }
+      }
+    }
+  ]
+}

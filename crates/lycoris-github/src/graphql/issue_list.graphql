@@ -1,0 +1,48 @@
+# One page of a repository's issues, most recently updated first, with what a list row shows,
+# and, with the first page ($pinned), the repository's pinned issues (at most three) in the
+# same round trip.
+# Fields per docs.github.com/en/graphql/reference/objects#issue (checked 2026-12-04).
+query IssueList(
+  $owner: String!
+  $name: String!
+  $states: [IssueState!]
+  $after: String
+  $pinned: Boolean!
+) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    hasIssuesEnabled
+    viewerPermission
+    issues(
+      first: 50
+      after: $after
+      states: $states
+      orderBy: { field: UPDATED_AT, direction: DESC }
+    ) {
+      totalCount
+      pageInfo { endCursor hasNextPage }
+      nodes { ...IssueRow }
+    }
+    # Shown above the Open list; pinning itself stays on GitHub. Asked for with the
+    # first page only: a later page has no use for them.
+    pinnedIssues(first: 3) @include(if: $pinned) { nodes { issue { ...IssueRow } } }
+  }
+}
+
+fragment IssueRow on Issue {
+  number
+  fullDatabaseId
+  title
+  url
+  state
+  stateReason(enableDuplicate: true)
+  createdAt
+  updatedAt
+  author { __typename login avatarUrl(size: 64) }
+  labels(first: 10) { nodes { name color } }
+  assignees(first: 5) { nodes { login avatarUrl(size: 64) } }
+  comments { totalCount }
+  milestone { title }
+  subIssuesSummary { total completed }
+  issueType { name color }
+}

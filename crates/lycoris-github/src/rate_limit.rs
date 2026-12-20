@@ -1,0 +1,317 @@
+//! Rate-limit headers: [`RateLimit`] parsed from every response, and when to call a refusal
+//! "rate limited".
+//!
+//! GitHub sends `x-ratelimit-{limit,remaining,used,reset,resource}` on every authenticated
+//! response. The docs call the headers authoritative and warn against exact-count logic, so
+//! they are recorded as the latest word per resource and nothing is counted locally.
+
+use chrono::{DateTime, TimeDelta, Utc};
+use http::{HeaderMap, StatusCode};
+
+/// The primary rate limit of one resource, as of the latest response that reported it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimit {
+    /// Which budget this is.
+    pub resource: RateResource,
+    /// Requests (or GraphQL points) allowed per window.
+    pub limit: u32,
+    /// What is left in the current window.
+    pub remaining: u32,
+    /// When the window resets.
+    pub reset_at: DateTime<Utc>,
+}
+
+/// The budgets GitHub tracks separately (`x-ratelimit-resource`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RateResource {
+    /// REST requests (5,000 per hour for a user).
+    Core,
+    /// GraphQL points (a separate 5,000 per hour).
+    Graphql,
+    /// The search endpoints.
+    Search,
+    /// Any budget this client does not track by name.
+    Unknown,
+}
+
+impl RateResource {
+    fn parse(name: &str) -> RateResource {
+        match name {
+            "core" => RateResource::Core,
+            "graphql" => RateResource::Graphql,
+            "search" => RateResource::Search,
+            _ => RateResource::Unknown,
+        }
+    }
+}
+
+impl RateLimit {
+    /// Reads the rate-limit headers, if the response has them (unauthenticated OAuth endpoints
+    /// and some Enterprise servers send none).
+    pub fn from_headers(headers: &HeaderMap) -> Option<RateLimit> {
+        let reset = header_u64(headers, "x-ratelimit-reset")?;
+        Some(RateLimit {
+            resource: RateResource::parse(header_str(headers, "x-ratelimit-resource")?),
+            limit: header_u64(headers, "x-ratelimit-limit")?.try_into().ok()?,
+            remaining: header_u64(headers, "x-ratelimit-remaining")?
+                .try_into()
+                .ok()?,
+            reset_at: DateTime::from_timestamp(i64::try_from(reset).ok()?, 0)?,
+        })
+    }
+}
+
+/// When a refused request (403 or 429) may be retried, if the refusal is a rate limit:
+///
+/// - `retry-after` (secondary limits): that many seconds after the response's `Date`;
+/// - `x-ratelimit-remaining: 0` (primary limit): at `x-ratelimit-reset`;
+/// - a body mentioning a rate limit, or `x-ratelimit-remaining: 0` without a reset time: one
+///   minute after `Date`, the wait GitHub's best-practices page recommends.
+///
+/// `None` means the refusal is not about rate limits (a permission problem, for instance).
+/// `Date` anchors the relative cases so the result does not depend on the local clock.
+pub(crate) fn retry_at(headers: &HeaderMap, body: &[u8]) -> Option<DateTime<Utc>> {
+    let sent_at = || {
+        header_str(headers, "date")
+            .and_then(|date| DateTime::parse_from_rfc2822(date).ok())
+            .map_or_else(Utc::now, |date| date.with_timezone(&Utc))
+    };
+    if let Some(seconds) = header_u64(headers, "retry-after") {
+        let retry = i64::try_from(seconds)
+            .ok()
+            .and_then(TimeDelta::try_seconds)
+            .and_then(|delay| sent_at().checked_add_signed(delay));
+        return Some(retry.unwrap_or(DateTime::<Utc>::MAX_UTC));
+    }
+    let exhausted = header_u64(headers, "x-ratelimit-remaining") == Some(0);
+    if exhausted
+        && let Some(reset) = header_u64(headers, "x-ratelimit-reset")
+            .and_then(|reset| i64::try_from(reset).ok())
+            .and_then(|reset| DateTime::from_timestamp(reset, 0))
+    {
+        // Read directly: the other rate-limit headers (`x-ratelimit-resource` in particular)
+        // need not be present for the reset time to be known.
+        return Some(reset);
+    }
+    let body = String::from_utf8_lossy(body).to_ascii_lowercase();
+    (exhausted || body.contains("rate limit")).then(|| sent_at() + TimeDelta::minutes(1))
+}
+
+/// How the [`Scheduler`](crate::Scheduler) should hold a host back after a response, per
+/// GitHub's "Rate limits for the REST API" and "Rate limits and query limits for the GraphQL
+/// API" pages (checked 2026-12-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// `retry-after` on a 403 or 429: send nothing to the host until then.
+    RetryAfter(DateTime<Utc>),
+    /// `x-ratelimit-remaining: 0`: this budget is spent until `reset_at`. REST answers 403 or
+    /// 429; the GraphQL primary limit answers 200 with an error. Also the last successful
+    /// request of a window, after which the next one would be refused.
+    Exhausted {
+        /// The spent budget, when the response named it.
+        resource: Option<RateResource>,
+        /// When it refills.
+        reset_at: DateTime<Utc>,
+    },
+    /// A 403 or 429 about a secondary limit with no wait given: wait a minute, then
+    /// exponentially longer while refusals continue.
+    Secondary,
+}
+
+/// Classifies a response for the scheduler; `None` when it is not about rate limits. `now`
+/// anchors `retry-after` (the scheduler's clock, not the response's `Date`). Bodies are read
+/// only for 403 and 429, so a 200 body that happens to mention rate limits counts for nothing.
+pub(crate) fn refusal(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+    now: DateTime<Utc>,
+) -> Option<Refusal> {
+    let refused = matches!(
+        status,
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+    );
+    if refused && let Some(seconds) = header_u64(headers, "retry-after") {
+        let until = i64::try_from(seconds)
+            .ok()
+            .and_then(TimeDelta::try_seconds)
+            .and_then(|delay| now.checked_add_signed(delay))
+            .unwrap_or(DateTime::<Utc>::MAX_UTC);
+        return Some(Refusal::RetryAfter(until));
+    }
+    let exhausted = header_u64(headers, "x-ratelimit-remaining") == Some(0);
+    if exhausted
+        && let Some(reset_at) = header_u64(headers, "x-ratelimit-reset")
+            .and_then(|reset| i64::try_from(reset).ok())
+            .and_then(|reset| DateTime::from_timestamp(reset, 0))
+    {
+        return Some(Refusal::Exhausted {
+            resource: header_str(headers, "x-ratelimit-resource").map(RateResource::parse),
+            reset_at,
+        });
+    }
+    let mentions_limit = || {
+        String::from_utf8_lossy(body)
+            .to_ascii_lowercase()
+            .contains("rate limit")
+    };
+    (refused && (exhausted || mentions_limit())).then_some(Refusal::Secondary)
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok().map(str::trim)
+}
+
+fn header_u64(headers: &HeaderMap, name: &str) -> Option<u64> {
+    header_str(headers, name)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, value.parse().unwrap());
+        }
+        map
+    }
+
+    fn at(timestamp: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(timestamp, 0).unwrap()
+    }
+
+    #[test]
+    fn parses_the_primary_limit() {
+        let parsed = RateLimit::from_headers(&headers(&[
+            ("x-ratelimit-limit", "5000"),
+            ("x-ratelimit-remaining", "4998"),
+            ("x-ratelimit-reset", "1796369248"),
+            ("x-ratelimit-resource", "graphql"),
+            ("x-ratelimit-used", "2"),
+        ]));
+        assert_eq!(
+            parsed,
+            Some(RateLimit {
+                resource: RateResource::Graphql,
+                limit: 5000,
+                remaining: 4998,
+                reset_at: at(1_796_369_248),
+            })
+        );
+        assert_eq!(RateLimit::from_headers(&headers(&[])), None);
+    }
+
+    #[test]
+    fn retry_after_counts_from_the_date_header() {
+        let refused = headers(&[
+            ("date", "Fri, 04 Dec 2026 06:27:34 GMT"),
+            ("retry-after", "30"),
+            ("x-ratelimit-remaining", "4000"),
+        ]);
+        let expected = DateTime::parse_from_rfc3339("2026-12-04T06:28:04Z").unwrap();
+        assert_eq!(retry_at(&refused, b""), Some(expected.with_timezone(&Utc)));
+    }
+
+    #[test]
+    fn exhausted_primary_limit_waits_for_the_reset() {
+        let refused = headers(&[
+            ("x-ratelimit-limit", "5000"),
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1796369248"),
+            ("x-ratelimit-resource", "core"),
+        ]);
+        assert_eq!(retry_at(&refused, b"{}"), Some(at(1_796_369_248)));
+    }
+
+    /// Enterprise servers and proxies may drop headers: the reset alone is enough, and an
+    /// exhausted limit without one is still a rate limit.
+    #[test]
+    fn exhausted_primary_limit_needs_only_the_reset_header() {
+        let refused = headers(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1796369248"),
+        ]);
+        assert_eq!(retry_at(&refused, b"{}"), Some(at(1_796_369_248)));
+
+        let no_reset = headers(&[
+            ("date", "Fri, 04 Dec 2026 06:27:34 GMT"),
+            ("x-ratelimit-remaining", "0"),
+        ]);
+        let expected = DateTime::parse_from_rfc3339("2026-12-04T06:28:34Z").unwrap();
+        assert_eq!(
+            retry_at(&no_reset, b"{}"),
+            Some(expected.with_timezone(&Utc))
+        );
+    }
+
+    #[test]
+    fn secondary_limit_without_headers_waits_a_minute() {
+        let refused = headers(&[("date", "Fri, 04 Dec 2026 06:27:34 GMT")]);
+        let body = br#"{"message":"You have exceeded a secondary rate limit."}"#;
+        let expected = DateTime::parse_from_rfc3339("2026-12-04T06:28:34Z").unwrap();
+        assert_eq!(retry_at(&refused, body), Some(expected.with_timezone(&Utc)));
+    }
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-04T06:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn refusal_reads_retry_after_from_the_scheduler_clock() {
+        let refused = headers(&[
+            ("date", "Fri, 04 Dec 2026 01:00:00 GMT"),
+            ("retry-after", "30"),
+        ]);
+        assert_eq!(
+            refusal(StatusCode::TOO_MANY_REQUESTS, &refused, b"", now()),
+            Some(Refusal::RetryAfter(now() + TimeDelta::seconds(30)))
+        );
+        // `retry-after` on a success is not a refusal.
+        assert_eq!(refusal(StatusCode::OK, &refused, b"", now()), None);
+    }
+
+    #[test]
+    fn refusal_spots_a_spent_budget_even_on_a_200() {
+        let spent = headers(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1796369248"),
+            ("x-ratelimit-resource", "graphql"),
+        ]);
+        let expected = Some(Refusal::Exhausted {
+            resource: Some(RateResource::Graphql),
+            reset_at: at(1_796_369_248),
+        });
+        assert_eq!(refusal(StatusCode::OK, &spent, b"{}", now()), expected);
+        assert_eq!(
+            refusal(StatusCode::FORBIDDEN, &spent, b"{}", now()),
+            expected
+        );
+    }
+
+    #[test]
+    fn refusal_without_a_wait_is_secondary_and_other_403s_are_nothing() {
+        let body = br#"{"message":"You have exceeded a secondary rate limit."}"#;
+        assert_eq!(
+            refusal(StatusCode::FORBIDDEN, &headers(&[]), body, now()),
+            Some(Refusal::Secondary)
+        );
+        assert_eq!(refusal(StatusCode::OK, &headers(&[]), body, now()), None);
+        let permission = br#"{"message":"Must have admin rights to Repository."}"#;
+        assert_eq!(
+            refusal(StatusCode::FORBIDDEN, &headers(&[]), permission, now()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_permission_refusal_is_not_a_rate_limit() {
+        let refused = headers(&[("x-ratelimit-remaining", "4999")]);
+        let body = br#"{"message":"Resource not accessible by integration"}"#;
+        assert_eq!(retry_at(&refused, body), None);
+    }
+}

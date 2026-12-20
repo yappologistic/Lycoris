@@ -1,0 +1,62 @@
+{
+  "description": "GET \u2026/actions/runs/{run_id}/artifacts: a live artifact and an expired one.",
+  "source": "Shape of the `artifact-paginated` example of `actions/list-workflow-run-artifacts` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04), docs page https://docs.github.com/rest/actions/artifacts#list-workflow-run-artifacts; names and ids invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/artifacts?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "total_count": 2,
+          "artifacts": [
+            {
+              "id": 11,
+              "node_id": "MDg6QXJ0aWZhY3QxMQ==",
+              "name": "coverage-report",
+              "size_in_bytes": 556032,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/11",
+              "archive_download_url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/11/zip",
+              "expired": false,
+              "digest": "sha256:cfc3236bdad15b5898bca8408945c9e19e1917da8704adc20eaa618444290a8c",
+              "created_at": "2026-12-04T06:03:00Z",
+              "expires_at": "2027-03-04T06:03:00Z",
+              "updated_at": "2026-12-04T06:03:00Z",
+              "workflow_run": {
+                "id": 30433642,
+                "repository_id": 1296269,
+                "head_repository_id": 1296269,
+                "head_branch": "main",
+                "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d"
+              }
+            },
+            {
+              "id": 9,
+              "node_id": "MDg6QXJ0aWZhY3Q5",
+              "name": "binaries",
+              "size_in_bytes": 48234496,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/9",
+              "archive_download_url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/9/zip",
+              "expired": true,
+              "digest": null,
+              "created_at": "2026-08-01T06:03:00Z",
+              "expires_at": "2026-11-01T06:03:00Z",
+              "updated_at": "2026-08-01T06:03:00Z",
+              "workflow_run": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

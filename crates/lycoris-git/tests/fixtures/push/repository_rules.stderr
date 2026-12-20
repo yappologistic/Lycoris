@@ -1,0 +1,6 @@
+remote: error: GH013: Repository rule violations found for refs/heads/main.        
+remote: Review all repository rules at https://github.com/octo-org/hello/rules?ref=refs%2Fheads%2Fmain        
+remote: 
+remote: - Changes must be made through a pull request.        
+remote: 
+error: failed to push some refs to 'https://github.com/octo-org/hello.git'

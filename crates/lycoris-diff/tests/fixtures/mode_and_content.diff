@@ -1,0 +1,9 @@
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+index 1a24852..4163036
+--- a/run.sh
++++ b/run.sh
+@@ -1 +1,2 @@
+ #!/bin/sh
++echo hi

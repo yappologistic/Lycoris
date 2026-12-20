@@ -1,0 +1,477 @@
+{
+  "description": "PullDetail of octocat/Hello-World#1347 and one PullTimeline page holding one of each pull request event added for PR-21 (auto-merge, merge queue, automatic base change, connected/disconnected, marked as duplicate, transferred, pinned, deployments).",
+  "source": "Written for these tests from the GraphQL reference (docs.github.com/en/graphql/reference/unions#pullrequesttimelineitems and the objects AutoMergeEnabledEvent, AutoMergeDisabledEvent, AddedToMergeQueueEvent, RemovedFromMergeQueueEvent, AutomaticBaseChangeSucceededEvent, AutomaticBaseChangeFailedEvent, ConnectedEvent, DisconnectedEvent, MarkedAsDuplicateEvent, TransferredEvent, PinnedEvent, DeployedEvent, DeploymentEnvironmentChangedEvent) using the committed `src/graphql/pull_timeline.graphql`. Names, ids and texts are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullDetail",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "id": "PR_kwDOAAABmc5xyz01",
+                "number": 1347,
+                "title": "Back off fetches when the remote is rate limited",
+                "body": "Fetches now wait for `retry-after`.\n\n- [x] Honour `retry-after`\n- [ ] Show the wait in the status bar\n\nCloses #1340",
+                "url": "https://github.com/octocat/Hello-World/pull/1347",
+                "state": "OPEN",
+                "isDraft": false,
+                "locked": false,
+                "activeLockReason": null,
+                "author": {
+                  "login": "monalisa",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                },
+                "authorAssociation": "MEMBER",
+                "createdAt": "2026-12-01T09:00:00Z",
+                "updatedAt": "2026-12-04T09:30:00Z",
+                "lastEditedAt": "2026-12-01T09:05:00Z",
+                "closedAt": null,
+                "mergedAt": null,
+                "mergedBy": null,
+                "baseRefName": "main",
+                "headRefName": "fetch-scheduler",
+                "headRefOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                "headRepository": {
+                  "name": "Hello-World",
+                  "owner": {
+                    "login": "octocat"
+                  }
+                },
+                "headRepositoryOwner": {
+                  "login": "octocat"
+                },
+                "isCrossRepository": false,
+                "maintainerCanModify": false,
+                "reviewDecision": "REVIEW_REQUIRED",
+                "additions": 14,
+                "deletions": 6,
+                "changedFiles": 5,
+                "commits": {
+                  "totalCount": 3
+                },
+                "totalCommentsCount": 6,
+                "statusCheckRollup": {
+                  "state": "SUCCESS"
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "bug",
+                      "color": "d73a4a",
+                      "description": "Something isn't working"
+                    },
+                    {
+                      "name": "network",
+                      "color": "0e8a16",
+                      "description": null
+                    }
+                  ]
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "monalisa",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                    }
+                  ]
+                },
+                "reviewRequests": {
+                  "nodes": [
+                    {
+                      "requestedReviewer": {
+                        "login": "hubot",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                      }
+                    },
+                    {
+                      "requestedReviewer": {
+                        "slug": "core",
+                        "name": "Core"
+                      }
+                    }
+                  ]
+                },
+                "latestReviews": {
+                  "nodes": [
+                    {
+                      "state": "APPROVED",
+                      "authorAssociation": "COLLABORATOR",
+                      "author": {
+                        "__typename": "User",
+                        "login": "mkovac",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/4?s=64&v=4"
+                      }
+                    },
+                    {
+                      "state": "COMMENTED",
+                      "authorAssociation": "MEMBER",
+                      "author": {
+                        "__typename": "User",
+                        "login": "hubot",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                      }
+                    },
+                    {
+                      "state": "PENDING",
+                      "authorAssociation": "OWNER",
+                      "author": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=64&v=4"
+                      }
+                    }
+                  ]
+                },
+                "milestone": {
+                  "number": 4,
+                  "title": "v1.2",
+                  "dueOn": "2026-12-20T08:00:00Z"
+                },
+                "closingIssuesReferences": {
+                  "nodes": [
+                    {
+                      "number": 1340,
+                      "title": "Fetch storms when rate limited",
+                      "url": "https://github.com/octocat/Hello-World/issues/1340",
+                      "state": "OPEN",
+                      "repository": {
+                        "nameWithOwner": "octocat/Hello-World"
+                      }
+                    }
+                  ]
+                },
+                "viewerSubscription": "SUBSCRIBED",
+                "viewerCanUpdate": true,
+                "viewerCanReact": true,
+                "viewerCanClose": true,
+                "viewerCanReopen": true,
+                "viewerCanLabel": true,
+                "viewerCanAssign": true,
+                "viewerCanSubscribe": true,
+                "viewerDidAuthor": false,
+                "reactionGroups": [
+                  {
+                    "content": "THUMBS_UP",
+                    "viewerHasReacted": true,
+                    "reactors": {
+                      "totalCount": 2
+                    }
+                  },
+                  {
+                    "content": "THUMBS_DOWN",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  },
+                  {
+                    "content": "LAUGH",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  },
+                  {
+                    "content": "HOORAY",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 1
+                    }
+                  },
+                  {
+                    "content": "CONFUSED",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  },
+                  {
+                    "content": "HEART",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  },
+                  {
+                    "content": "ROCKET",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  },
+                  {
+                    "content": "EYES",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullTimeline",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347,
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "timelineItems": {
+                  "totalCount": 14,
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOjE0",
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "__typename": "AutoMergeEnabledEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:01:00Z"
+                    },
+                    {
+                      "__typename": "AutoMergeDisabledEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:02:00Z",
+                      "reason": "A new commit was pushed"
+                    },
+                    {
+                      "__typename": "AddedToMergeQueueEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:03:00Z"
+                    },
+                    {
+                      "__typename": "RemovedFromMergeQueueEvent",
+                      "actor": null,
+                      "createdAt": "2026-12-02T10:04:00Z",
+                      "reason": "a required check failed"
+                    },
+                    {
+                      "__typename": "AutomaticBaseChangeSucceededEvent",
+                      "actor": {
+                        "__typename": "Bot",
+                        "login": "github-actions",
+                        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:05:00Z",
+                      "oldBase": "feature/backoff-core",
+                      "newBase": "main"
+                    },
+                    {
+                      "__typename": "AutomaticBaseChangeFailedEvent",
+                      "actor": {
+                        "__typename": "Bot",
+                        "login": "github-actions",
+                        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:06:00Z",
+                      "oldBase": "release/1.4",
+                      "newBase": "main"
+                    },
+                    {
+                      "__typename": "ConnectedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:07:00Z",
+                      "source": {
+                        "number": 1347,
+                        "title": "Back off fetches when the server is down",
+                        "url": "https://github.com/octocat/Hello-World/pull/1347",
+                        "pullState": "OPEN",
+                        "repository": {
+                          "nameWithOwner": "octocat/Hello-World"
+                        }
+                      },
+                      "subject": {
+                        "number": 1200,
+                        "title": "Fetches hammer the server when it is down",
+                        "url": "https://github.com/octocat/Hello-World/issues/1200",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octocat/Hello-World"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "DisconnectedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:08:00Z",
+                      "source": {
+                        "number": 1347,
+                        "title": "Back off fetches when the server is down",
+                        "url": "https://github.com/octocat/Hello-World/pull/1347",
+                        "pullState": "OPEN",
+                        "repository": {
+                          "nameWithOwner": "octocat/Hello-World"
+                        }
+                      },
+                      "subject": {
+                        "number": 1200,
+                        "title": "Fetches hammer the server when it is down",
+                        "url": "https://github.com/octocat/Hello-World/issues/1200",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octocat/Hello-World"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "MarkedAsDuplicateEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:09:00Z",
+                      "canonical": {
+                        "number": 1299,
+                        "title": "Retry fetches with backoff",
+                        "url": "https://github.com/octocat/Hello-World/pull/1299",
+                        "pullState": "CLOSED",
+                        "repository": {
+                          "nameWithOwner": "octocat/Hello-World"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "TransferredEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:10:00Z",
+                      "fromRepository": {
+                        "nameWithOwner": "octocat/Spoon-Knife"
+                      }
+                    },
+                    {
+                      "__typename": "PinnedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:11:00Z"
+                    },
+                    {
+                      "__typename": "DeployedEvent",
+                      "actor": {
+                        "__typename": "Bot",
+                        "login": "github-actions",
+                        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:12:00Z",
+                      "deployment": {
+                        "environment": "staging"
+                      }
+                    },
+                    {
+                      "__typename": "DeploymentEnvironmentChangedEvent",
+                      "actor": {
+                        "__typename": "Bot",
+                        "login": "github-actions",
+                        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:13:00Z",
+                      "deploymentStatus": {
+                        "environment": "staging",
+                        "deploymentState": "SUCCESS"
+                      }
+                    },
+                    {
+                      "__typename": "MarkedAsDuplicateEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "octocat",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4&s=64"
+                      },
+                      "createdAt": "2026-12-02T10:14:00Z",
+                      "canonical": null
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "description": "Requesting a review from someone who is not a collaborator: 422.",
+  "source": "The documented 422 (\"Unprocessable Entity if user is not a collaborator\") with GitHub's message for it. Hand-written: write calls are never made against GitHub to record fixtures.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers",
+        "body": {
+          "reviewers": [
+            "stranger"
+          ]
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the octocat/Hello-World repository.",
+          "documentation_url": "https://docs.github.com/rest/pulls/review-requests#request-reviewers-for-a-pull-request",
+          "status": "422"
+        }
+      }
+    }
+  ]
+}

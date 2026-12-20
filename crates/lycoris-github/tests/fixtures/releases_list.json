@@ -1,0 +1,281 @@
+{
+  "description": "Releases of octo-org/hello-world: the first page (a pre-release with one asset, the latest release with notes and more assets than the page holds, a null node, a draft without title, notes, author or tag commit, a release with no title whose tag holds a slash) with a next cursor; the page after that cursor, the last; then a repository the token cannot see.",
+  "source": "Hand-written for Lycoris (no real account data) on the shapes documented at https://docs.github.com/en/graphql/reference/objects#release and #releaseasset (read 2026-12-12): databaseId (the REST id; left out of the draft, as in a list cached before it was asked for), name, tagName, isLatest, isPrerelease, isDraft, createdAt, publishedAt, url, description, author, tagCommit, releaseAssets { name size downloadCount downloadUrl contentType }; an unknown repository answers `repository: null` with a NOT_FOUND error.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "Releases",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world",
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-12T22:00:00Z"
+            },
+            "repository": {
+              "releases": {
+                "totalCount": 5,
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "Y3Vyc29yOjQ="
+                },
+                "nodes": [
+                  {
+                    "name": "2.1.0 release candidate",
+                    "databaseId": 2110,
+                    "tagName": "v2.1.0-rc.1",
+                    "isLatest": false,
+                    "isPrerelease": true,
+                    "isDraft": false,
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "publishedAt": "2026-12-01T09:10:00Z",
+                    "url": "https://github.com/octo-org/hello-world/releases/tag/v2.1.0-rc.1",
+                    "description": "Try the new greeter.\n\n- [ ] report problems in #42",
+                    "author": {
+                      "login": "monalisa"
+                    },
+                    "tagCommit": {
+                      "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                    },
+                    "releaseAssets": {
+                      "totalCount": 1,
+                      "nodes": [
+                        {
+                          "name": "hello-2.1.0-rc.1-x86_64-linux.tar.gz",
+                          "size": 4812345,
+                          "downloadCount": 17,
+                          "downloadUrl": "https://github.com/octo-org/hello-world/releases/download/v2.1.0-rc.1/hello-2.1.0-rc.1-x86_64-linux.tar.gz",
+                          "contentType": "application/gzip"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "Hello 2.0",
+                    "databaseId": 2000,
+                    "tagName": "v2.0.0",
+                    "isLatest": true,
+                    "isPrerelease": false,
+                    "isDraft": false,
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "publishedAt": "2026-11-01T12:30:00Z",
+                    "url": "https://github.com/octo-org/hello-world/releases/tag/v2.0.0",
+                    "description": "## What's new\n\n- Greets in **40 languages**\n- `hello --quiet`\n\n## Fixes\n\n- No more double greetings (#31)\n",
+                    "author": {
+                      "login": "monalisa"
+                    },
+                    "tagCommit": {
+                      "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                    },
+                    "releaseAssets": {
+                      "totalCount": 61,
+                      "nodes": [
+                        {
+                          "name": "hello-2.0.0-x86_64-linux.tar.gz",
+                          "size": 4801024,
+                          "downloadCount": 1532,
+                          "downloadUrl": "https://github.com/octo-org/hello-world/releases/download/v2.0.0/hello-2.0.0-x86_64-linux.tar.gz",
+                          "contentType": "application/gzip"
+                        },
+                        null,
+                        {
+                          "name": "hello-2.0.0-aarch64-linux.tar.gz",
+                          "size": 4650112,
+                          "downloadCount": 208,
+                          "downloadUrl": "https://github.com/octo-org/hello-world/releases/download/v2.0.0/hello-2.0.0-aarch64-linux.tar.gz",
+                          "contentType": "application/gzip"
+                        },
+                        {
+                          "name": "SHA256SUMS",
+                          "size": 182,
+                          "downloadCount": 95,
+                          "downloadUrl": "https://github.com/octo-org/hello-world/releases/download/v2.0.0/SHA256SUMS",
+                          "contentType": "application/octet-stream"
+                        }
+                      ]
+                    }
+                  },
+                  null,
+                  {
+                    "name": "",
+                    "tagName": "next",
+                    "isLatest": false,
+                    "isPrerelease": false,
+                    "isDraft": true,
+                    "createdAt": "2026-10-20T08:00:00Z",
+                    "publishedAt": null,
+                    "url": "https://github.com/octo-org/hello-world/releases/tag/next",
+                    "description": "",
+                    "author": null,
+                    "tagCommit": null,
+                    "releaseAssets": {
+                      "totalCount": 0,
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "name": null,
+                    "tagName": "release/1.0",
+                    "isLatest": false,
+                    "isPrerelease": false,
+                    "isDraft": false,
+                    "createdAt": "2026-01-05T08:00:00Z",
+                    "publishedAt": "2026-01-05T08:00:00Z",
+                    "url": "https://github.com/octo-org/hello-world/releases/tag/release/1.0",
+                    "description": null,
+                    "author": {
+                      "login": "monalisa"
+                    },
+                    "tagCommit": {
+                      "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                    },
+                    "releaseAssets": {
+                      "totalCount": 0,
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "Releases",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world",
+            "after": "Y3Vyc29yOjQ="
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-12T22:00:00Z"
+            },
+            "repository": {
+              "releases": {
+                "totalCount": 5,
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "Y3Vyc29yOjU="
+                },
+                "nodes": [
+                  {
+                    "name": "0.9",
+                    "tagName": "v0.9.0",
+                    "isLatest": false,
+                    "isPrerelease": false,
+                    "isDraft": false,
+                    "createdAt": "2025-06-01T08:00:00Z",
+                    "publishedAt": "2025-06-01T08:00:00Z",
+                    "url": "https://github.com/octo-org/hello-world/releases/tag/v0.9.0",
+                    "description": "First public release.",
+                    "author": {
+                      "login": "monalisa"
+                    },
+                    "tagCommit": {
+                      "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+                    },
+                    "releaseAssets": {
+                      "totalCount": 0,
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "Releases",
+          "variables": {
+            "owner": "octo-org",
+            "name": "secret",
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-12T22:00:00Z"
+            },
+            "repository": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "repository"
+              ],
+              "locations": [
+                {
+                  "line": 6,
+                  "column": 3
+                }
+              ],
+              "message": "Could not resolve to a Repository with the name 'octo-org/secret'."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

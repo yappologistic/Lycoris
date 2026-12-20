@@ -1,0 +1,437 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+# Vendored copies of third-party crates (see `[patch.crates-io]`) are not members.
+exclude = ["vendor"]
+default-members = ["crates/lycoris-app"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Every dependency is declared here once; members write `foo.workspace = true` and add
+# features only where they are needed. Only dependencies some member uses are listed (Cargo
+# warns about unused entries): a work package adds the pinned line for a new dependency from
+# the dependency table in the architecture spec. Versions are the latest releases checked on
+# crates.io on 2026-12-03. The committed Cargo.lock pins the exact build; `=` is used only
+# where a version must match another crate exactly.
+[workspace.dependencies]
+# Internal crates.
+lycoris-assets = { path = "crates/lycoris-assets" }
+lycoris-diff = { path = "crates/lycoris-diff" }
+lycoris-git = { path = "crates/lycoris-git" }
+lycoris-github = { path = "crates/lycoris-github" }
+lycoris-markdown = { path = "crates/lycoris-markdown" }
+lycoris-state = { path = "crates/lycoris-state" }
+lycoris-store = { path = "crates/lycoris-store" }
+lycoris-syntax = { path = "crates/lycoris-syntax" }
+lycoris-testkit = { path = "crates/lycoris-testkit" }
+lycoris-theme = { path = "crates/lycoris-theme" }
+lycoris-ui = { path = "crates/lycoris-ui" }
+
+# UI framework. `gpui-pre-*` is a crates.io snapshot of zed@a36d4850 (2026-11-30) with no
+# semver promise, so it is pinned exactly. The keys keep the upstream crate names so code
+# reads `gpui::…` and can move to a zed git rev unchanged.
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "wayland", "x11"] }
+# Tests only: the headless wgpu renderer and a text system without system fonts.
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.15" }
+
+# Errors at the top level (lycoris-app, xtask).
+anyhow = { version = "1.0.105", default-features = false, features = ["std"] }
+# Manifest parsing in xtask; settings files later.
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
+# Comment-preserving settings saves (lycoris-store); shares its parser and writer with `toml`.
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
+
+# Logging. GPUI logs through `log`; the `tracing-log` feature forwards it into tracing.
+tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "ansi", "registry", "tracing-log"] }
+
+# Tests: PNG output of headless renders.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+# The GIF and WebP readers under `image`, used directly to decode a long animation one frame
+# at a time (lycoris-app, markdown/image_frames.rs): `image`'s frame iterator cannot cross
+# threads. Both are already built for `image`; no new crate, no size.
+gif = "0.14.2"
+image-webp = "0.2.5"
+
+# Grapheme and word boundaries for text editing (lycoris-ui); already in GPUI's tree.
+unicode-segmentation = "1.13.3"
+
+# Library errors.
+thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
+# Settings and wire models.
+serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
+# Timestamps.
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+# Fixture dirs and atomic writes.
+tempfile = "3.27.0"
+# Byte strings for paths and file content (git paths are bytes, not UTF-8).
+bstr = { version = "1.14.0", default-features = false, features = ["std"] }
+# Git reads (lycoris-git). `status` implies `blob-diff` and `index`, `mailmap` implies
+# `revision`. No `interrupt` feature: it installs signal handlers; our `Interrupt` hands its flag
+# to gix directly.
+gix = { version = "0.91.0", default-features = false, features = ["sha1", "max-performance", "status", "mailmap"] }
+# Signals to the process group of a cancelled subprocess (already in GPUI's tree).
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+# Tests: inline snapshot expectations and property tests.
+expect-test = "1.5.1"
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# Micro benchmarks (dev): no plotters or rayon.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+# Persistence (lycoris-store). The bundled SQLite build enables FTS5; flate2 compresses cached
+# response bodies and is already in GPUI's tree with this backend; oo7 must equal the version
+# gpui-pre-linux links so the tree has one copy.
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+etcetera = "0.11.0"
+oo7 = { version = "=0.6.0", default-features = false, features = ["async-std", "native_crypto"] }
+# One D-Bus stack: oo7, ashpd and accessibility use zbus 5. GPUI's desktop notifications ask
+# for notify-rust "4", whose 4.19 moved to zbus 6 with no other change on Linux, so Cargo.lock
+# holds notify-rust at 4.18.2, the last release on zbus 5 (a second zbus cost 0.55 MB). A
+# plain `cargo update` undoes it; restore with `cargo update -p notify-rust --precise 4.18.2`
+# until GPUI's oo7 and ashpd move to zbus 6.
+
+# GitHub client (lycoris-github). reqwest with rustls and its default aws-lc-rs provider, which
+# prefers post-quantum key exchange; its Tokio runtime is private to that crate, and
+# the public API is runtime-agnostic futures.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "gzip", "json"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "time", "sync", "net"] }
+http = { version = "1.6.0", default-features = false, features = ["std"] }
+bytes = { version = "1.12.2", default-features = false, features = ["std"] }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
+serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
+# Test-only: validates every GraphQL document against GitHub's vendored public schema
+# (lycoris-github's schema test). Never in the release binary.
+apollo-compiler = "1.33.1"
+# The desktop portal's settings (the accent colour). GPUI already builds this version with
+# `async-io` and `settings` for the light/dark preference, so those add no code to the
+# binary. `power_profile_monitor` (the power saver holds background fetching) is one
+# small proxy type over the same zbus: +14.8 KB stripped, measured in a probe binary with
+# this release profile and lockfile.
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "settings", "power_profile_monitor"] }
+# Already compiled through ashpd and oo7 (single zbus 5.19.0 in Cargo.lock); direct line for
+# the launcher badge's com.canonical.Unity.LauncherEntry signal.
+zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+# Locks (GPUI's version; never held across `.await` or I/O).
+parking_lot = "0.12.5"
+# File watching (lycoris-state): one inotify instance for the whole app.
+notify = { version = "9.0.0", default-features = false }
+
+# Syntax highlighting (lycoris-syntax). Every grammar is compiled in and costs binary size;
+# the per-grammar numbers are in the lycoris-syntax crate docs.
+tree-sitter = "0.27.2"
+tree-sitter-highlight = "0.27.2"
+tree-sitter-bash = "0.25.1"
+tree-sitter-go = "0.25.0"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-json = "0.24.8"
+tree-sitter-md = "0.5.4"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-toml-ng = "0.7.0"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-yaml = "0.7.2"
+tree-sitter-c = "0.24.2"
+tree-sitter-cmake = "0.7.6"
+tree-sitter-containerfile = "0.9.2"
+tree-sitter-css = "0.25.0"
+tree-sitter-diff = "0.1.0"
+tree-sitter-graphql = "0.2.1"
+tree-sitter-html = "0.23.2"
+tree-sitter-ini = "1.4.0"
+tree-sitter-java = "0.23.5"
+tree-sitter-lua = "0.5.0"
+tree-sitter-make = "1.1.1"
+tree-sitter-nix = "0.3.0"
+tree-sitter-php = "0.25.2"
+tree-sitter-proto = "0.6.1"
+tree-sitter-ruby = "0.23.1"
+tree-sitter-scss = "1.0.0"
+tree-sitter-svelte-ng = "1.0.2"
+tree-sitter-xml = "0.7.0"
+tree-sitter-zig = "1.1.2"
+
+# GitHub-flavoured Markdown (lycoris-markdown). No default features (they pull in the CLI and
+# syntect). Without `shortcodes`, `:tada:` stays text: its emoji table cost 0.84 MB
+# and emoji depend on the system's fonts anyway.
+comrak = { version = "1.3.0", default-features = false }
+# LaTeX math (lycoris-markdown): RaTeX lays TeX out with KaTeX's metrics into positioned glyphs,
+# lines and paths; the KaTeX fonts give the glyph outlines, read with ttf-parser (already in
+# GPUI's tree). No default features: they add the mhchem chemistry extension and its regex
+# crates. The fonts are about 0.52 MB of the cost, measured in the lycoris-markdown docs.
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-types = "0.1.16"
+ratex-font = "0.1.16"
+ratex-katex-fonts = "0.1.16"
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
+# SVG images in Markdown (badges): the SVG library GPUI already uses for its own SVGs, at its
+# version, so the binary gains no second renderer. `usvg` parses (text to paths with the app's
+# own fonts), `resvg` draws into pixels (lycoris-app's markdown/svg.rs).
+usvg = { version = "0.49.0", default-features = false, features = ["text"] }
+resvg = { version = "0.49.0", default-features = false, features = ["text", "raster-images"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that cost more than they give in an application.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+similar_names = "allow"
+# Restriction lints we opt into.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+indexing_slicing = "warn"
+unreachable = "warn"
+mem_forget = "deny"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+mod_module_files = "warn"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+large_enum_variant = "warn"
+redundant_clone = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+unescaped_backticks = "warn"
+bare_urls = "warn"
+
+[profile.dev]
+# Readable backtraces with a much smaller target dir than full debuginfo.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Dependencies build once; gpui, gix and wgpu are painfully slow unoptimized.
+opt-level = 2
+debug = false
+
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = false
+# GPUI uses catch_unwind only in tests and at shutdown; an unwinding panic on the UI thread
+# leaves entity state undefined anyway. The panic hook in main logs before the abort.
+panic = "abort"
+
+# Size. Every dependency is optimized for size ("s") except two lists kept at 3 below; the
+# workspace crates stay at 3 apart from the ones off every measured path. The root stays at 3,
+# which keeps the fat-LTO pipeline (it runs at the root crate's level) and the generic code
+# the root instantiates at full speed. `"*"` also covers proc macros and build scripts, which
+# only affects build time.
+#
+# Measured on 2026-12-04 (stripped x86_64 binary, fat LTO; `cargo xtask bench` before and after
+# on the same machine, three baseline runs for the noise): 47.20 MB with the earlier list of
+# about 45 cold crates at "s"; every dependency at "s" gave 45.50 MB (-1.71 MB); the engine
+# list below gives 0.49 MB of that back (45.98 MB) to keep the measured budgets; the workspace
+# crates at "s" save another 1.04 MB (44.94 MB).
+[profile.release.package."*"]
+opt-level = "s"
+
+# The frame path: layout, text shaping and glyph rasterizing, rendering. Its budgets (frames
+# of at most 8.3 ms) are measured only on a display, so it is not traded for size
+# without that measurement.
+[profile.release.package.gpui-pre]
+opt-level = 3
+[profile.release.package.gpui-pre-wgpu]
+opt-level = 3
+[profile.release.package.gpui-pre-linux]
+opt-level = 3
+[profile.release.package.gpui-pre-sum-tree]
+opt-level = 3
+[profile.release.package.gpui-pre-scheduler]
+opt-level = 3
+[profile.release.package.gpui-pre-collections]
+opt-level = 3
+[profile.release.package.gpui-pre-util]
+opt-level = 3
+[profile.release.package.wgpu]
+opt-level = 3
+[profile.release.package.wgpu-core]
+opt-level = 3
+[profile.release.package.wgpu-hal]
+opt-level = 3
+[profile.release.package.wgpu-types]
+opt-level = 3
+[profile.release.package.cosmic-text]
+opt-level = 3
+[profile.release.package.swash]
+opt-level = 3
+[profile.release.package.zeno]
+opt-level = 3
+[profile.release.package.skrifa]
+opt-level = 3
+[profile.release.package.read-fonts]
+opt-level = 3
+[profile.release.package.harfrust]
+opt-level = 3
+[profile.release.package.font-types]
+opt-level = 3
+[profile.release.package.ttf-parser]
+opt-level = 3
+[profile.release.package.zed-font-kit]
+opt-level = 3
+[profile.release.package.taffy]
+opt-level = 3
+[profile.release.package.etagere]
+opt-level = 3
+[profile.release.package.unicode-bidi]
+opt-level = 3
+[profile.release.package.unicode-linebreak]
+opt-level = 3
+[profile.release.package.unicode-script]
+opt-level = 3
+[profile.release.package.unicode-segmentation]
+opt-level = 3
+[profile.release.package.icu_segmenter]
+opt-level = 3
+
+# The engines the benchmarks measure. At "s", highlighting a 5k-line file took 158 ms instead
+# of 98-121 ms (tree-sitter's runtime and the grammars' lexers are C, built with -Os through
+# `cc`), and the first 1,000 commits 17.6 ms instead of 14.7-16.2 ms (object inflating,
+# decoding and the commit walk). At 3 both are back to the baseline.
+[profile.release.package.tree-sitter]
+opt-level = 3
+[profile.release.package.tree-sitter-highlight]
+opt-level = 3
+[profile.release.package.tree-sitter-bash]
+opt-level = 3
+[profile.release.package.tree-sitter-go]
+opt-level = 3
+[profile.release.package.tree-sitter-javascript]
+opt-level = 3
+[profile.release.package.tree-sitter-json]
+opt-level = 3
+[profile.release.package.tree-sitter-md]
+opt-level = 3
+[profile.release.package.tree-sitter-python]
+opt-level = 3
+[profile.release.package.tree-sitter-rust]
+opt-level = 3
+[profile.release.package.tree-sitter-toml-ng]
+opt-level = 3
+[profile.release.package.tree-sitter-typescript]
+opt-level = 3
+[profile.release.package.tree-sitter-yaml]
+opt-level = 3
+[profile.release.package.tree-sitter-c]
+opt-level = 3
+[profile.release.package.tree-sitter-cmake]
+opt-level = 3
+[profile.release.package.tree-sitter-containerfile]
+opt-level = 3
+[profile.release.package.tree-sitter-css]
+opt-level = 3
+[profile.release.package.tree-sitter-diff]
+opt-level = 3
+[profile.release.package.tree-sitter-graphql]
+opt-level = 3
+[profile.release.package.tree-sitter-html]
+opt-level = 3
+[profile.release.package.tree-sitter-ini]
+opt-level = 3
+[profile.release.package.tree-sitter-java]
+opt-level = 3
+[profile.release.package.tree-sitter-lua]
+opt-level = 3
+[profile.release.package.tree-sitter-make]
+opt-level = 3
+[profile.release.package.tree-sitter-nix]
+opt-level = 3
+[profile.release.package.tree-sitter-php]
+opt-level = 3
+[profile.release.package.tree-sitter-proto]
+opt-level = 3
+[profile.release.package.tree-sitter-ruby]
+opt-level = 3
+[profile.release.package.tree-sitter-scss]
+opt-level = 3
+[profile.release.package.tree-sitter-svelte-ng]
+opt-level = 3
+[profile.release.package.tree-sitter-xml]
+opt-level = 3
+[profile.release.package.tree-sitter-zig]
+opt-level = 3
+[profile.release.package.regex]
+opt-level = 3
+[profile.release.package.regex-automata]
+opt-level = 3
+[profile.release.package.regex-syntax]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.zlib-rs]
+opt-level = 3
+[profile.release.package.gix-pack]
+opt-level = 3
+[profile.release.package.gix-odb]
+opt-level = 3
+[profile.release.package.gix-object]
+opt-level = 3
+[profile.release.package.gix-commitgraph]
+opt-level = 3
+[profile.release.package.gix-revwalk]
+opt-level = 3
+[profile.release.package.gix-hashtable]
+opt-level = 3
+
+# Workspace crates off every measured path: settings and caches, the GitHub client, Markdown
+# parsing, the model layer (its benchmarked work happens in lycoris-git) and embedded assets.
+# No benchmark moved beyond noise.
+[profile.release.package.lycoris-assets]
+opt-level = "s"
+[profile.release.package.lycoris-github]
+opt-level = "s"
+[profile.release.package.lycoris-markdown]
+opt-level = "s"
+[profile.release.package.lycoris-state]
+opt-level = "s"
+[profile.release.package.lycoris-store]
+opt-level = "s"
+
+[profile.profiling]
+# Benchmarks and profilers: quick to build, symbolized.
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+strip = false
+debug = "line-tables-only"
+
+# Vendored GPUI crates with local patches. Each entry replaces the crates.io release of the
+# same version; `vendor/PATCHES.md` says what changed, why, and how to drop it on upgrade.
+[patch.crates-io]
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }

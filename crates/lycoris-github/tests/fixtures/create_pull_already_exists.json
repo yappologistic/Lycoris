@@ -1,0 +1,178 @@
+{
+  "description": "Creating a pull request when one is already open for the head: 422 with GitHub's \"A pull request already exists\" message, then the lookup of the open pull request.",
+  "source": "The 422 body follows the documented validation-error schema with the message GitHub sends for a duplicate head (as matched by other API clients, e.g. Clever/microplane `push/push.go`); the lookup answer reuses the `create_pull` example. Hand-written: write calls are never made against GitHub to record fixtures.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls",
+        "body": {
+          "head": "octocat:new-topic"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Validation Failed",
+          "errors": [
+            {
+              "resource": "PullRequest",
+              "code": "custom",
+              "message": "A pull request already exists for octocat:new-topic."
+            }
+          ],
+          "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request",
+          "status": "422"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls?head=octocat%3Anew-topic&state=all&sort=updated&direction=desc&per_page=10"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347",
+            "id": 1,
+            "node_id": "MDExOlB1bGxSZXF1ZXN0MQ==",
+            "html_url": "https://github.com/octocat/Hello-World/pull/1347",
+            "number": 1347,
+            "state": "open",
+            "locked": true,
+            "title": "Amazing new feature",
+            "user": {
+              "login": "octocat",
+              "id": 1,
+              "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+              "type": "User"
+            },
+            "body": "Please pull these awesome changes in!",
+            "labels": [
+              {
+                "name": "bug",
+                "color": "f29513"
+              }
+            ],
+            "milestone": null,
+            "active_lock_reason": "too heated",
+            "created_at": "2011-01-26T19:01:12Z",
+            "updated_at": "2011-01-26T19:01:12Z",
+            "closed_at": "2011-01-26T19:01:12Z",
+            "merged_at": "2011-01-26T19:01:12Z",
+            "assignees": [
+              {
+                "login": "octocat",
+                "id": 1,
+                "type": "User"
+              },
+              {
+                "login": "hubot",
+                "id": 1,
+                "type": "User"
+              }
+            ],
+            "requested_reviewers": [
+              {
+                "login": "other_user",
+                "id": 1,
+                "type": "User"
+              }
+            ],
+            "requested_teams": [
+              {
+                "slug": "justice-league"
+              }
+            ],
+            "head": {
+              "label": "octocat:new-topic",
+              "ref": "new-topic",
+              "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+              "user": {
+                "login": "octocat",
+                "id": 1,
+                "type": "User"
+              },
+              "repo": {
+                "id": 1296269,
+                "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1,
+                  "type": "User"
+                },
+                "private": false,
+                "html_url": "https://github.com/octocat/Hello-World",
+                "fork": false
+              }
+            },
+            "base": {
+              "label": "octocat:master",
+              "ref": "master",
+              "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+              "user": {
+                "login": "octocat",
+                "id": 1,
+                "type": "User"
+              },
+              "repo": {
+                "id": 1296269,
+                "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1,
+                  "type": "User"
+                },
+                "private": false,
+                "html_url": "https://github.com/octocat/Hello-World",
+                "fork": false
+              }
+            },
+            "author_association": "OWNER",
+            "auto_merge": null,
+            "draft": false,
+            "merged": false,
+            "mergeable": true,
+            "rebaseable": true,
+            "mergeable_state": "clean",
+            "merged_by": {
+              "login": "octocat",
+              "id": 1,
+              "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+              "type": "User"
+            },
+            "comments": 10,
+            "review_comments": 0,
+            "maintainer_can_modify": true,
+            "commits": 3,
+            "additions": 100,
+            "deletions": 3,
+            "changed_files": 5
+          }
+        ]
+      }
+    }
+  ]
+}

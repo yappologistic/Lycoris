@@ -1,0 +1,68 @@
+# source: https://github.com/microsoft/vscode/blob/07a891e06c9755d4477a2cc2f4105b0af0fdbe4c/.github/workflows/chat-perf.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: Chat Performance Comparison
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_build:
+        description: "Baseline version or commit SHA (e.g. \"1.116.0\", \"insiders\", \"abc1234\"). Default: config.jsonc baselineBuild."
+        required: false
+        type: string
+      test_build:
+        description: "Branch, PR ref, commit SHA, or version to test (e.g. \"my-feature\", \"refs/pull/12345/head\", \"1.115.0\"). Default: current pipeline branch (probably main)."
+        required: false
+        type: string
+      runs:
+        description: "Runs per scenario"
+        required: false
+        type: number
+        default: 7
+      scenarios:
+        description: "Comma-separated scenario list. Default: all registered scenarios."
+        required: false
+        type: string
+        default: ""
+      threshold:
+        description: "Regression threshold fraction (0.2 = 20%)"
+        required: false
+        type: number
+        default: 0.2
+      skip_leak_check:
+        description: "Skip the memory leak check step"
+        required: false
+        type: boolean
+        default: false
+      test_settings:
+        description: 'JSON object of VS Code settings for the test build (e.g. {"chat.experimental.smoothStreaming.enabled": true})'
+        required: false
+        type: string
+        default: ""
+      baseline_settings:
+        description: 'JSON object of VS Code settings for the baseline build'
+        required: false
+        type: string
+        default: ""
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-perf-${{ github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Only set when explicitly provided; otherwise scripts read config.jsonc
+  BASELINE_BUILD_INPUT: ${{ inputs.baseline_build || '' }}
+  TEST_BUILD_INPUT: ${{ inputs.test_build || '' }}
+  PERF_RUNS: ${{ inputs.runs || '' }}
+  PERF_THRESHOLD: ${{ inputs.threshold || '' }}
+  SCENARIOS_INPUT: ${{ inputs.scenarios || '' }}
+  TEST_SETTINGS_INPUT: ${{ inputs.test_settings || '' }}
+  BASELINE_SETTINGS_INPUT: ${{ inputs.baseline_settings || '' }}
+  # Skip binary downloads during `pnpm install` (they hang intermittently on hosted
+  # runners inside the nested postinstall installs). Electron and Playwright are
+  # fetched explicitly later via `Download Electron` and `Install Playwright
+  # Chromium`, which ignore these flags. Mirrors pr-pnpm-store.yml.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+

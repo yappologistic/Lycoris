@@ -1,0 +1,18 @@
+# The facts github.com shows in a repository's "About" column beside its README: the
+# description, the website, the topics, the counts and the licence. One round trip, cost 1.
+query RepositoryAbout($owner: String!, $name: String!) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    description
+    homepageUrl
+    isArchived
+    stargazerCount
+    forkCount
+    watchers { totalCount }
+    licenseInfo { name spdxId }
+    defaultBranchRef { name }
+    repositoryTopics(first: 20) {
+      nodes { topic { name } }
+    }
+  }
+}

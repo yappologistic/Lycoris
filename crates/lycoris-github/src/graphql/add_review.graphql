@@ -1,0 +1,21 @@
+# Starts a pending review (no event), or reviews at once with an event, with the threads given.
+# docs.github.com/en/graphql/reference/mutations#addpullrequestreview
+mutation AddPullRequestReview(
+  $pullRequestId: ID!
+  $commitOid: GitObjectID
+  $event: PullRequestReviewEvent
+  $body: String
+  $threads: [DraftPullRequestReviewThread]
+) {
+  addPullRequestReview(
+    input: {
+      pullRequestId: $pullRequestId
+      commitOID: $commitOid
+      event: $event
+      body: $body
+      threads: $threads
+    }
+  ) {
+    pullRequestReview { id databaseId state }
+  }
+}

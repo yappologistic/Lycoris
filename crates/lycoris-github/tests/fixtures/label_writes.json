@@ -1,0 +1,160 @@
+{
+  "description": "Sidebar writes on #1347: add two labels, remove one whose name has spaces, assign and unassign, and clear the milestone.",
+  "source": "Written from docs.github.com/en/rest/issues/labels (add labels, remove a label), /en/rest/issues/assignees (add, remove) and /en/rest/issues/issues#update-an-issue (milestone), API version 2026-03-10; write calls are never made against GitHub to record fixtures; bodies trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347/labels",
+        "body": {
+          "labels": [
+            "network",
+            "ui"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "bug",
+            "color": "d73a4a",
+            "default": false,
+            "description": null
+          },
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "network",
+            "color": "0e8a16",
+            "default": false,
+            "description": null
+          },
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "ui",
+            "color": "c5def5",
+            "default": false,
+            "description": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347/labels/good%20first%20issue"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "bug",
+            "color": "d73a4a",
+            "default": false,
+            "description": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347/assignees",
+        "body": {
+          "assignees": [
+            "hubot"
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347/assignees",
+        "body": {
+          "assignees": [
+            "monalisa"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347",
+        "body": {
+          "milestone": null
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347,
+          "milestone": null
+        }
+      }
+    }
+  ]
+}

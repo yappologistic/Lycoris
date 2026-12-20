@@ -1,0 +1,9 @@
+# The viewer's notification subscription to a repository.
+# docs.github.com/en/graphql/reference/objects#repository
+query RepositorySubscription($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    id
+    viewerSubscription
+  }
+  rateLimit { cost remaining resetAt }
+}

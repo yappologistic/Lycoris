@@ -1,0 +1,275 @@
+{
+  "description": "NotificationSubjects for three subjects (a merged pull request, a reopened issue, and an issue in a deleted repository): the batch fails with NOT_FOUND, so it is split in half and each half asked again, down to the deleted one alone, which alone comes back empty.",
+  "source": "Hand-written from docs.github.com GraphQL reference (Repository.issueOrPullRequest, Issue.state/stateReason, PullRequest.state/isDraft/reviewDecision, the NOT_FOUND error shape; API version 2026-03-10, read 2026-12-04). Repositories are fictional.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "scheduler",
+            "number0": 418,
+            "owner1": "octo-org",
+            "name1": "scheduler",
+            "number1": 77,
+            "owner2": "octo-org",
+            "name2": "retired",
+            "number2": 5
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "MERGED",
+                "isDraft": false,
+                "reviewDecision": "APPROVED"
+              }
+            },
+            "subject1": {
+              "issueOrPullRequest": {
+                "__typename": "Issue",
+                "issueState": "OPEN",
+                "stateReason": "REOPENED"
+              }
+            },
+            "subject2": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "subject2"
+              ],
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Could not resolve to a Repository with the name 'octo-org/retired'."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "scheduler",
+            "number0": 418
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "MERGED",
+                "isDraft": false,
+                "reviewDecision": "APPROVED"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "scheduler",
+            "number0": 77,
+            "owner1": "octo-org",
+            "name1": "retired",
+            "number1": 5
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "Issue",
+                "issueState": "OPEN",
+                "stateReason": "REOPENED"
+              }
+            },
+            "subject1": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "subject1"
+              ],
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Could not resolve to a Repository with the name 'octo-org/retired'."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "scheduler",
+            "number0": 77
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "Issue",
+                "issueState": "OPEN",
+                "stateReason": "REOPENED"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "retired",
+            "number0": 5
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "subject0"
+              ],
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Could not resolve to a Repository with the name 'octo-org/retired'."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# Turns an open pull request back into a draft; REST has no equivalent.
+# docs.github.com/en/graphql/reference/mutations#convertpullrequesttodraft
+mutation ConvertPullToDraft($id: ID!) {
+  convertPullRequestToDraft(input: { pullRequestId: $id }) {
+    pullRequest { isDraft }
+  }
+}

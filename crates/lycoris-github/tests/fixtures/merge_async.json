@@ -1,0 +1,233 @@
+{
+  "description": "Merging #1347 with each allowed method through merge-async: a merge commit with an edited title and message (202, then polled pending \u2192 merged), a squash (202, then failed because the head moved), a rebase by an admin bypassing rules (200, already merged), a queued merge (200 enqueued), and a second request while one is pending (409). Written from the schemas of docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10, \"Merge a pull request asynchronously\" and \"Get the status of an asynchronous merge request\" (read 2026-12-05; the pages give no example bodies). Write calls are never made against GitHub to record fixtures.",
+  "source": "https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10#merge-a-pull-request-asynchronously",
+  "exchanges": [
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async",
+        "body": {
+          "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "merge_action": "direct_merge",
+          "merge_method": "merge",
+          "commit_title": "Merge pull request #1347 from octocat/fetch-scheduler",
+          "commit_message": "Back off fetches when the remote is rate limited"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "pending",
+          "details": {
+            "message": "The merge request was accepted and will run in the background.",
+            "uuid": "0d3f6c1e-6f43-4a5b-9a52-2f3c9d8e1a01",
+            "merge_method": "merge",
+            "merge_action": "direct_merge",
+            "expected_head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "bypass_rules": false
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async/0d3f6c1e-6f43-4a5b-9a52-2f3c9d8e1a01"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "pending",
+          "details": {
+            "message": "The merge request was accepted and will run in the background.",
+            "uuid": "0d3f6c1e-6f43-4a5b-9a52-2f3c9d8e1a01",
+            "merge_method": "merge",
+            "merge_action": "direct_merge",
+            "expected_head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "bypass_rules": false
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async/0d3f6c1e-6f43-4a5b-9a52-2f3c9d8e1a01"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "merged",
+          "details": {
+            "message": "Pull Request successfully merged",
+            "sha": "e5bd3914e2e596debea16f433f57875b5b90bcd6"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async",
+        "body": {
+          "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "merge_action": "direct_merge",
+          "merge_method": "squash"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "pending",
+          "details": {
+            "message": "The merge request was accepted and will run in the background.",
+            "uuid": "0d3f6c1e-6f43-4a5b-9a52-2f3c9d8e1a02",
+            "merge_method": "squash",
+            "merge_action": "direct_merge",
+            "expected_head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "bypass_rules": false
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async/0d3f6c1e-6f43-4a5b-9a52-2f3c9d8e1a02"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "failed",
+          "details": {
+            "message": "Head branch was modified. Review and try the merge again."
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async",
+        "body": {
+          "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "merge_action": "direct_merge",
+          "merge_method": "rebase",
+          "bypass_rules": true
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "merged",
+          "details": {
+            "message": "Pull Request successfully merged",
+            "sha": "e5bd3914e2e596debea16f433f57875b5b90bcd6"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async",
+        "body": {
+          "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "merge_action": "merge_queue"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "status": "enqueued",
+          "details": {
+            "message": "The pull request was added to the merge queue."
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/merge-async",
+        "body": {
+          "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "merge_action": "direct_merge",
+          "merge_method": "squash"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "A merge request is already enqueued for this pull request.",
+          "documentation_url": "https://docs.github.com/rest/pulls/pulls#merge-a-pull-request-asynchronously",
+          "status": "409"
+        }
+      }
+    }
+  ]
+}

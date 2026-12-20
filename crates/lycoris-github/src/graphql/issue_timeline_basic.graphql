@@ -1,0 +1,114 @@
+# IssueTimeline for a server whose schema refused the full detail (an older GitHub
+# Enterprise Server; `issues.rs`, "Older servers"): a later page of an issue's conversation,
+# with the item types and fragments of IssueDetailBasic.
+query IssueTimelineBasic($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(
+        first: 100
+        after: $after
+        itemTypes: [
+          ISSUE_COMMENT
+          LABELED_EVENT
+          UNLABELED_EVENT
+          ASSIGNED_EVENT
+          UNASSIGNED_EVENT
+          CROSS_REFERENCED_EVENT
+          REFERENCED_EVENT
+          CLOSED_EVENT
+          REOPENED_EVENT
+          RENAMED_TITLE_EVENT
+          MILESTONED_EVENT
+          DEMILESTONED_EVENT
+          LOCKED_EVENT
+          UNLOCKED_EVENT
+        ]
+      ) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          __typename
+          ...Comment
+          ... on LabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on UnlabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on AssignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on UnassignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on CrossReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            willCloseTarget
+            source { ...SubjectFields }
+          }
+          ... on ReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            referencedCommit: commit { oid messageHeadline }
+            commitRepository { nameWithOwner }
+          }
+          ... on ClosedEvent { actor { ...ActorFields } createdAt stateReason }
+          ... on ReopenedEvent { actor { ...ActorFields } createdAt }
+          ... on RenamedTitleEvent { actor { ...ActorFields } createdAt previousTitle currentTitle }
+          ... on MilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on DemilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on LockedEvent { actor { ...ActorFields } createdAt lockReason }
+          ... on UnlockedEvent { actor { ...ActorFields } createdAt }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}
+
+fragment AssigneeFields on Assignee {
+  ... on Actor { login }
+}
+
+fragment SubjectFields on ReferencedSubject {
+  ... on Issue {
+    number
+    title
+    url
+    issueState: state
+    stateReason
+    repository { nameWithOwner }
+  }
+  ... on PullRequest {
+    number
+    title
+    url
+    pullState: state
+    repository { nameWithOwner }
+  }
+}
+
+fragment Reactions on Reactable {
+  reactionGroups {
+    content
+    viewerHasReacted
+    reactors { totalCount }
+  }
+}
+
+fragment Comment on IssueComment {
+  id
+  fullDatabaseId
+  author { ...ActorFields }
+  authorAssociation
+  body
+  bodyHTML
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanReact
+  viewerDidAuthor
+  ...Reactions
+}

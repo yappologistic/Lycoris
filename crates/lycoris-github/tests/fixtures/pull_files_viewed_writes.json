@@ -1,0 +1,68 @@
+{
+  "description": "Marking logo.png viewed and clearing the mark on README.md, on pull request PR_kwDOAAABmc0000001.",
+  "source": "Written for these tests from the GraphQL reference (docs.github.com/en/graphql/reference/mutations#markfileasviewed, mutations#unmarkfileasviewed; read 2026-12-05) using the committed src/graphql/mark_file_viewed.graphql and unmark_file_viewed.graphql. Ids are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "MarkFileAsViewed",
+          "variables": {
+            "pullRequestId": "PR_kwDOAAABmc0000001",
+            "path": "logo.png"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "12"
+        },
+        "body": {
+          "data": {
+            "markFileAsViewed": {
+              "clientMutationId": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UnmarkFileAsViewed",
+          "variables": {
+            "pullRequestId": "PR_kwDOAAABmc0000001",
+            "path": "README.md"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "12"
+        },
+        "body": {
+          "data": {
+            "unmarkFileAsViewed": {
+              "clientMutationId": null
+            }
+          }
+        }
+      }
+    }
+  ]
+}

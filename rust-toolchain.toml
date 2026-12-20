@@ -1,0 +1,6 @@
+[toolchain]
+# gpui-pre 0.3.15 needs Rust 1.100 (it uses `str::trim_prefix`). Raise on purpose, in its own
+# change, together with any new lint fixes.
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

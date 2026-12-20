@@ -1,0 +1,91 @@
+{
+  "description": "An artifact whose signed link ran out before it was used: blob storage refuses it with 403, the API is asked for a new link once, and that one serves the zip.",
+  "source": "302 with `Location` (valid one minute) and 410 Gone from `actions/download-artifact` in github/rest-api-description `api.github.com.2026-03-10.json` (commit eda9ff5e, read 2026-12-06), docs page https://docs.github.com/rest/actions/artifacts#download-an-artifact; blob storage behaviour as for job logs (observed with `gh api` on 2026-12-04). The signature is fake and the zip is an empty archive (its end-of-central-directory record). The 403 is what Azure blob storage answers for a shared access signature past its `se` (AuthenticationFailed, XML body).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/501/zip"
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "location": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/artifacts/coverage-report.zip?se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&sv=2025-11-05"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/artifacts/coverage-report.zip?se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&sv=2025-11-05"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/zip"
+        },
+        "body_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>AuthenticationFailed</Code><Message>Server failed to authenticate the request.</Message></Error>"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/501/zip"
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "location": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/artifacts/coverage-report.zip?se=2026-12-04T06%3A33%3A00Z&sig=FAKEsignature2&sp=r&spr=https&sr=b&sv=2025-11-05"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/artifacts/coverage-report.zip?se=2026-12-04T06%3A33%3A00Z&sig=FAKEsignature2&sp=r&spr=https&sr=b&sv=2025-11-05"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/zip"
+        },
+        "body_bytes": [
+          80,
+          75,
+          5,
+          6,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

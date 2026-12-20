@@ -1,0 +1,99 @@
+{
+  "description": "CloneTemplate: ada creates the private repository widgets-inc/billing from widgets-inc/service-template with all branches; then a second attempt with a name that is taken is refused.",
+  "source": "Hand-written for Lycoris in the shape of the vendored schema (`CloneTemplateRepositoryInput`: repositoryId, ownerId, name, description, visibility, includeAllBranches; `CloneTemplateRepositoryPayload.repository`) and of https://docs.github.com/en/graphql/reference/mutations#clonetemplaterepository, API version 2026-03-10, read 2026-12-12. Write calls are never made against GitHub to record fixtures; the refusal is GitHub's usual GraphQL error object with type UNPROCESSABLE, its message worded as the REST API words a taken name.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "CloneTemplate",
+          "variables": {
+            "input": {
+              "repositoryId": "R_kgDOAAAAA2",
+              "ownerId": "O_kgDOAAAAAg",
+              "name": "billing",
+              "description": "Invoices and receipts",
+              "visibility": "PRIVATE",
+              "includeAllBranches": true
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4967",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "33"
+        },
+        "body": {
+          "data": {
+            "cloneTemplateRepository": {
+              "repository": {
+                "id": "R_kgDOAAAAB1",
+                "name": "billing",
+                "url": "https://github.com/widgets-inc/billing",
+                "sshUrl": "git@github.com:widgets-inc/billing.git",
+                "isPrivate": true,
+                "owner": {
+                  "login": "widgets-inc"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "CloneTemplate",
+          "variables": {
+            "input": {
+              "repositoryId": "R_kgDOAAAAA2",
+              "ownerId": "U_kgDOAAAAAQ",
+              "name": "scratch",
+              "visibility": "PUBLIC",
+              "includeAllBranches": false
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4966",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "34"
+        },
+        "body": {
+          "data": {
+            "cloneTemplateRepository": null
+          },
+          "errors": [
+            {
+              "type": "UNPROCESSABLE",
+              "path": [
+                "cloneTemplateRepository"
+              ],
+              "locations": [
+                {
+                  "line": 4,
+                  "column": 3
+                }
+              ],
+              "message": "Name already exists on this account"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

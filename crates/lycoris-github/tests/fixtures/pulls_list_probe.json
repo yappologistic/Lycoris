@@ -1,0 +1,84 @@
+{
+  "description": "The list probe: the most recently updated pull request of any state, then the same request revalidated with its ETag (304, no primary rate limit used), then a change.",
+  "source": "Hand-written on the shape of a live `GET /repos/{owner}/{repo}/pulls` response recorded on 2026-12-04 (the body trimmed to the fields the probe reads; a weak ETag as GitHub sends). Docs: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests and https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello/pulls?state=all&sort=updated&direction=desc&per_page=1"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:20 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-reset": "1796414300",
+          "etag": "W/\"6f1c0e7b9a4d2c3e5f60718293a4b5c6d7e8f90112233445566778899aabbccd\"",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "number": 418,
+            "title": "Back off fetches when the remote is rate limited",
+            "state": "open",
+            "updated_at": "2026-12-04T09:30:00Z",
+            "html_url": "https://github.com/octo-org/hello/pull/418"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello/pulls?state=all&sort=updated&direction=desc&per_page=1",
+        "headers": {
+          "if-none-match": "W/\"6f1c0e7b9a4d2c3e5f60718293a4b5c6d7e8f90112233445566778899aabbccd\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:20 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-reset": "1796414300",
+          "etag": "W/\"6f1c0e7b9a4d2c3e5f60718293a4b5c6d7e8f90112233445566778899aabbccd\"",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-used": "10"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello/pulls?state=all&sort=updated&direction=desc&per_page=1",
+        "headers": {
+          "if-none-match": "W/\"6f1c0e7b9a4d2c3e5f60718293a4b5c6d7e8f90112233445566778899aabbccd\""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:20 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-reset": "1796414300",
+          "etag": "W/\"0a\"",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-used": "11"
+        },
+        "body": [
+          {
+            "number": 420,
+            "title": "Back off fetches when the remote is rate limited",
+            "state": "open",
+            "updated_at": "2026-12-04T19:05:00Z",
+            "html_url": "https://github.com/octo-org/hello/pull/418"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "description": "Creating a pull request with no commits between base and head: 422.",
+  "source": "The documented validation-error schema with GitHub's message for an empty range. Hand-written: write calls are never made against GitHub to record fixtures.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls",
+        "body": {
+          "head": "octocat:new-topic"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Validation Failed",
+          "errors": [
+            {
+              "resource": "PullRequest",
+              "code": "custom",
+              "message": "No commits between master and new-topic"
+            }
+          ],
+          "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request",
+          "status": "422"
+        }
+      }
+    }
+  ]
+}

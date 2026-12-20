@@ -1,0 +1,23 @@
+# The edit history of one comment, a pull request's or an issue's description: the
+# 20 newest versions, each with its editor, time and full text (`diff` holds the text as of
+# that edit). Read lazily, when the user opens the "edited" marker.
+# Fields per docs.github.com/en/graphql/reference/interfaces#comment and
+# docs.github.com/en/graphql/reference/objects#usercontentedit (checked 2026-12-12).
+query CommentEdits($id: ID!) {
+  rateLimit { cost remaining resetAt }
+  node(id: $id) {
+    __typename
+    ... on Comment {
+      includesCreatedEdit
+      userContentEdits(first: 20) {
+        totalCount
+        nodes {
+          editedAt
+          editor { __typename login avatarUrl(size: 64) }
+          diff
+          deletedAt
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+# The inline comments of one pull request review after the first page that
+# `pull_timeline.graphql` reads with the review (`comments(first: 20)`), oldest first. The
+# selection matches the timeline's `Review.comments` nodes field for field. Fields per
+# docs.github.com/en/graphql/reference/objects#pullrequestreview and
+# objects#pullrequestreviewcomment.
+query ReviewComments($id: ID!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  node(id: $id) {
+    ... on PullRequestReview {
+      id
+      comments(first: 100, after: $after) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          id
+          author { ...ActorFields }
+          body
+          bodyHTML
+          createdAt
+          path
+          line
+          originalLine
+          startLine
+          originalStartLine
+          diffHunk
+          outdated
+          url
+          replyTo { id }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}

@@ -1,0 +1,7 @@
+# Marks a draft pull request ready for review.
+# docs.github.com/en/graphql/reference/mutations#markpullrequestreadyforreview
+mutation MarkPullReady($id: ID!) {
+  markPullRequestReadyForReview(input: { pullRequestId: $id }) {
+    pullRequest { isDraft }
+  }
+}

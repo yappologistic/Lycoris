@@ -1,0 +1,126 @@
+//! Removing a repository from the list: immediate, files untouched, with an Undo
+//! toast that adds the folder back.
+//!
+//! The toast is the undo feature's ([`crate::undo::post_with_undo`]), so it follows the same
+//! rules as every other undo offer: one at a time, and its Undo works only while it shows.
+//!
+//! "Move to trash…" goes further: after a confirmation it moves the folder itself to the
+//! freedesktop trash (`$XDG_DATA_HOME/Trash`, next to the app's data directory) and then
+//! removes it from the list. There is no Undo toast; the file manager's trash restores it.
+
+use gpui::{App, Window};
+use lycoris_state::NewNotice;
+use lycoris_store::RepoId;
+
+use crate::AppState;
+use crate::operations::dialog::ConfirmDialog;
+
+/// What "Move to trash…" warns about before the folder goes.
+const TRASH_BODY: &str = "The whole folder goes to the trash, uncommitted changes and stashes \
+                          included. You can restore it from the trash.";
+
+/// Removes repository `id` from the list and offers to undo it. The folder is not touched.
+pub(crate) fn remove(id: RepoId, cx: &mut App) {
+    let state = AppState::global(cx);
+    let (workspace, notices) = (state.workspace.clone(), state.notices.clone());
+    let Some((name, path)) = workspace.read(cx).repository(id, cx).map(|model| {
+        let model = model.read(cx);
+        (model.name().clone(), model.path().to_owned())
+    }) else {
+        return;
+    };
+    let removing = workspace.update(cx, |workspace, cx| workspace.remove(id, cx));
+    // Undo adds the folder back; it becomes the active repository again.
+    crate::undo::post_with_undo(
+        NewNotice::info(format!("Removed {name} from the list")),
+        move |_, cx| super::add::add_path(path, cx),
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if let Err(error) = removing.await {
+            notices.update(cx, |notices, cx| {
+                notices.post(
+                    NewNotice::error("Couldn't save the repository list").caused_by(&error),
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}
+
+/// Whether "Move to trash…" can work: the trash sits next to the app's data directory, so
+/// without the user's directories there is none.
+pub(crate) fn can_trash(cx: &App) -> bool {
+    trash_root(cx).is_some()
+}
+
+fn trash_root(cx: &App) -> Option<std::path::PathBuf> {
+    let paths = AppState::global(cx).paths.as_ref()?;
+    Some(paths.data.parent()?.join("Trash"))
+}
+
+/// Asks before moving repository `id`'s folder to the trash.
+pub(crate) fn confirm_trash(id: RepoId, window: &mut Window, cx: &mut App) {
+    let state = AppState::global(cx);
+    let Some(name) = state
+        .workspace
+        .read(cx)
+        .repository(id, cx)
+        .map(|model| model.read(cx).name().clone())
+    else {
+        return;
+    };
+    ConfirmDialog::open(
+        format!("Move {name} to the trash?"),
+        TRASH_BODY,
+        "Move to trash",
+        move |_, cx| trash(id, cx),
+        window,
+        cx,
+    );
+}
+
+/// Moves repository `id`'s folder to the trash, then removes it from the list.
+fn trash(id: RepoId, cx: &mut App) {
+    let state = AppState::global(cx);
+    let (workspace, notices) = (state.workspace.clone(), state.notices.clone());
+    let Some((name, path)) = workspace.read(cx).repository(id, cx).map(|model| {
+        let model = model.read(cx);
+        (model.name().clone(), model.path().to_owned())
+    }) else {
+        return;
+    };
+    let Some(root) = trash_root(cx) else {
+        return;
+    };
+    let now = chrono::Local::now().naive_local();
+    let moving = cx
+        .background_executor()
+        .spawn(async move { lycoris_state::move_to_trash(&path, &root, now) });
+    cx.spawn(async move |cx| {
+        if let Err(error) = moving.await {
+            notices.update(cx, |notices, cx| {
+                notices.post(
+                    NewNotice::error(format!("Couldn't move {name} to the trash"))
+                        .caused_by(&error),
+                    cx,
+                );
+            });
+            return;
+        }
+        let removing = workspace.update(cx, |workspace, cx| workspace.remove(id, cx));
+        notices.update(cx, |notices, cx| {
+            notices.post(NewNotice::info(format!("Moved {name} to the trash")), cx);
+        });
+        if let Err(error) = removing.await {
+            notices.update(cx, |notices, cx| {
+                notices.post(
+                    NewNotice::error("Couldn't save the repository list").caused_by(&error),
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}

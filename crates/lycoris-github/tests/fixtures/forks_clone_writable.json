@@ -1,0 +1,49 @@
+{
+  "description": "Cloning octo-org/tools as an account that may push to it (FORK-03): the one repository read, whose `permissions.push` is true. Nothing else is asked.",
+  "source": "`repos/get` (https://docs.github.com/rest/repos/repos#get-a-repository), with the `permissions` object of an authenticated read as in `forks_create.json` (GitHub's REST reference for API version 2026-03-10, read 2026-12-06); not read again for this fixture. The response is cut to the fields the client reads, names adapted.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/tools"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 13 Dec 2026 00:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797125400",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"writable\""
+        },
+        "body": {
+          "id": 1296300,
+          "node_id": "R_kgDOFAKE1296300",
+          "name": "tools",
+          "full_name": "octo-org/tools",
+          "owner": {
+            "login": "octo-org",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": false,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/octo-org/tools",
+          "clone_url": "https://github.com/octo-org/tools.git",
+          "ssh_url": "git@github.com:octo-org/tools.git",
+          "permissions": {
+            "admin": false,
+            "maintain": false,
+            "push": true,
+            "triage": true,
+            "pull": true
+          }
+        }
+      }
+    }
+  ]
+}

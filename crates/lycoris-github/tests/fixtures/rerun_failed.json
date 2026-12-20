@@ -1,0 +1,24 @@
+{
+  "description": "POST …/actions/runs/30433642/rerun-failed-jobs: 201.",
+  "source": "Written from the response example of `actions/re-run-workflow-failed-jobs` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04); write calls are never made against GitHub to record fixtures (an empty object).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/rerun-failed-jobs"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {}
+      }
+    }
+  ]
+}

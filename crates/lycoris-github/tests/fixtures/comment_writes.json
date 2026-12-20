@@ -1,0 +1,148 @@
+{
+  "description": "Posting and editing a comment on #1347, then adding a reaction to the description and removing one from a comment.",
+  "source": "Written from the response examples of docs.github.com/en/rest/issues/comments (create, update; API version 2026-03-10) and the GraphQL mutations addReaction and removeReaction (docs.github.com/en/graphql/reference/mutations; validated against GitHub with a nonexistent id on 2026-12-04). Write calls are never made against GitHub to record fixtures; bodies trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347/comments",
+        "body": {
+          "body": "Ship it"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 1000099,
+          "node_id": "IC_kwDOAAABmc001099",
+          "body": "Ship it",
+          "user": {
+            "login": "octocat",
+            "id": 1,
+            "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            "type": "User"
+          },
+          "created_at": "2026-12-04T10:00:00Z",
+          "updated_at": "2026-12-04T10:00:00Z",
+          "html_url": "https://github.com/octocat/Hello-World/pull/1347#issuecomment-1000099",
+          "author_association": "OWNER",
+          "reactions": {
+            "total_count": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octocat/Hello-World/issues/comments/1000099",
+        "body": {
+          "body": "Ship it, please"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 1000099,
+          "node_id": "IC_kwDOAAABmc001099",
+          "body": "Ship it, please",
+          "user": {
+            "login": "octocat",
+            "id": 1,
+            "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            "type": "User"
+          },
+          "created_at": "2026-12-04T10:00:00Z",
+          "updated_at": "2026-12-04T10:00:00Z",
+          "html_url": "https://github.com/octocat/Hello-World/pull/1347#issuecomment-1000099",
+          "author_association": "OWNER",
+          "reactions": {
+            "total_count": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "AddReaction",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01",
+            "content": "HOORAY"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "addReaction": {
+              "subject": {
+                "id": "PR_kwDOAAABmc5xyz01"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RemoveReaction",
+          "variables": {
+            "id": "IC_kwDOAAABmc000001",
+            "content": "THUMBS_UP"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "removeReaction": {
+              "subject": {
+                "id": "IC_kwDOAAABmc000001"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

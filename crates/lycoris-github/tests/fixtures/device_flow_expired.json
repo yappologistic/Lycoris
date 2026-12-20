@@ -1,0 +1,51 @@
+{
+  "description": "Device flow whose codes expire before the user finishes.",
+  "source": "Written from GitHub's \"Authorizing OAuth apps\" page, device flow section (github/docs `content/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps.md`, 2026-12-04): its example codes and error codes; the token values are fake.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://github.com/login/device/code",
+        "form": {
+          "client_id": "Iv1.0123456789abcdef",
+          "scope": "repo read:org workflow user:email offline_access"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT"
+        },
+        "body": {
+          "device_code": "3584d83530557fdd1f46af8289938c8ef79f9dc5",
+          "user_code": "WDJB-MJHT",
+          "verification_uri": "https://github.com/login/device",
+          "expires_in": 900,
+          "interval": 5
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://github.com/login/oauth/access_token",
+        "form": {
+          "client_id": "Iv1.0123456789abcdef",
+          "device_code": "3584d83530557fdd1f46af8289938c8ef79f9dc5",
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT"
+        },
+        "body": {
+          "error": "expired_token",
+          "error_description": "The device_code has expired.",
+          "error_uri": "https://docs.github.com/developers/apps/authorizing-oauth-apps#error-codes-for-the-device-flow"
+        }
+      }
+    }
+  ]
+}

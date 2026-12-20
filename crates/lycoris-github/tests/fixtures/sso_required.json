@@ -1,0 +1,29 @@
+{
+  "description": "GET /repos/octo-org/private refused because the organisation enforces SAML SSO and the token is not authorised: 403 with X-GitHub-SSO.",
+  "source": "Written from GitHub's \"Authenticating to the REST API\" page (the X-GitHub-SSO header format); recording it needs an SSO organisation.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/private"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "x-github-sso": "required; url=https://github.com/orgs/octo-org/sso?authorization_request=A0B1C2D3E4F5"
+        },
+        "body": {
+          "message": "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.",
+          "documentation_url": "https://docs.github.com/articles/authenticating-to-a-github-organization-with-saml-single-sign-on/",
+          "status": "403"
+        }
+      }
+    }
+  ]
+}

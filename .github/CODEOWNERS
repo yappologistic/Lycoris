@@ -1,0 +1,16 @@
+# Every change is reviewed by the maintainer.
+*                         @yappologistic
+
+# Legal and contribution rules.
+/LICENSE                  @yappologistic
+/CLA.md                   @yappologistic
+/AGENTS.md                @yappologistic
+/CONTRIBUTING.md          @yappologistic
+/.github/                 @yappologistic
+
+# Build tooling and vendored code.
+/xtask/                   @yappologistic
+/vendor/                  @yappologistic
+
+# Authentication and network.
+/crates/lycoris-github/   @yappologistic

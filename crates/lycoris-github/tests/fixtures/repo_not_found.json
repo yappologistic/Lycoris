@@ -1,0 +1,30 @@
+{
+  "description": "GET /repos/zed-industries/tree-sitter, a repository that does not exist: 404.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/zed-industries/tree-sitter"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:27:45 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4997",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "3"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/repos/repos#get-a-repository",
+          "status": "404"
+        }
+      }
+    }
+  ]
+}

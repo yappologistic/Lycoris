@@ -1,0 +1,183 @@
+{
+  "description": "TemplateRepositories for ada, who has two organizations (one where she cannot create repositories): a first page with two templates among other repositories and a null node, then the last page with one more template.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape of the vendored schema (`src/graphql/schema.docs.graphql`: `User.repositories`, `User.organizations`, `Organization.viewerCanCreateRepositories`, `Repository.isTemplate`, `PageInfo`) and of https://docs.github.com/en/graphql/reference/objects#repository, API version 2026-03-10, read 2026-12-12. The rate-limit headers have the shape `saved_replies.json` uses.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "TemplateRepositories",
+          "variables": {
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4969",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "31"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4969,
+              "resetAt": "2026-12-12T23:00:00Z"
+            },
+            "viewer": {
+              "id": "U_kgDOAAAAAQ",
+              "login": "ada",
+              "organizations": {
+                "nodes": [
+                  {
+                    "id": "O_kgDOAAAAAg",
+                    "login": "widgets-inc",
+                    "viewerCanCreateRepositories": true
+                  },
+                  null,
+                  {
+                    "id": "O_kgDOAAAAAw",
+                    "login": "read-only-org",
+                    "viewerCanCreateRepositories": false
+                  }
+                ]
+              },
+              "repositories": {
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "Y3Vyc29yOnYyOpHOAAAABA=="
+                },
+                "nodes": [
+                  {
+                    "id": "R_kgDOAAAAA1",
+                    "name": "scratch",
+                    "isTemplate": false,
+                    "isPrivate": false,
+                    "description": null,
+                    "owner": {
+                      "login": "ada"
+                    }
+                  },
+                  {
+                    "id": "R_kgDOAAAAA2",
+                    "name": "service-template",
+                    "isTemplate": true,
+                    "isPrivate": true,
+                    "description": "Starting point for a new service",
+                    "owner": {
+                      "login": "widgets-inc"
+                    }
+                  },
+                  null,
+                  {
+                    "id": "R_kgDOAAAAA3",
+                    "name": "dotfiles",
+                    "isTemplate": false,
+                    "isPrivate": true,
+                    "description": null,
+                    "owner": {
+                      "login": "ada"
+                    }
+                  },
+                  {
+                    "id": "R_kgDOAAAAA4",
+                    "name": "paper-template",
+                    "isTemplate": true,
+                    "isPrivate": false,
+                    "description": "  ",
+                    "owner": {
+                      "login": "ada"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "TemplateRepositories",
+          "variables": {
+            "after": "Y3Vyc29yOnYyOpHOAAAABA=="
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4968",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "32"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4968,
+              "resetAt": "2026-12-12T23:00:00Z"
+            },
+            "viewer": {
+              "id": "U_kgDOAAAAAQ",
+              "login": "ada",
+              "organizations": {
+                "nodes": [
+                  {
+                    "id": "O_kgDOAAAAAg",
+                    "login": "widgets-inc",
+                    "viewerCanCreateRepositories": true
+                  },
+                  null,
+                  {
+                    "id": "O_kgDOAAAAAw",
+                    "login": "read-only-org",
+                    "viewerCanCreateRepositories": false
+                  }
+                ]
+              },
+              "repositories": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "Y3Vyc29yOnYyOpHOAAAABg=="
+                },
+                "nodes": [
+                  {
+                    "id": "R_kgDOAAAAA5",
+                    "name": "old-notes",
+                    "isTemplate": false,
+                    "isPrivate": false,
+                    "description": null,
+                    "owner": {
+                      "login": "ada"
+                    }
+                  },
+                  {
+                    "id": "R_kgDOAAAAA6",
+                    "name": "cli-template",
+                    "isTemplate": true,
+                    "isPrivate": false,
+                    "description": "A command-line tool with tests and releases",
+                    "owner": {
+                      "login": "grace"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "description": "Ada's verified and unverified emails, her GPG key (with a subkey) and her SSH signing key. Addresses are spelt with `{at}` for `@` (fixtures hold no email addresses); tests put the `@` back when loading.",
+  "source": "Response shapes from 'List email addresses for the authenticated user' (fields email, primary, verified, visibility), 'List GPG keys for a user' (GPG Key objects: id, name, primary_key_id, key_id, public_key, emails, subkeys, can_sign, can_encrypt_comms, can_encrypt_storage, can_certify, created_at, expires_at, revoked, raw_key) and 'List SSH signing keys for a user' (key, id, title, created_at) in GitHub's REST reference for API version 2026-03-10 (https://docs.github.com/rest/users/emails, https://docs.github.com/rest/users/gpg-keys, https://docs.github.com/rest/users/ssh-signing-keys, read 2026-12-12). The pages give schemas, not examples: values written by hand after them. The 404 is GitHub's usual error object.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user/emails?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "email": "ada{at}example.com",
+            "primary": true,
+            "verified": true,
+            "visibility": "private"
+          },
+          {
+            "email": "ada{at}work.example",
+            "primary": false,
+            "verified": false,
+            "visibility": null
+          },
+          {
+            "email": "1+ada{at}users.noreply.github.com",
+            "primary": false,
+            "verified": true,
+            "visibility": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/users/ada/gpg_keys?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "id": 3,
+            "name": "laptop",
+            "primary_key_id": null,
+            "key_id": "3262EFF25BA0D270",
+            "public_key": "xsBNBFayYZ...",
+            "emails": [
+              {
+                "email": "ada{at}example.com",
+                "verified": true
+              }
+            ],
+            "subkeys": [
+              {
+                "id": 4,
+                "primary_key_id": 3,
+                "key_id": "4A595D4C72EE49C7",
+                "public_key": "zsBNBFayYZ...",
+                "emails": [],
+                "subkeys": [],
+                "can_sign": true,
+                "can_encrypt_comms": true,
+                "can_encrypt_storage": true,
+                "can_certify": false,
+                "created_at": "2026-01-02T03:04:05Z",
+                "expires_at": null,
+                "raw_key": null,
+                "revoked": false
+              }
+            ],
+            "can_sign": true,
+            "can_encrypt_comms": false,
+            "can_encrypt_storage": false,
+            "can_certify": true,
+            "created_at": "2026-01-02T03:04:05Z",
+            "expires_at": null,
+            "revoked": false,
+            "raw_key": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n...\n-----END PGP PUBLIC KEY BLOCK-----"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/users/ada/ssh_signing_keys?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797080000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGnVL1tuWCX1u8DIFIMEm3Y6aR4cHG6pRNGkSlEKcF0C",
+            "id": 2,
+            "title": "laptop",
+            "created_at": "2026-01-02T03:04:05Z"
+          }
+        ]
+      }
+    }
+  ]
+}

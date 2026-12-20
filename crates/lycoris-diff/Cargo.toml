@@ -1,0 +1,25 @@
+[package]
+name = "lycoris-diff"
+description = "Unified diff model: parse, hunks, line selection to patch, intraline diff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bstr.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+expect-test.workspace = true
+lycoris-testkit.workspace = true
+proptest.workspace = true
+
+# Criterion micro benchmark: `cargo bench --profile profiling -p lycoris-diff --bench diff`.
+[[bench]]
+name = "diff"
+harness = false
+
+[lints]
+workspace = true

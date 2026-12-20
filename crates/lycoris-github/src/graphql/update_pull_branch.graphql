@@ -1,0 +1,10 @@
+# Brings the head branch up to date with the base, by a merge commit or a rebase, unless the
+# head moved past expectedHeadOid.
+# docs.github.com/en/graphql/reference/mutations#updatepullrequestbranch
+mutation UpdatePullBranch($id: ID!, $head: GitObjectID!, $method: PullRequestBranchUpdateMethod!) {
+  updatePullRequestBranch(
+    input: { pullRequestId: $id, expectedHeadOid: $head, updateMethod: $method }
+  ) {
+    pullRequest { headRefOid }
+  }
+}

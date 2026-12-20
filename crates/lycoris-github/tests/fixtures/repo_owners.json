@@ -1,0 +1,150 @@
+{
+  "description": "GET /user, then GET /user/memberships/orgs?state=active over two pages: the accounts a repository can be published under.",
+  "source": "The GET /user exchange is the one of `viewer.json`. Written from the response examples of `orgs/list-memberships-for-authenticated-user` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04); write calls are never made against GitHub to record fixtures, and organisation memberships would be personal data; link templates removed, nested objects trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:28:05 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4998",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "2"
+        },
+        "body": {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "MDQ6VXNlcjU4MzIzMQ==",
+          "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/octocat",
+          "html_url": "https://github.com/octocat",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false,
+          "name": "The Octocat",
+          "company": "@github",
+          "blog": "https://github.blog",
+          "location": "San Francisco",
+          "email": null,
+          "hireable": null,
+          "bio": null,
+          "twitter_username": null,
+          "public_repos": 8,
+          "public_gists": 8,
+          "followers": 25501,
+          "following": 9,
+          "created_at": "2011-01-25T18:44:36Z",
+          "updated_at": "2026-11-22T12:47:20Z",
+          "private_gists": 0,
+          "total_private_repos": 0,
+          "owned_private_repos": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user/memberships/orgs?state=active&per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "link": "<https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=2>; rel=\"next\", <https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=2>; rel=\"last\""
+        },
+        "body": [
+          {
+            "url": "https://api.github.com/orgs/octo-org/memberships/octocat",
+            "state": "active",
+            "role": "admin",
+            "organization_url": "https://api.github.com/orgs/octo-org",
+            "organization": {
+              "login": "octo-org",
+              "id": 6811672,
+              "node_id": "MDEyOk9yZ2FuaXphdGlvbjE=",
+              "url": "https://api.github.com/orgs/octo-org",
+              "avatar_url": "https://avatars.githubusercontent.com/u/6811672?v=4",
+              "description": "A great organization"
+            },
+            "user": {
+              "login": "octocat",
+              "id": 583231,
+              "type": "User"
+            }
+          },
+          {
+            "url": "https://api.github.com/orgs/Github/memberships/octocat",
+            "state": "active",
+            "role": "member",
+            "organization_url": "https://api.github.com/orgs/Github",
+            "organization": {
+              "login": "Github",
+              "id": 9919,
+              "node_id": "MDEyOk9yZ2FuaXphdGlvbjE=",
+              "url": "https://api.github.com/orgs/Github",
+              "avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4",
+              "description": "A great organization"
+            },
+            "user": {
+              "login": "octocat",
+              "id": 583231,
+              "type": "User"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=2"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "link": "<https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=1>; rel=\"prev\", <https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=1>; rel=\"first\""
+        },
+        "body": [
+          {
+            "url": "https://api.github.com/orgs/acme-tools/memberships/octocat",
+            "state": "active",
+            "role": "member",
+            "organization_url": "https://api.github.com/orgs/acme-tools",
+            "organization": {
+              "login": "acme-tools",
+              "id": 1234567,
+              "node_id": "MDEyOk9yZ2FuaXphdGlvbjE=",
+              "url": "https://api.github.com/orgs/acme-tools",
+              "avatar_url": "https://avatars.githubusercontent.com/u/1234567?v=4",
+              "description": "A great organization"
+            },
+            "user": {
+              "login": "octocat",
+              "id": 583231,
+              "type": "User"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

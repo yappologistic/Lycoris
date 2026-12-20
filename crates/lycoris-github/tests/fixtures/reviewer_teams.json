@@ -1,0 +1,106 @@
+{
+  "description": "Team reviewers (PR-19): the teams with access to octocat/Hello-World (Core, Docs Writers), a repository owned by a person (ada/widgets: 404, no teams), and asking Core to review #1347. Shapes per docs.github.com/en/rest/repos/repos#list-repository-teams and /en/rest/pulls/review-requests#request-reviewers-for-a-pull-request (API 2026-03-10).",
+  "source": "https://docs.github.com/en/rest/repos/repos#list-repository-teams",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/teams?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "20",
+          "etag": "W/\"teams1\""
+        },
+        "body": [
+          {
+            "id": 2,
+            "node_id": "T_kwDOAAABmc4AAAAB",
+            "name": "Core",
+            "slug": "core",
+            "description": "The core maintainers",
+            "privacy": "closed",
+            "permission": "push",
+            "url": "https://api.github.com/teams/2",
+            "html_url": "https://github.com/orgs/octocat/teams/core",
+            "parent": null
+          },
+          {
+            "id": 3,
+            "node_id": "T_kwDOAAABmc4AAAAC",
+            "name": "Docs Writers",
+            "slug": "docs-writers",
+            "description": null,
+            "privacy": "closed",
+            "permission": "pull",
+            "url": "https://api.github.com/teams/3",
+            "html_url": "https://github.com/orgs/octocat/teams/docs-writers",
+            "parent": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/ada/widgets/teams?per_page=100"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/repos/repos#list-repository-teams",
+          "status": "404"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers",
+        "body": {
+          "team_reviewers": [
+            "core"
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "number": 1347,
+          "state": "open",
+          "requested_reviewers": [],
+          "requested_teams": [
+            {
+              "id": 2,
+              "slug": "core",
+              "name": "Core"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

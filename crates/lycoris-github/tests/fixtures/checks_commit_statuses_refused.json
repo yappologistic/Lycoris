@@ -1,0 +1,28 @@
+{
+  "description": "GET …/commits/{ref}/status answered 403 for a token that may read the checks but not the statuses (a fine-grained token without the commit statuses permission). Played once: the client must not ask again.",
+  "source": "Hand-made: the request of checks_commit_statuses.json with GitHub's documented 403 body for a fine-grained token missing a permission.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/kubernetes/kubernetes/commits/78ce3f3899029783c7dc060f7a6d81f9b9ce0931/status?per_page=100"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:41 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4967",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "33"
+        },
+        "body": {
+          "message": "Resource not accessible by personal access token",
+          "documentation_url": "https://docs.github.com/rest/commits/statuses#get-the-combined-status-for-a-specific-reference",
+          "status": "403"
+        }
+      }
+    }
+  ]
+}

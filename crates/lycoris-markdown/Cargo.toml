@@ -1,0 +1,24 @@
+[package]
+name = "lycoris-markdown"
+description = "GitHub-flavoured Markdown to a UI-agnostic render tree"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+comrak.workspace = true
+ratex-font.workspace = true
+ratex-katex-fonts.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-types.workspace = true
+ttf-parser.workspace = true
+
+[dev-dependencies]
+expect-test.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

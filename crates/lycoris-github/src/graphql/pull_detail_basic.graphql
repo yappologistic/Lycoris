@@ -1,0 +1,122 @@
+# PullDetail for a GitHub Enterprise Server whose schema refuses it (older_servers.rs): the
+# same query without `viewerCanAssign`, which PullRequest has only from 3.23 on. Accepted by
+# 3.17 and later (checked against the published 3.17 schema). The decoder then lets assigning
+# follow `viewerCanLabel`. Keep the rest identical to pull_detail.graphql; a test compares.
+query PullDetailBasic($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    autoMergeAllowed
+    deleteBranchOnMerge
+    viewerDefaultMergeMethod
+    viewerPermission
+    pullRequest(number: $number) {
+      id
+      number
+      title
+      body
+      bodyHTML
+      url
+      state
+      isDraft
+      locked
+      activeLockReason
+      author { __typename login avatarUrl(size: 64) }
+      authorAssociation
+      createdAt
+      updatedAt
+      lastEditedAt
+      closedAt
+      mergedAt
+      mergedBy { login }
+      baseRefName
+      baseRefOid
+      headRefName
+      headRefOid
+      headRepository { name owner { login } }
+      headRepositoryOwner { login }
+      isCrossRepository
+      maintainerCanModify
+      reviewDecision
+      additions
+      deletions
+      changedFiles
+      commits { totalCount }
+      totalCommentsCount
+      statusCheckRollup { state }
+      labels(first: 100) { nodes { name color description } }
+      assignees(first: 20) { nodes { login avatarUrl(size: 64) } }
+      reviewRequests(first: 20) {
+        nodes {
+          asCodeOwner
+          requestedReviewer {
+            __typename
+            ... on Actor { login avatarUrl(size: 64) }
+            ... on Team { slug name }
+          }
+        }
+      }
+      suggestedReviewers {
+        isAuthor
+        isCommenter
+        reviewer { login avatarUrl(size: 64) }
+      }
+      latestReviews(first: 20) {
+        nodes { state authorAssociation author { __typename login avatarUrl(size: 64) } }
+      }
+      milestone { number title dueOn }
+      closingIssuesReferences(first: 10) {
+        nodes { number title url state repository { nameWithOwner } }
+      }
+      viewerSubscription
+      viewerCanUpdate
+      viewerCanReact
+      viewerCanClose
+      viewerCanReopen
+      viewerCanLabel
+      viewerCanSubscribe
+      viewerDidAuthor
+      reactionGroups {
+        content
+        viewerHasReacted
+        reactors { totalCount }
+      }
+      mergeStateStatus
+      mergeable
+      isMergeQueueEnabled
+      canBeRebased
+      headRef { id }
+      autoMergeRequest { mergeMethod enabledAt enabledBy { login } }
+      mergeQueueEntry { position state estimatedTimeToMerge }
+      viewerCanEnableAutoMerge
+      viewerCanDisableAutoMerge
+      viewerCanMergeAsAdmin
+      viewerCanUpdateBranch
+      viewerCanDeleteHeadRef
+      mergeHeadline: viewerMergeHeadlineText(mergeType: MERGE)
+      mergeBody: viewerMergeBodyText(mergeType: MERGE)
+      squashHeadline: viewerMergeHeadlineText(mergeType: SQUASH)
+      squashBody: viewerMergeBodyText(mergeType: SQUASH)
+      headDeployments: commits(last: 1) {
+        nodes {
+          commit {
+            deployments(last: 20, orderBy: { field: CREATED_AT, direction: ASC }) {
+              nodes { environment createdAt latestStatus { state environmentUrl } }
+            }
+          }
+        }
+      }
+      mergeChecks: statusCheckRollup {
+        contexts(first: 100) {
+          nodes {
+            __typename
+            ... on CheckRun { status conclusion isRequired(pullRequestNumber: $number) }
+            ... on StatusContext { state isRequired(pullRequestNumber: $number) }
+          }
+        }
+      }
+    }
+  }
+}

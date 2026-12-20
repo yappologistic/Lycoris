@@ -1,0 +1,7 @@
+# Marks a pull request's file as viewed by the viewer; REST has no equivalent.
+# docs.github.com/en/graphql/reference/mutations#markfileasviewed
+mutation MarkFileAsViewed($pullRequestId: ID!, $path: String!) {
+  markFileAsViewed(input: { pullRequestId: $pullRequestId, path: $path }) {
+    clientMutationId
+  }
+}

@@ -1,0 +1,7 @@
+# Marks a resolved review thread unresolved again; REST has no equivalent.
+# docs.github.com/en/graphql/reference/mutations#unresolvereviewthread
+mutation UnresolveReviewThread($id: ID!) {
+  unresolveReviewThread(input: { threadId: $id }) {
+    thread { id isResolved }
+  }
+}

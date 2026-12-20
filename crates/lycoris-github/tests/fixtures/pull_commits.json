@@ -1,0 +1,89 @@
+{
+  "description": "PullCommits of octocat/Hello-World#1347: two commits, one without a GitHub author or checks.",
+  "source": "Written for these tests from the GraphQL reference (docs.github.com/en/graphql/reference/objects#pullrequest, unions#pullrequesttimelineitems) using the committed `src/graphql/pull_commits.graphql`; the shape was checked against a live read-only response on 2026-12-04. Names, ids and texts are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullCommits",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347,
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "commits": {
+                  "totalCount": 2,
+                  "pageInfo": {
+                    "endCursor": "Mg",
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "7638417db6d59f3c431d3e1f261cc637155684cd",
+                        "messageHeadline": "Cap retry-after at 15 minutes",
+                        "committedDate": "2026-12-01T12:30:00Z",
+                        "author": {
+                          "name": "Mona Lisa",
+                          "user": {
+                            "login": "monalisa",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                          }
+                        },
+                        "statusCheckRollup": {
+                          "state": "FAILURE"
+                        },
+                        "additions": 12,
+                        "deletions": 4,
+                        "changedFilesIfAvailable": 2
+                      }
+                    },
+                    {
+                      "commit": {
+                        "oid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                        "messageHeadline": "Show the wait in the status bar",
+                        "committedDate": "2026-12-01T12:40:00Z",
+                        "author": {
+                          "name": "Someone Without An Account",
+                          "user": null
+                        },
+                        "statusCheckRollup": null,
+                        "additions": 2,
+                        "deletions": 2,
+                        "changedFilesIfAvailable": 1
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

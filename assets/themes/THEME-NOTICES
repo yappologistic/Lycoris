@@ -1,0 +1,151 @@
+Colour theme notices for Lycoris
+================================
+
+Settings offers colour themes adapted from the editor themes listed below. Their colour
+values were copied from each project's published source and mapped onto Lycoris's own
+colour tokens; where a colour fell below Lycoris's contrast floors it was adjusted. The
+theme names are used only to say which theme each adaptation follows; no project endorses
+Lycoris. Every source is under the MIT license, whose text follows the list.
+
+
+GitHub Dark, GitHub Dark Dimmed, GitHub Light
+  Source: https://github.com/primer/github-vscode-theme (with @primer/primitives 7.10.0)
+  License: MIT
+  Copyright (c) 2020 Primer
+
+One Dark
+  Source: https://github.com/Binaryify/OneDark-Pro
+  License: MIT
+  Copyright (c) 2013-2022 Binaryify
+
+One Light
+  Source: https://github.com/zed-industries/zed/tree/main/assets/themes/one
+  License: MIT
+  Copyright (c) 2014 GitHub Inc.
+
+Dracula
+  Source: https://github.com/dracula/visual-studio-code
+  License: MIT
+  Copyright (c) 2016 Dracula Theme
+
+Tokyo Night, Tokyo Night Light
+  Source: https://github.com/tokyo-night/tokyo-night-vscode-theme
+  License: MIT
+  Copyright (c) 2018-present Enkia
+
+Catppuccin Mocha, Catppuccin Latte
+  Source: https://github.com/catppuccin/palette
+  License: MIT
+  Copyright (c) 2021 Catppuccin
+
+Gruvbox Dark, Gruvbox Light
+  Source: https://github.com/morhetz/gruvbox (palette; MIT/X11 per its README, by Pavel
+          Pertsev) and https://github.com/jdinhify/vscode-theme-gruvbox (scope mapping)
+  License: MIT
+  Copyright (c) Pavel Pertsev
+  Copyright (c) 2017 JD
+
+Solarized Dark, Solarized Light
+  Source: https://github.com/altercation/solarized (palette) and
+          https://github.com/microsoft/vscode/tree/main/extensions/theme-solarized-dark
+          and .../theme-solarized-light (scope mapping)
+  License: MIT
+  Copyright (c) 2011 Ethan Schoonover
+  Copyright (c) 2015 - present Microsoft Corporation
+
+Ayu Mirage, Ayu Light
+  Source: https://github.com/zed-industries/zed/tree/main/assets/themes/ayu (the resolved
+          form of https://github.com/ayu-theme/ayu-colors)
+  License: MIT
+  Copyright (c) 2016 Ike Ku
+
+Night Owl, Light Owl
+  Source: https://github.com/sdras/night-owl-vscode-theme
+  License: MIT
+  Copyright (c) 2018 Sarah Drasner
+
+Rosé Pine, Rosé Pine Dawn
+  Source: https://github.com/rose-pine/palette (palette) and
+          https://github.com/rose-pine/vscode (role mapping)
+  License: MIT
+  Copyright (c) mvllow
+  Copyright (c) 2021 Rosé Pine
+
+Kanagawa Wave, Kanagawa Lotus
+  Source: https://github.com/rebelot/kanagawa.nvim
+  License: MIT
+  Copyright (c) 2021 Tommaso Laurenzi
+
+Everforest Dark, Everforest Light
+  Source: https://github.com/sainnhe/everforest
+  License: MIT
+  Copyright (c) 2019 sainnhe
+
+Flexoki Dark, Flexoki Light
+  Source: https://github.com/kepano/flexoki
+  License: MIT
+  Copyright (c) 2023 Steph Ango
+
+Tomorrow Night, Tomorrow
+  Source: https://github.com/chriskempson/tomorrow-theme
+  License: MIT
+  Copyright (C) 2011 Chris Kempson
+
+Vitesse Dark, Vitesse Light
+  Source: https://github.com/antfu/vscode-theme-vitesse
+  License: MIT
+  Copyright (c) 2020 Primer
+  Copyright (c) 2021 Anthony Fu
+
+Iceberg Dark, Iceberg Light
+  Source: https://github.com/cocopon/vscode-iceberg-theme (the official port of
+          https://github.com/cocopon/iceberg.vim)
+  License: MIT
+  Copyright (c) 2014 cocopon
+
+Nightfox, Dayfox
+  Source: https://github.com/EdenEast/nightfox.nvim
+  License: MIT
+  Copyright (c) 2021 James Simpson
+
+Horizon Dark, Horizon Bright
+  Source: https://github.com/jolaleye/horizon-theme-vscode
+  License: MIT
+  Copyright (c) 2018 Jonathan Olaleye
+
+Nord, Nord Light
+  Source: https://github.com/nordtheme/visual-studio-code (theme) and
+          https://github.com/nordtheme/nord (palette and its usage notes; Nord Light
+          applies them to a bright background and is not a Nord project)
+  License: MIT
+  Copyright (c) 2016-present Sven Greb
+
+Alabaster
+  Source: https://github.com/tonsky/vscode-theme-alabaster
+  License: MIT
+  Copyright (c) 2017 Nikita Prokopov
+
+PaperColor Light
+  Source: https://github.com/NLKNguyen/papercolor-theme
+  License: MIT
+  Copyright (c) 2015-2020 Nikyle Nguyen
+
+
+The MIT License
+---------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

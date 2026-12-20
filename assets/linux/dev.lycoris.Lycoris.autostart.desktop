@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Lycoris
+GenericName=Git Client
+Comment=Start Lycoris in the background so inbox notifications arrive
+Exec=lycoris --background
+TryExec=lycoris
+Icon=dev.lycoris.Lycoris
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

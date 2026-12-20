@@ -1,0 +1,179 @@
+{
+  "description": "HovercardItem for a pull request, an issue closed as not planned and a number that does not exist, then HovercardUser for a user with a profile and for a login that is not a user.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/objects#repository (issueOrPullRequest), https://docs.github.com/en/graphql/reference/unions#issueorpullrequest, https://docs.github.com/en/graphql/reference/objects#issue, https://docs.github.com/en/graphql/reference/objects#pullrequest and https://docs.github.com/en/graphql/reference/objects#user (name, company, avatarUrl), API version 2026-03-10, read 2026-12-05. The NOT_FOUND errors have the shape `graphql_not_found.json` records (`type`, `path`, `locations`, `message`).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "HovercardItem",
+          "variables": { "owner": "octo-org", "name": "hello-world", "number": 77 }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4990, "resetAt": "2026-12-05T23:00:00Z" },
+            "repository": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "number": 77,
+                "title": "Read the remote HEAD before fetching",
+                "pullState": "OPEN",
+                "isDraft": true,
+                "author": {
+                  "__typename": "User",
+                  "login": "mona",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "HovercardItem",
+          "variables": { "owner": "octo-org", "name": "hello-world", "number": 198 }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "11"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4989, "resetAt": "2026-12-05T23:00:00Z" },
+            "repository": {
+              "issueOrPullRequest": {
+                "__typename": "Issue",
+                "number": 198,
+                "title": "Crash when the remote has no HEAD",
+                "issueState": "CLOSED",
+                "stateReason": "NOT_PLANNED",
+                "author": null
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "HovercardItem",
+          "variables": { "owner": "octo-org", "name": "hello-world", "number": 999999 }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "12"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4988, "resetAt": "2026-12-05T23:00:00Z" },
+            "repository": { "issueOrPullRequest": null }
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": ["repository", "issueOrPullRequest"],
+              "locations": [{ "line": 7, "column": 5 }],
+              "message": "Could not resolve to an issue or pull request with the number of 999999."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "HovercardUser",
+          "variables": { "login": "mona" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4987",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "13"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4987, "resetAt": "2026-12-05T23:00:00Z" },
+            "user": {
+              "login": "mona",
+              "name": "Mona Lisa",
+              "company": " @octo-org ",
+              "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "HovercardUser",
+          "variables": { "login": "octo-org" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4986",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "14"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4986, "resetAt": "2026-12-05T23:00:00Z" },
+            "user": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": ["user"],
+              "locations": [{ "line": 5, "column": 3 }],
+              "message": "Could not resolve to a User with the login of 'octo-org'."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

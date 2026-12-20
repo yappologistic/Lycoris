@@ -1,0 +1,146 @@
+//! Shallow clones: fetching more of a history that was cloned with a depth
+//! ([`Repository::deepen`], [`Repository::unshallow`]).
+//!
+//! A shallow clone's history ends at commits whose parents were never downloaded
+//! ([`crate::LogWalk::is_shallow`]); History shows them as the end and offers to fetch more.
+//! Both reads here are network operations: `git fetch --deepen=<n> <remote>` and `git fetch
+//! --unshallow <remote>`, with `--progress`, in the network environment the caller built
+//! (credentials, askpass), like every fetch. Nothing the user has is rewritten: the refs
+//! stay where they are and only older commits arrive, so there is no oplog entry.
+//!
+//! # Threading
+//!
+//! Blocking; run as a network job. Setting the [`Interrupt`] stops git (the whole process
+//! group) and returns [`GitError::Cancelled`]; what was downloaded before that is kept by
+//! git or not as for any interrupted fetch.
+
+use bstr::BString;
+
+use crate::{GitEnv, GitError, Interrupt, Oid, Progress, Repository};
+
+/// What a history walk depends on besides `HEAD`, the branches and the tags: where a shallow
+/// clone's history is cut (`shallow`), the old graft file (`info/grafts`) and the
+/// replacement refs (`refs/replace/`, `git replace`). A fetch that deepens a shallow clone
+/// changes the first and moves no ref; a replacement rewrites the history and moves no
+/// branch. Compared, not shown: equal means the history read before is still the history.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryBasis {
+    shallow: Vec<u8>,
+    grafts: Vec<u8>,
+    replacements: Vec<(BString, Oid)>,
+}
+
+/// How fetching more history ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeepenOutcome {
+    /// More commits arrived (or none: the remote had no more within the asked depth) and the
+    /// clone is still shallow.
+    StillShallow,
+    /// The clone now has its whole history.
+    Complete,
+}
+
+impl Repository {
+    /// Reads the [`HistoryBasis`]: two small files in the common git dir (a file that is not
+    /// there reads as empty) and the `refs/replace/` refs. Blocks.
+    pub fn history_basis(&self) -> Result<HistoryBasis, GitError> {
+        let common = &self.layout().common_dir;
+        let read = |relative: &str| {
+            let path = common.join(relative);
+            match std::fs::read(&path) {
+                Ok(bytes) => Ok(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(source) => Err(GitError::Io {
+                    command: format!("read {}", path.display()),
+                    source,
+                }),
+            }
+        };
+        let repo = self.gix();
+        let platform = repo
+            .references()
+            .map_err(|error| GitError::gix("cannot list refs", error))?;
+        let mut replacements = Vec::new();
+        for reference in platform
+            .prefixed("refs/replace/")
+            .map_err(|error| GitError::gix("cannot list replacement refs", error))?
+        {
+            // A ref that cannot be read is left out, as git leaves it out of the walk.
+            let Ok(reference) = reference else {
+                continue;
+            };
+            if let Some(id) = reference.target().try_id() {
+                replacements.push((
+                    reference.name().as_bstr().to_owned(),
+                    Oid::from(id.to_owned()),
+                ));
+            }
+        }
+        Ok(HistoryBasis {
+            shallow: read("shallow")?,
+            grafts: read("info/grafts")?,
+            replacements,
+        })
+    }
+
+    /// Whether this is a shallow clone now (read from disk on each call, so it is right
+    /// after a fetch that completed the history). A boundary file that cannot be read counts
+    /// as none, as the history walk then also finds none.
+    pub fn is_shallow(&self) -> bool {
+        self.gix().is_shallow().unwrap_or_else(|error| {
+            tracing::debug!(%error, "cannot tell whether the clone is shallow");
+            false
+        })
+    }
+
+    /// Fetches `commits` more commits of history below the shallow boundary from `remote`:
+    /// `git fetch --deepen=<commits> <remote>`. A clone that is not shallow is left alone
+    /// ([`DeepenOutcome::Complete`]).
+    pub fn deepen(
+        &self,
+        remote: &str,
+        commits: u32,
+        net: &GitEnv,
+        progress: impl FnMut(Progress),
+        interrupt: &Interrupt,
+    ) -> Result<DeepenOutcome, GitError> {
+        let depth = format!("--deepen={commits}");
+        self.fetch_history(&depth, remote, net, progress, interrupt)
+    }
+
+    /// Fetches the whole history from `remote`: `git fetch --unshallow <remote>`. How much
+    /// that downloads is not known beforehand. A clone that is not shallow is left alone
+    /// ([`DeepenOutcome::Complete`]; git itself refuses `--unshallow` there).
+    pub fn unshallow(
+        &self,
+        remote: &str,
+        net: &GitEnv,
+        progress: impl FnMut(Progress),
+        interrupt: &Interrupt,
+    ) -> Result<DeepenOutcome, GitError> {
+        self.fetch_history("--unshallow", remote, net, progress, interrupt)
+    }
+
+    fn fetch_history(
+        &self,
+        depth: &str,
+        remote: &str,
+        net: &GitEnv,
+        progress: impl FnMut(Progress),
+        interrupt: &Interrupt,
+    ) -> Result<DeepenOutcome, GitError> {
+        if !self.is_shallow() {
+            return Ok(DeepenOutcome::Complete);
+        }
+        self.network(net)
+            .args(["fetch", "--progress", depth, "--end-of-options", remote])
+            .on_progress(progress)
+            .run(interrupt)?
+            .ensure_success()?;
+        Ok(if self.is_shallow() {
+            DeepenOutcome::StillShallow
+        } else {
+            DeepenOutcome::Complete
+        })
+    }
+}

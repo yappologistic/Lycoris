@@ -1,0 +1,38 @@
+# source: https://github.com/cli/cli/blob/d6ec7fecc3554032b2a2afc9b9047014333f213c/.github/workflows/deployment.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: Deployment
+run-name: ${{ inputs.tag_name }} / ${{ inputs.environment }}${{ inputs.dry_run == true && ' (dry run)' || '' }}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  attestations: write
+  contents: write
+  id-token: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        required: true
+        type: string
+        description: "The tag name for the release (e.g. v2.100.0, or v2.100.0-rc.1 for a pre-release)."
+      environment:
+        default: production
+        type: environment
+        description: "The deployment environment."
+      platforms:
+        default: "linux,macos,windows"
+        type: string
+        description: "Comma-separated list of platforms to build."
+      release:
+        description: "Whether to run the final release job. the dry_run flag still blocks final submissions."
+        type: boolean
+        default: true
+      dry_run:
+        description: "Perform a dry run without publishing artifacts or creating a release"
+        type: boolean
+        default: true
+      

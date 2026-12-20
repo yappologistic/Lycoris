@@ -1,0 +1,14 @@
+# Creates a repository from a template repository.
+# docs.github.com/en/graphql/reference/mutations#clonetemplaterepository
+mutation CloneTemplate($input: CloneTemplateRepositoryInput!) {
+  cloneTemplateRepository(input: $input) {
+    repository {
+      id
+      name
+      url
+      sshUrl
+      isPrivate
+      owner { login }
+    }
+  }
+}

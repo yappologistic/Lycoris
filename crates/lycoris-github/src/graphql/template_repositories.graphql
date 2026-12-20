@@ -1,0 +1,37 @@
+# The template repositories the signed-in user can create from, and who may own the new
+# repository: the user and the organizations they can create repositories in.
+# `repositories` has no template filter, so the page is filtered by `isTemplate` after it
+# arrives. docs.github.com/en/graphql/reference/objects#user (repositories, organizations)
+# and #repository (isTemplate).
+query TemplateRepositories($after: String) {
+  rateLimit { cost remaining resetAt }
+  viewer {
+    id
+    login
+    organizations(first: 100) {
+      nodes {
+        id
+        login
+        viewerCanCreateRepositories
+      }
+    }
+    repositories(
+      first: 100
+      after: $after
+      isArchived: false
+      affiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]
+      ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]
+      orderBy: { field: PUSHED_AT, direction: DESC }
+    ) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id
+        name
+        isTemplate
+        isPrivate
+        description
+        owner { login }
+      }
+    }
+  }
+}

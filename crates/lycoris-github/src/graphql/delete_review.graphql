@@ -1,0 +1,7 @@
+# Discards the viewer's pending review with its comments.
+# docs.github.com/en/graphql/reference/mutations#deletepullrequestreview
+mutation DeletePullRequestReview($reviewId: ID!) {
+  deletePullRequestReview(input: { pullRequestReviewId: $reviewId }) {
+    pullRequestReview { id }
+  }
+}

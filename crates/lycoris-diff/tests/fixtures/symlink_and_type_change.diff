@@ -1,0 +1,24 @@
+diff --git a/file b/file
+deleted file mode 100644
+index 6a69f92..0000000
+--- a/file
++++ /dev/null
+@@ -1 +0,0 @@
+-f
+diff --git a/file b/file
+new file mode 120000
+index 0000000..c150ede
+--- /dev/null
++++ b/file
+@@ -0,0 +1 @@
++link
+\ No newline at end of file
+diff --git a/link b/link
+index 4c3a9d8..249315f 120000
+--- a/link
++++ b/link
+@@ -1 +1 @@
+-target-one
+\ No newline at end of file
++target-two
+\ No newline at end of file

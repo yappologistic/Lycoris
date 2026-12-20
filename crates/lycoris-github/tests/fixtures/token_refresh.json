@@ -1,0 +1,53 @@
+{
+  "description": "Refreshing an expiring token: a new token pair, then the old refresh token used again (refresh tokens are single-use): bad_refresh_token.",
+  "source": "Written from GitHub's \"Refreshing user access tokens\" page (parameters, response and the bad_refresh_token error); the token values are fake.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://github.com/login/oauth/access_token",
+        "form": {
+          "client_id": "Iv1.0123456789abcdef",
+          "grant_type": "refresh_token",
+          "refresh_token": "ghr_FAKEoldrefreshtoken"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT"
+        },
+        "body": {
+          "access_token": "gho_FAKErefreshedaccesstoken000000000000",
+          "expires_in": 28800,
+          "refresh_token": "ghr_FAKEnewrefreshtoken",
+          "refresh_token_expires_in": 15811200,
+          "token_type": "bearer",
+          "scope": "repo"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://github.com/login/oauth/access_token",
+        "form": {
+          "client_id": "Iv1.0123456789abcdef",
+          "grant_type": "refresh_token",
+          "refresh_token": "ghr_FAKEoldrefreshtoken"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT"
+        },
+        "body": {
+          "error": "bad_refresh_token",
+          "error_description": "The refresh token passed is incorrect or expired.",
+          "error_uri": "https://docs.github.com/apps/managing-oauth-apps/troubleshooting-oauth-app-access-token-request-errors"
+        }
+      }
+    }
+  ]
+}

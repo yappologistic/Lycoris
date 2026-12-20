@@ -1,0 +1,2 @@
+# Real git output: keep every byte (CRLF, trailing tabs, non-UTF-8) exactly as git wrote it.
+*.diff -text -diff

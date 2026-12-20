@@ -1,0 +1,25 @@
+# What a hover card shows of an issue or pull request named by number (`#123`,
+# `owner/repo#9`), and which of the two it is: a number alone does not say
+# (docs.github.com/en/graphql/reference/objects#repository, `issueOrPullRequest`).
+query HovercardItem($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue {
+        number
+        title
+        issueState: state
+        stateReason(enableDuplicate: true)
+        author { __typename login avatarUrl(size: 64) }
+      }
+      ... on PullRequest {
+        number
+        title
+        pullState: state
+        isDraft
+        author { __typename login avatarUrl(size: 64) }
+      }
+    }
+  }
+}

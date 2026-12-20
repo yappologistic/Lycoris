@@ -1,0 +1,56 @@
+{
+  "description": "Two secondary-limit refusals in a row without retry-after (403, message names the secondary limit), then an answer.",
+  "source": "Written from GitHub's \"Rate limits for the REST API\" page (docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api, checked 2026-12-04: without retry-after or x-ratelimit-remaining 0, wait at least one minute, then exponentially longer); cannot be recorded on purpose.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "url": "https://api.github.com/repos/cli/cli" },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4800",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core"
+        },
+        "body": {
+          "message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+          "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits",
+          "status": "403"
+        }
+      }
+    },
+    {
+      "request": { "method": "GET", "url": "https://api.github.com/repos/cli/cli" },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:31:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4799",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core"
+        },
+        "body": {
+          "message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+          "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits",
+          "status": "403"
+        }
+      }
+    },
+    {
+      "request": { "method": "GET", "url": "https://api.github.com/repos/cli/cli" },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:33:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4798",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core"
+        },
+        "body": { "full_name": "cli/cli" }
+      }
+    }
+  ]
+}

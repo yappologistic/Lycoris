@@ -1,0 +1,147 @@
+{
+  "description": "ReviewThreads refused five times for reasons that are not the schema (a rejected token, a forbidden repository, the rate limit, an error while running the query, a gateway failure), each of which must stay that error with no second request; then a pull request read with a rejected token, which refuses PullDetail and PullTimeline alike.",
+  "source": "Hand-written for Lycoris (no real account data). Answers: the same shapes as nothing (failures only); they follow docs.github.com \"Troubleshooting the REST API\" (401 Bad credentials), \"Rate limits and query limits for the GraphQL API\" (RATE_LIMITED with HTTP 200) and the `type` values GitHub's GraphQL errors carry (FORBIDDEN). Refusals: a GraphQL validation error as GitHub's server (graphql-ruby) reports it: HTTP 200, an `errors` list and no `data` (GraphQL specification, October 2021, section 7.1 \"Response Format\": a request that fails validation has no `data` entry, https://spec.graphql.org/October2021/#sec-Response-Format), each error with `message`, `locations`, `path` (from `query <Name>` or `fragment <Name>` down) and `extensions.code` with the names involved (https://github.com/rmosolgo/graphql-ruby/tree/master/lib/graphql/static_validation/rules: `undefinedField` with `typeName` and `fieldName`, message \"Field 'x' doesn't exist on type 'T'\"; `undefinedType` with `typeName`, message \"No such type T, so it can't be a fragment condition\"; `argumentLiteralsIncompatible` with `typeName` and `argumentName`). A response GitHub really sent in this shape: https://github.com/meta/sapling/issues/906. Which release lacks which field: GitHub's published Enterprise Server schemas (https://docs.github.com/public/ghes-3.22/schema.docs-enterprise.graphql), read 2026-12-13. Line and column are those of the document in `src/graphql/`.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "ReviewThreads"
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "message": "Bad credentials",
+          "documentation_url": "https://docs.github.com/graphql",
+          "status": "401"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "ReviewThreads"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "repository": null
+          },
+          "errors": [
+            {
+              "type": "FORBIDDEN",
+              "path": [
+                "repository"
+              ],
+              "locations": [
+                {
+                  "line": 8,
+                  "column": 3
+                }
+              ],
+              "message": "Resource not accessible by personal access token"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "ReviewThreads"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "errors": [
+            {
+              "type": "RATE_LIMITED",
+              "message": "API rate limit exceeded for user ID 1."
+            }
+          ]
+        },
+        "headers": {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": "1797000000"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "ReviewThreads"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "errors": [
+            {
+              "message": "Something went wrong while executing your query. Please include `ABCD:1234` when reporting this issue."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "ReviewThreads"
+        }
+      },
+      "response": {
+        "status": 502,
+        "body": {
+          "message": "Server Error"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "PullDetail"
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "message": "Bad credentials",
+          "documentation_url": "https://docs.github.com/graphql",
+          "status": "401"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "PullTimeline"
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "message": "Bad credentials",
+          "documentation_url": "https://docs.github.com/graphql",
+          "status": "401"
+        }
+      }
+    }
+  ]
+}

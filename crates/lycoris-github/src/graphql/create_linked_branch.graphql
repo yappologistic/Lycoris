@@ -1,0 +1,10 @@
+# Creates a branch on GitHub at `oid` and links it to an issue ("Development"). Needs
+# write access to the repository; without it GitHub refuses and the app keeps the branch
+# local. docs.github.com/en/graphql/reference/mutations#createlinkedbranch (checked 2026-12-12).
+mutation CreateLinkedBranch($issueId: ID!, $oid: GitObjectID!, $name: String!) {
+  createLinkedBranch(input: { issueId: $issueId, oid: $oid, name: $name }) {
+    linkedBranch {
+      ref { name repository { nameWithOwner } }
+    }
+  }
+}

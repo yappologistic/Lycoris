@@ -1,0 +1,96 @@
+{
+  "description": "SavedReplies for an account with three saved replies (one of them with an empty body) and a null node, then for an account that has none.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/objects#user (savedReplies), https://docs.github.com/en/graphql/reference/objects#savedreplyconnection and https://docs.github.com/en/graphql/reference/objects#savedreply (id, title, body), API version 2026-03-10, read 2026-12-06. The rate-limit headers have the shape `hovercards.json` uses.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "SavedReplies",
+          "variables": {}
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4979",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "21"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4979,
+              "resetAt": "2026-12-06T23:00:00Z"
+            },
+            "viewer": {
+              "savedReplies": {
+                "nodes": [
+                  {
+                    "id": "SR_kwDOAAAAAc4AAAAB",
+                    "title": "Needs a reproduction",
+                    "body": "Thanks for the report. Could you add the steps that lead to this, and what you expected instead?\n\n- [ ] Lycoris version\n- [ ] Desktop and compositor"
+                  },
+                  null,
+                  {
+                    "id": "SR_kwDOAAAAAc4AAAAC",
+                    "title": "Duplicate",
+                    "body": "Duplicate of #"
+                  },
+                  {
+                    "id": "SR_kwDOAAAAAc4AAAAD",
+                    "title": "Empty",
+                    "body": "  "
+                  },
+                  {
+                    "id": "SR_kwDOAAAAAc4AAAAE",
+                    "title": "Thanks, merged",
+                    "body": "Thank you, this is merged and will be in the next release."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "SavedReplies",
+          "variables": {}
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4978",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "22"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4978,
+              "resetAt": "2026-12-06T23:00:00Z"
+            },
+            "viewer": {
+              "savedReplies": {
+                "nodes": []
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

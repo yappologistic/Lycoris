@@ -1,0 +1,25 @@
+# Adds a comment on lines of the diff to the viewer's pending review.
+# docs.github.com/en/graphql/reference/mutations#addpullrequestreviewthread
+mutation AddPullRequestReviewThread(
+  $reviewId: ID!
+  $path: String!
+  $line: Int!
+  $side: DiffSide!
+  $startLine: Int
+  $startSide: DiffSide
+  $body: String!
+) {
+  addPullRequestReviewThread(
+    input: {
+      pullRequestReviewId: $reviewId
+      path: $path
+      line: $line
+      side: $side
+      startLine: $startLine
+      startSide: $startSide
+      body: $body
+    }
+  ) {
+    thread { id comments(first: 1) { nodes { id databaseId } } }
+  }
+}

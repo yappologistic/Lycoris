@@ -1,0 +1,120 @@
+name: Bug report
+description: Something is broken, crashes or behaves differently from what the docs say.
+title: "[Bug]: "
+labels:
+  - bug
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One problem per report, please.
+        Security problems do not belong here: report them privately through the Security tab ("Report a vulnerability").
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues, open and closed, and did not find this one.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lycoris version or commit
+      description: The output of `lycoris --version`, or the commit you built (`git rev-parse HEAD`).
+      placeholder: main @ 1a2b3c4
+    validations:
+      required: true
+
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: Fedora 43, Arch (rolling, updated this week), Ubuntu 26.04
+    validations:
+      required: true
+
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop or compositor
+      placeholder: GNOME 49, KDE Plasma 6.5, Hyprland 0.52, Sway 1.11
+    validations:
+      required: true
+
+  - type: dropdown
+    id: session
+    attributes:
+      label: Session type
+      description: The output of `echo $XDG_SESSION_TYPE`.
+      options:
+        - Wayland
+        - X11
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: The card and its driver version; `vulkaninfo --summary` prints both.
+      placeholder: AMD Radeon RX 7800 XT, Mesa 25.3 (RADV)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps that shows the problem, from starting Lycoris. Say what kind of repository it needs.
+      placeholder: |
+        1. Open a repository with ...
+        2. Press ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead. Attach a screenshot or a short recording when it is something you can see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant lines only. "Show logs" in the command palette opens the log folder. Remove tokens, private repository names and personal data first.
+      render: text
+
+  - type: dropdown
+    id: ai
+    attributes:
+      label: Was an AI tool used to find or write this report?
+      options:
+        - "No"
+        - Yes, it helped me find or investigate the problem
+        - Yes, it wrote this report or most of it
+    validations:
+      required: true
+
+  - type: input
+    id: ai_details
+    attributes:
+      label: AI model and harness
+      description: If yes, the exact model and the tool it ran in, with versions. A report must still describe something you saw happen yourself.
+      placeholder: model name and ID, tool name and version

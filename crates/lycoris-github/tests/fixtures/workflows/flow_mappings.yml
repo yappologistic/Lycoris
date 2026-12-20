@@ -1,0 +1,10 @@
+# source: https://github.com/julia-vscode/LanguageServer.jl/blob/f5bd71f935dbab8af39e6fd9045975ab78b638f8/.github/workflows/juliaci.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: Julia CI
+
+on:
+  push: {branches: [main,master]}
+  pull_request: {types: [opened,synchronize,reopened,ready_for_review,converted_to_draft]}
+  issue_comment: {types: [created]}
+  workflow_dispatch: {inputs: {feature: {type: choice, description: What to run, options: [DocDeploy,LintAndTest,TagBot]}}}
+

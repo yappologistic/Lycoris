@@ -1,0 +1,47 @@
+# source: https://github.com/vercel/next.js/blob/fec0d9f14f6c3e6da62e012a211ede09780f2bbc/.github/workflows/trigger_release.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+on:
+  schedule:
+    # run every day at 23:15
+    - cron: '15 23 * * *'
+
+  workflow_dispatch:
+    inputs:
+      releaseType:
+        description: stable, canary, beta, preview, or release candidate?
+        required: true
+        type: choice
+        options:
+          - canary
+          - stable
+          - release-candidate
+          - beta
+          - preview
+
+      semverType:
+        description: semver type?
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+      force:
+        description: create a new release even if there are no new commits
+        default: false
+        type: boolean
+
+      dryRun:
+        description: pass --dry-run to start-release.js (no tag, no release)
+        default: false
+        type: boolean
+
+name: Trigger Release
+
+env:
+  NAPI_CLI_VERSION: 3.7.2
+  TURBO_VERSION: 2.11.10
+  NODE_LTS_VERSION: 20
+
+permissions: {}
+

@@ -1,0 +1,7 @@
+# Shows a hidden comment again.
+# docs.github.com/en/graphql/reference/mutations#unminimizecomment
+mutation UnminimizeComment($id: ID!) {
+  unminimizeComment(input: { subjectId: $id }) {
+    unminimizedComment { isMinimized }
+  }
+}

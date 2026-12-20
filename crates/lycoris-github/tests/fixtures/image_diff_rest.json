@@ -1,0 +1,304 @@
+{
+  "description": "The binary files of octocat/Hello-World#1347 when the clone does not show the pull request: a modified PNG read in the raw media type at the base and head commits (4 x 3 and 6 x 3 pixels), an added video's size and a modified PDF's two sizes through the object media type (no content above 1 MB). Bytes, sizes and shas are placeholders.",
+  "source": "https://docs.github.com/en/rest/repos/contents#get-repository-content (read 2026-12-05): custom media types raw (files up to 100 MB) and object (size without content above 1 MB)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/assets/logo.png?ref=c3f1a7e2d4b5968a0b1c2d3e4f5a6b7c8d9e0f1a",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "core",
+          "content-type": "application/vnd.github.raw+json; charset=utf-8"
+        },
+        "body_bytes": [
+          137,
+          80,
+          78,
+          71,
+          13,
+          10,
+          26,
+          10,
+          0,
+          0,
+          0,
+          13,
+          73,
+          72,
+          68,
+          82,
+          0,
+          0,
+          0,
+          4,
+          0,
+          0,
+          0,
+          3,
+          8,
+          6,
+          0,
+          0,
+          0,
+          180,
+          244,
+          174,
+          198,
+          0,
+          0,
+          0,
+          18,
+          73,
+          68,
+          65,
+          84,
+          120,
+          156,
+          99,
+          184,
+          99,
+          99,
+          243,
+          31,
+          25,
+          51,
+          16,
+          20,
+          0,
+          0,
+          197,
+          17,
+          27,
+          229,
+          61,
+          225,
+          185,
+          115,
+          0,
+          0,
+          0,
+          0,
+          73,
+          69,
+          78,
+          68,
+          174,
+          66,
+          96,
+          130
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/assets/logo.png?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "core",
+          "content-type": "application/vnd.github.raw+json; charset=utf-8"
+        },
+        "body_bytes": [
+          137,
+          80,
+          78,
+          71,
+          13,
+          10,
+          26,
+          10,
+          0,
+          0,
+          0,
+          13,
+          73,
+          72,
+          68,
+          82,
+          0,
+          0,
+          0,
+          6,
+          0,
+          0,
+          0,
+          3,
+          8,
+          6,
+          0,
+          0,
+          0,
+          176,
+          1,
+          126,
+          251,
+          0,
+          0,
+          0,
+          18,
+          73,
+          68,
+          65,
+          84,
+          120,
+          156,
+          99,
+          176,
+          137,
+          186,
+          243,
+          31,
+          27,
+          102,
+          32,
+          89,
+          2,
+          0,
+          87,
+          117,
+          43,
+          243,
+          163,
+          104,
+          44,
+          144,
+          0,
+          0,
+          0,
+          0,
+          73,
+          69,
+          78,
+          68,
+          174,
+          66,
+          96,
+          130
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/media/demo.mp4?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.object+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "core"
+        },
+        "body": {
+          "type": "file",
+          "encoding": "none",
+          "size": 5242880,
+          "name": "demo.mp4",
+          "path": "media/demo.mp4",
+          "content": "",
+          "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "url": "https://api.github.com/repos/octocat/Hello-World/contents/media/demo.mp4?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "git_url": "https://api.github.com/repos/octocat/Hello-World/git/blobs/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "html_url": "https://github.com/octocat/Hello-World/blob/6dcb09b5b57875f334f61aebed695e2e4193db5e/media/demo.mp4",
+          "download_url": null,
+          "_links": {}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/guide.pdf?ref=c3f1a7e2d4b5968a0b1c2d3e4f5a6b7c8d9e0f1a",
+        "headers": {
+          "accept": "application/vnd.github.object+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "core"
+        },
+        "body": {
+          "type": "file",
+          "encoding": "none",
+          "size": 1843200,
+          "name": "guide.pdf",
+          "path": "docs/guide.pdf",
+          "content": "",
+          "sha": "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+          "url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/guide.pdf?ref=c3f1a7e2d4b5968a0b1c2d3e4f5a6b7c8d9e0f1a",
+          "git_url": "https://api.github.com/repos/octocat/Hello-World/git/blobs/b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+          "html_url": "https://github.com/octocat/Hello-World/blob/c3f1a7e2d4b5968a0b1c2d3e4f5a6b7c8d9e0f1a/docs/guide.pdf",
+          "download_url": null,
+          "_links": {}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/guide.pdf?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.object+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-used": "10",
+          "x-ratelimit-resource": "core"
+        },
+        "body": {
+          "type": "file",
+          "encoding": "none",
+          "size": 2516582,
+          "name": "guide.pdf",
+          "path": "docs/guide.pdf",
+          "content": "",
+          "sha": "c3d4e5f60718293a4b5c6d7e8f90123456789012",
+          "url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/guide.pdf?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+          "git_url": "https://api.github.com/repos/octocat/Hello-World/git/blobs/c3d4e5f60718293a4b5c6d7e8f90123456789012",
+          "html_url": "https://github.com/octocat/Hello-World/blob/6dcb09b5b57875f334f61aebed695e2e4193db5e/docs/guide.pdf",
+          "download_url": null,
+          "_links": {}
+        }
+      }
+    }
+  ]
+}

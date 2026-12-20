@@ -1,0 +1,8 @@
+diff --git a/left b/right
+index fbbee86..7819bf7 100644
+--- a/left
++++ b/right
+@@ -1,2 +1,2 @@
+ alpha
+-beta
++gamma

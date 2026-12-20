@@ -1,0 +1,13 @@
+# Users who can be asked for a review, matching a login or name prefix (reviewer picker).
+query AssignableUsers($owner: String!, $name: String!, $search: String!) {
+  repository(owner: $owner, name: $name) {
+    assignableUsers(first: 20, query: $search) {
+      nodes {
+        login
+        databaseId
+        name
+        avatarUrl
+      }
+    }
+  }
+}

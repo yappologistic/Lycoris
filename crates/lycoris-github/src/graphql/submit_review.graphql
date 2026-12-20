@@ -1,0 +1,7 @@
+# Submits the viewer's pending review: approve, request changes or comment, with a summary.
+# docs.github.com/en/graphql/reference/mutations#submitpullrequestreview
+mutation SubmitPullRequestReview($reviewId: ID!, $event: PullRequestReviewEvent!, $body: String) {
+  submitPullRequestReview(input: { pullRequestReviewId: $reviewId, event: $event, body: $body }) {
+    pullRequestReview { id state submittedAt }
+  }
+}

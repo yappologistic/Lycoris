@@ -1,0 +1,7 @@
+# Hides a comment with a reason (GitHub's "Hide" menu); the comment stays, collapsed.
+# docs.github.com/en/graphql/reference/mutations#minimizecomment
+mutation MinimizeComment($id: ID!, $classifier: ReportedContentClassifiers!) {
+  minimizeComment(input: { subjectId: $id, classifier: $classifier }) {
+    minimizedComment { isMinimized minimizedReason }
+  }
+}

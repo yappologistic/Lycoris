@@ -1,0 +1,6 @@
+# source: https://github.com/w3c/webrtc-pc/blob/f9fe00faee5911a37c034d47c1cd4f67df7651ae/.github/workflows/tidy.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: tidy-up spec
+
+on: workflow_dispatch
+

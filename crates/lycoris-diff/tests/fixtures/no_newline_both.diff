@@ -1,0 +1,10 @@
+diff --git a/f b/f
+index 0a207c0..817f660 100644
+--- a/f
++++ b/f
+@@ -1,2 +1,2 @@
+ a
+-b
+\ No newline at end of file
++c
+\ No newline at end of file

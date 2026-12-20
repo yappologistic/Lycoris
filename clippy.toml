@@ -1,0 +1,22 @@
+# msrv comes from Cargo.toml's rust-version. Never add a per-crate clippy.toml: it replaces
+# this file instead of merging with it. Use #[expect(..., reason = "...")] at sanctioned sites.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+too-many-arguments-threshold = 8
+avoid-breaking-exported-api = false
+doc-valid-idents = ["JetBrains", "OpenType", "TrueType", "ETag", "ETags", ".."]
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "blocks a thread; use the GPUI executor's timer", replacement = "gpui::BackgroundExecutor::timer" },
+  { path = "std::process::Command::new", reason = "every git run goes through lycoris_git's GitCommand (env, tracing, cancellation, redaction)" },
+  { path = "std::env::var", reason = "configuration is injected (Paths, GitEnv, Settings); read the environment only in main" },
+  { path = "std::env::var_os", reason = "configuration is injected (Paths, GitEnv, Settings); read the environment only in main" },
+  { path = "gpui::App::open_url", reason = "a URL from GitHub or a document could launch any scheme (file:, custom handlers); use lycoris-app's github_status::open_web, which opens only http and https" },
+]
+disallowed-types = [
+  { path = "std::sync::Mutex", reason = "use parking_lot::Mutex (no poisoning, one choice)" },
+  { path = "std::sync::RwLock", reason = "use parking_lot::RwLock" },
+]

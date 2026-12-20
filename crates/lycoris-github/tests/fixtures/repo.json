@@ -1,0 +1,136 @@
+{
+  "description": "GET /repos/cli/cli, then the same request with its ETag answered 304. GitHub returns the weak ETag on 200 and the strong form on 304.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04; link-template `*_url` fields the client never reads were removed; `x-oauth-scopes` is the recording token's (gh's standard scopes).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/cli"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:27:34 GMT",
+          "etag": "W/\"c3bf5f97850140fb207d7cdfe960ab9e6ebc59436f50ee71b02bb7cff0a72c59\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4998",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "2"
+        },
+        "body": {
+          "id": 212613049,
+          "node_id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+          "name": "cli",
+          "full_name": "cli/cli",
+          "private": false,
+          "owner": {
+            "login": "cli",
+            "id": 59704711,
+            "node_id": "MDEyOk9yZ2FuaXphdGlvbjU5NzA0NzEx",
+            "avatar_url": "https://avatars.githubusercontent.com/u/59704711?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/cli",
+            "html_url": "https://github.com/cli",
+            "type": "Organization",
+            "user_view_type": "public",
+            "site_admin": false
+          },
+          "html_url": "https://github.com/cli/cli",
+          "description": "GitHub’s official command line tool",
+          "fork": false,
+          "url": "https://api.github.com/repos/cli/cli",
+          "created_at": "2019-10-03T15:24:53Z",
+          "updated_at": "2026-12-04T06:17:01Z",
+          "pushed_at": "2026-12-04T00:13:44Z",
+          "ssh_url": "git@github.com:cli/cli.git",
+          "clone_url": "https://github.com/cli/cli.git",
+          "homepage": "https://cli.github.com",
+          "size": 84042,
+          "stargazers_count": 47478,
+          "watchers_count": 47478,
+          "language": "Go",
+          "has_issues": true,
+          "has_projects": true,
+          "has_wiki": false,
+          "has_pages": false,
+          "has_discussions": true,
+          "forks_count": 9514,
+          "archived": false,
+          "disabled": false,
+          "open_issues_count": 1150,
+          "license": {
+            "key": "mit",
+            "name": "MIT License",
+            "spdx_id": "MIT",
+            "url": "https://api.github.com/licenses/mit",
+            "node_id": "MDc6TGljZW5zZTEz"
+          },
+          "allow_forking": true,
+          "is_template": false,
+          "web_commit_signoff_required": false,
+          "has_pull_requests": true,
+          "pull_request_creation_policy": "all",
+          "topics": [
+            "cli",
+            "git",
+            "github-api-v4",
+            "golang"
+          ],
+          "visibility": "public",
+          "forks": 9514,
+          "open_issues": 1150,
+          "watchers": 47478,
+          "default_branch": "trunk",
+          "permissions": {
+            "admin": false,
+            "maintain": false,
+            "push": false,
+            "triage": false,
+            "pull": true
+          },
+          "temp_clone_token": "",
+          "custom_properties": {},
+          "organization": {
+            "login": "cli",
+            "id": 59704711,
+            "node_id": "MDEyOk9yZ2FuaXphdGlvbjU5NzA0NzEx",
+            "avatar_url": "https://avatars.githubusercontent.com/u/59704711?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/cli",
+            "html_url": "https://github.com/cli",
+            "type": "Organization",
+            "user_view_type": "public",
+            "site_admin": false
+          },
+          "network_count": 9514,
+          "subscribers_count": 1195
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/cli",
+        "headers": {
+          "if-none-match": "W/\"c3bf5f97850140fb207d7cdfe960ab9e6ebc59436f50ee71b02bb7cff0a72c59\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:27:44 GMT",
+          "etag": "\"c3bf5f97850140fb207d7cdfe960ab9e6ebc59436f50ee71b02bb7cff0a72c59\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4998",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "2"
+        }
+      }
+    }
+  ]
+}

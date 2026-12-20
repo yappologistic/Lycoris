@@ -1,0 +1,127 @@
+{
+  "description": "Read a repository's viewerSubscription and cycle it through SUBSCRIBED, IGNORED, and UNSUBSCRIBED.",
+  "source": "Written for these tests from the GitHub GraphQL reference (docs.github.com/en/graphql/reference/objects#repository, mutations#updatesubscription, enums#subscriptionstate) verified against the vendored schema.docs.graphql (2026-12) using src/graphql/repository_subscription.graphql and update_subscription.graphql.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RepositorySubscription",
+          "variables": {
+            "owner": "ada",
+            "name": "widgets"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 12:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1797080400",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "id": "R_kgDOAAABmc",
+              "viewerSubscription": "UNSUBSCRIBED"
+            },
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4999,
+              "resetAt": "2026-12-12T13:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UpdateSubscription",
+          "variables": {
+            "id": "R_kgDOAAABmc",
+            "state": "SUBSCRIBED"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 12:00:01 GMT"
+        },
+        "body": {
+          "data": {
+            "updateSubscription": {
+              "subscribable": {
+                "viewerSubscription": "SUBSCRIBED"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UpdateSubscription",
+          "variables": {
+            "id": "R_kgDOAAABmc",
+            "state": "IGNORED"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 12:00:02 GMT"
+        },
+        "body": {
+          "data": {
+            "updateSubscription": {
+              "subscribable": {
+                "viewerSubscription": "IGNORED"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UpdateSubscription",
+          "variables": {
+            "id": "R_kgDOAAABmc",
+            "state": "UNSUBSCRIBED"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 12 Dec 2026 12:00:03 GMT"
+        },
+        "body": {
+          "data": {
+            "updateSubscription": {
+              "subscribable": {
+                "viewerSubscription": "UNSUBSCRIBED"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

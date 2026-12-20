@@ -1,0 +1,15 @@
+# The signed-in user's saved replies, newest first, for the composer's picker
+# (docs.github.com/en/graphql/reference/objects#savedreply). Read only: GitHub's API has
+# no mutation that creates or changes one.
+query SavedReplies {
+  rateLimit { cost remaining resetAt }
+  viewer {
+    savedReplies(first: 100) {
+      nodes {
+        id
+        title
+        body
+      }
+    }
+  }
+}

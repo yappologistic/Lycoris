@@ -1,0 +1,99 @@
+<h2 dir="auto">What and why</h2>
+<p dir="auto">A tooltip longer than 255 bytes could end in the first bytes of a multibyte UTF-8 character: <code class="notranslate">cui_tooltip</code> and the whole-text tooltip of a truncated label copied their text with <code class="notranslate">snprintf</code> into a 256-byte buffer. The core decodes each leftover byte as U+FFFD, so with a fallback font that has that glyph, the tooltip ended in replacement glyphs. Both now copy up to the last whole character.</p>
+<p dir="auto"><span class="issue-keyword tooltipped tooltipped-se" aria-label="This pull request closes issue #180.">Fixes</span> <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6779068793" data-permission-text="Title is private" data-url="https://github.com/acme/cui/issues/180" data-hovercard-type="issue" data-hovercard-url="/acme/cui/issues/180/hovercard" href="https://github.com/acme/cui/issues/180">#180</a></p>
+<ul dir="auto">
+<li><code class="notranslate">9af661e</code> moves the log view's private <code class="notranslate">cui__utf8_cut</code> from <code class="notranslate">cui_tools.c</code> next to the other UTF-8 helpers in <code class="notranslate">cui_core.c</code>, so the tooltip can share it. No behavior change.</li>
+<li><code class="notranslate">05d4566</code> copies the tooltip text with it, and updates the header comment, <code class="notranslate">docs/components.md</code> and <code class="notranslate">CHANGELOG.md</code>.</li>
+</ul>
+<p dir="auto">The regression test loads a 344-byte TrueType font whose only glyph is U+FFFD as a fallback, since the bundled fonts have none, and compares each cut text with its ASCII part pixel for pixel: characters of 2, 3 and 4 bytes that cross the limit, for <code class="notranslate">cui_tooltip</code> and for a truncated label. Two sanity checks show that the font paints U+FFFD in both tooltips, and that a character ending exactly at byte 255 still shows. Without the fix, 12 checks fail; with it, none.</p>
+<h2 dir="auto">Disclosure</h2>
+<div class="snippet-clipboard-content notranslate position-relative overflow-auto" data-snippet-clipboard-copy-content="Author:       AI agent
+AI model:     Claude Opus 5.5 (claude-opus-5-5)
+AI tool:      Claude Code (desktop app)
+AI role:      found and analyzed the defect, wrote the code, the tests and this description
+Human review: no"><pre lang="text" class="notranslate"><code class="notranslate">Author:       AI agent
+AI model:     Claude Opus 5.5 (claude-opus-5-5)
+AI tool:      Claude Code (desktop app)
+AI role:      found and analyzed the defect, wrote the code, the tests and this description
+Human review: no
+</code></pre></div>
+<h2 dir="auto">How it was tested</h2>
+<p dir="auto">Tested commit: <code class="notranslate">05d4566</code>.</p>
+<div class="snippet-clipboard-content notranslate position-relative overflow-auto" data-snippet-clipboard-copy-content="Windows 11 x64, MSVC 19.52.37029.0, Debug: ctest --test-dir build-msvc -C Debug --output-on-failure -j 8
+100% tests passed out of 38
+Total Test time (real) = 110.36 sec
+
+Ubuntu under WSL, GCC 15.2.0, Debug: xvfb-run -a ctest --test-dir build-gcc --output-on-failure -j24
+100% tests passed, 0 tests failed out of 30
+Total Test time (real) =  63.51 sec
+
+Ubuntu under WSL, GCC 15.2.0, Debug, -DCUI_TEXT_SHAPING=ON
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) =  57.31 sec
+
+Ubuntu under WSL, Clang 21.1.8, Debug, -fsanitize=address,undefined -fno-sanitize-recover=undefined
+100% tests passed, 0 tests failed out of 30
+Total Test time (real) = 256.65 sec"><pre lang="text" class="notranslate"><code class="notranslate">Windows 11 x64, MSVC 19.52.37029.0, Debug: ctest --test-dir build-msvc -C Debug --output-on-failure -j 8
+100% tests passed out of 38
+Total Test time (real) = 110.36 sec
+
+Ubuntu under WSL, GCC 15.2.0, Debug: xvfb-run -a ctest --test-dir build-gcc --output-on-failure -j24
+100% tests passed, 0 tests failed out of 30
+Total Test time (real) =  63.51 sec
+
+Ubuntu under WSL, GCC 15.2.0, Debug, -DCUI_TEXT_SHAPING=ON
+100% tests passed, 0 tests failed out of 34
+Total Test time (real) =  57.31 sec
+
+Ubuntu under WSL, Clang 21.1.8, Debug, -fsanitize=address,undefined -fno-sanitize-recover=undefined
+100% tests passed, 0 tests failed out of 30
+Total Test time (real) = 256.65 sec
+</code></pre></div>
+<p dir="auto">The new checks against the unchanged tooltip code (the tests of this branch with <code class="notranslate">src/cui_overlay.c</code> from <code class="notranslate">0b8113f</code>), MSVC Debug:</p>
+<div class="snippet-clipboard-content notranslate position-relative overflow-auto" data-snippet-clipboard-copy-content="tooltip: the 255-byte limit ends at a whole character
+  FAIL [...]/tests/test_main.c:6476: same
+  254 ASCII bytes and a 2-byte character
+[...]
+7421 checks, 12 failed"><pre lang="text" class="notranslate"><code class="notranslate">tooltip: the 255-byte limit ends at a whole character
+  FAIL [...]/tests/test_main.c:6476: same
+  254 ASCII bytes and a 2-byte character
+[...]
+7421 checks, 12 failed
+</code></pre></div>
+<p dir="auto">With the fix, <code class="notranslate">cui_tests</code> reports <code class="notranslate">7421 checks, 0 failed</code>.</p>
+<h2 dir="auto">Platforms tested</h2>
+<ul dir="auto">
+<li>Windows 11 x64, MSVC 19.52, software renderer (<code class="notranslate">cui_tests</code> runs headless).</li>
+<li>Ubuntu under WSL with X11 headers and Xvfb: GCC 15.2.0 with text shaping off and on, Clang 21.1.8 with AddressSanitizer and UndefinedBehaviorSanitizer.</li>
+<li>Not run: MinGW and macOS. CI covers both.</li>
+</ul>
+<h2 dir="auto">Risks and what was not tested</h2>
+<ul dir="auto">
+<li>The change only shortens what the tooltip stores. Text of 255 bytes or less is copied unchanged.</li>
+<li>Not tested: macOS, the OpenGL renderer and a real window backend. The tests run headless with the software renderer.</li>
+<li>Other fixed text buffers copied with <code class="notranslate">snprintf</code>, such as the toast title and description, can cut a character the same way. This pull request covers the tooltip only, as <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6779068793" data-permission-text="Title is private" data-url="https://github.com/acme/cui/issues/180" data-hovercard-type="issue" data-hovercard-url="/acme/cui/issues/180/hovercard" href="https://github.com/acme/cui/issues/180">#180</a> does.</li>
+</ul>
+<h2 dir="auto">Checklist</h2>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Built and ran <code class="notranslate">ctest</code> on at least one platform; the output above is verbatim</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Ran the sanitizer build, or explained why it was not needed</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Regenerated and looked at the documentation images, or this change is not visual</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Updated the header comment and docs if behavior or the API changed</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> Commits written in part by an AI carry a <code class="notranslate">Co-Authored-By</code> trailer naming the model</li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> No AI tool files added or changed (<code class="notranslate">CLAUDE.md</code>, <code class="notranslate">AGENTS.md</code>, <code class="notranslate">.cursorrules</code>, editor settings)</li>
+</ul>
+
+
+<h2 dir="auto">Summary by CodeRabbit</h2>
+<ul dir="auto">
+<li><strong>Bug Fixes</strong>
+<ul dir="auto">
+<li>Long tooltips now stop at a complete character when reaching the 255-byte limit, preventing partial UTF-8 characters from appearing as replacement symbols.</li>
+</ul>
+</li>
+<li><strong>Documentation</strong>
+<ul dir="auto">
+<li>Tooltip documentation now clarifies the 255-byte limit and that truncation preserves complete characters.</li>
+</ul>
+</li>
+</ul>

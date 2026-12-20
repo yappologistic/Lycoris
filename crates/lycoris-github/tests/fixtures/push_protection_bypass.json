@@ -1,0 +1,88 @@
+{
+  "description": "Bypassing push protection for one detected secret with each reason's wire value, and a placeholder GitHub no longer knows (422).",
+  "source": "Request body (`reason`: `false_positive`, `used_in_tests` or `will_fix_later`; `placeholder_id`; both required) and the 200 response keys (`reason`, `expire_at`, `token_type`) from `secret-scanning/create-push-protection-bypass` in GitHub's REST reference for API version 2026-03-10 (docs page https://docs.github.com/rest/secret-scanning/push-protection#create-a-push-protection-bypass, read 2026-12-06); the first response is the page's example. Write calls are never made against GitHub to record fixtures; the 422 is GitHub's usual error object with an assumed message. The placeholder ids are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/secret-scanning/push-protection-bypasses",
+        "body": {
+          "reason": "will_fix_later",
+          "placeholder_id": "2k4dM4tseyC5lPIsjl5emX9sPNk"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "reason": "will_fix_later",
+          "expire_at": "2026-12-06T07:30:00Z",
+          "token_type": "mailchimp_api_key"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/secret-scanning/push-protection-bypasses",
+        "body": {
+          "reason": "used_in_tests",
+          "placeholder_id": "2k4dM4tseyC5lPIsjl5emX9sPNl"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "reason": "used_in_tests",
+          "expire_at": "2026-12-06T07:30:00Z",
+          "token_type": "github_personal_access_token"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/secret-scanning/push-protection-bypasses",
+        "body": {
+          "reason": "false_positive",
+          "placeholder_id": "gone"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Validation Failed",
+          "errors": [
+            {
+              "message": "placeholder_id is invalid or has expired"
+            }
+          ],
+          "documentation_url": "https://docs.github.com/rest/secret-scanning/push-protection#create-a-push-protection-bypass"
+        }
+      }
+    }
+  ]
+}
