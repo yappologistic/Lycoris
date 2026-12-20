@@ -172,7 +172,7 @@ jobs:
   # The one check the ruleset requires: it passes only when every job above passed.
   ci-ok:
     name: ci-ok
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [fmt, tidy, clippy, docs, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

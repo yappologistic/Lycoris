@@ -66,7 +66,8 @@ pub(crate) const WIDTH: u16 = 1440;
 pub(crate) const HEIGHT: u16 = 900;
 
 /// The environment variable that turns a missing GPU adapter into a failure, so a machine
-/// meant to render (CI, `cargo xtask screenshot`) cannot pass every render test by skipping.
+/// meant to render (a GPU machine running `cargo xtask screenshot`) cannot pass every render test
+/// by skipping.
 const REQUIRE_GPU: &str = "LYCORIS_REQUIRE_GPU";
 
 /// Whether this machine can render. Without a GPU adapter it prints `SKIPPED: no GPU adapter`
