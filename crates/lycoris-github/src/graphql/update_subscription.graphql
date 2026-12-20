@@ -1,0 +1,7 @@
+# Subscribes to or unsubscribes from a pull request's or issue's notifications.
+# docs.github.com/en/graphql/reference/mutations#updatesubscription
+mutation UpdateSubscription($id: ID!, $state: SubscriptionState!) {
+  updateSubscription(input: { subscribableId: $id, state: $state }) {
+    subscribable { viewerSubscription }
+  }
+}

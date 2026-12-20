@@ -1,0 +1,46 @@
+# source: https://github.com/tokio-rs/tokio/blob/8bdf1e9dfdaa85808bdbe6ac9b0173100fde9951/.github/workflows/ci.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+on:
+  push:
+    branches: ["master", "tokio-*.x"]
+  pull_request:
+    branches: ["master", "tokio-*.x"]
+
+name: CI
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  RUSTFLAGS: -Dwarnings
+  RUST_BACKTRACE: 1
+  RUSTUP_WINDOWS_PATH_ADD_BIN: 1
+  # Change to specific Rust release to pin
+  rust_stable: stable
+  rust_nightly: nightly-2026-03-01
+  # Pin a specific miri version
+  rust_miri_nightly: nightly-2026-08-17
+  rust_emscripten_nightly: nightly-2026-08-17
+  emsdk_version: '7.0.0'
+  rust_clippy: '1.95'
+  # When updating this, also update:
+  # - README.md
+  # - tokio/README.md
+  # - CONTRIBUTING.md
+  # - tokio/Cargo.toml
+  # - tokio-util/Cargo.toml
+  # - tokio-test/Cargo.toml
+  # - tokio-stream/Cargo.toml
+  rust_min: '1.85'
+  # This excludes unstable features like io_uring,
+  # which require '--cfg tokio_unstable'.
+  TOKIO_STABLE_FEATURES: "full,test-util"
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+

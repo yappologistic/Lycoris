@@ -1,0 +1,94 @@
+{
+  "description": "The files of octocat/Hello-World#1347 over two pages: a modified file with its patch, a pure rename (no patch), a removed binary file (no patch), and on the second page (linked under /repositories/<id>/\u2026) an added file. The first page has an ETag; the second links back.",
+  "source": "Written for these tests from the REST reference (docs.github.com/en/rest/pulls/pulls#list-pull-requests-files, read 2026-12-05): field names, statuses and the omitted `patch` of binary files as documented. Names, shas and texts are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/files?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"0f1d\"",
+          "link": "<https://api.github.com/repositories/1296269/pulls/1347/files?per_page=100&page=2>; rel=\"next\", <https://api.github.com/repositories/1296269/pulls/1347/files?per_page=100&page=2>; rel=\"last\""
+        },
+        "body": [
+          {
+            "sha": "bbcd538c8e72b8c175046e27cc8f907076331401",
+            "filename": "README.md",
+            "status": "modified",
+            "additions": 2,
+            "deletions": 1,
+            "changes": 3,
+            "blob_url": "https://github.com/octocat/Hello-World/blob/6dcb09b5b57875f334f61aebed695e2e4193db5e/README.md",
+            "raw_url": "https://github.com/octocat/Hello-World/raw/6dcb09b5b57875f334f61aebed695e2e4193db5e/README.md",
+            "contents_url": "https://api.github.com/repos/octocat/Hello-World/contents/README.md?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "patch": "@@ -1,3 +1,4 @@\n # Hello-World\n-Hello world!\n+Hello, world!\n+A second line.\n My first repository on GitHub."
+          },
+          {
+            "sha": "bbcd538c8e72b8c175046e27cc8f907076331401",
+            "filename": "docs/guide.md",
+            "status": "renamed",
+            "additions": 0,
+            "deletions": 0,
+            "changes": 0,
+            "blob_url": "https://github.com/octocat/Hello-World/blob/6dcb09b5b57875f334f61aebed695e2e4193db5e/docs/guide.md",
+            "raw_url": "https://github.com/octocat/Hello-World/raw/6dcb09b5b57875f334f61aebed695e2e4193db5e/docs/guide.md",
+            "contents_url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/guide.md?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "previous_filename": "guide.md"
+          },
+          {
+            "sha": "bbcd538c8e72b8c175046e27cc8f907076331401",
+            "filename": "logo.png",
+            "status": "removed",
+            "additions": 0,
+            "deletions": 0,
+            "changes": 0,
+            "blob_url": "https://github.com/octocat/Hello-World/blob/6dcb09b5b57875f334f61aebed695e2e4193db5e/logo.png",
+            "raw_url": "https://github.com/octocat/Hello-World/raw/6dcb09b5b57875f334f61aebed695e2e4193db5e/logo.png",
+            "contents_url": "https://api.github.com/repos/octocat/Hello-World/contents/logo.png?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repositories/1296269/pulls/1347/files?per_page=100&page=2"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "11",
+          "etag": "W/\"0f1e\""
+        },
+        "body": [
+          {
+            "sha": "bbcd538c8e72b8c175046e27cc8f907076331401",
+            "filename": "src/backoff.rs",
+            "status": "added",
+            "additions": 3,
+            "deletions": 0,
+            "changes": 3,
+            "blob_url": "https://github.com/octocat/Hello-World/blob/6dcb09b5b57875f334f61aebed695e2e4193db5e/src/backoff.rs",
+            "raw_url": "https://github.com/octocat/Hello-World/raw/6dcb09b5b57875f334f61aebed695e2e4193db5e/src/backoff.rs",
+            "contents_url": "https://api.github.com/repos/octocat/Hello-World/contents/src/backoff.rs?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "patch": "@@ -0,0 +1,3 @@\n+pub fn delay(attempt: u32) -> u32 {\n+    1 << attempt.min(6)\n+}"
+          }
+        ]
+      }
+    }
+  ]
+}

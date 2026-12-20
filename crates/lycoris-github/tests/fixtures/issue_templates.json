@@ -1,0 +1,132 @@
+{
+  "description": "The template folder of octo-org/hello-world through the contents API: the listing, then each template file raw (the oversized file, the text file and the folder are not fetched).",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/rest/repos/contents#get-repository-content (directory listing and the application/vnd.github.raw+json media type) and https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/configuring-issue-templates-for-your-repository, API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "name": "10_bug.yml",
+            "path": ".github/ISSUE_TEMPLATE/10_bug.yml",
+            "type": "file",
+            "size": 600,
+            "sha": "0000000000000000000000000000000000000000",
+            "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/10_bug.yml?ref=main"
+          },
+          {
+            "name": "config.yml",
+            "path": ".github/ISSUE_TEMPLATE/config.yml",
+            "type": "file",
+            "size": 120,
+            "sha": "0000000000000000000000000000000000000000",
+            "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/config.yml?ref=main"
+          },
+          {
+            "name": "feature.md",
+            "path": ".github/ISSUE_TEMPLATE/feature.md",
+            "type": "file",
+            "size": 600,
+            "sha": "0000000000000000000000000000000000000000",
+            "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/feature.md?ref=main"
+          },
+          {
+            "name": "huge.md",
+            "path": ".github/ISSUE_TEMPLATE/huge.md",
+            "type": "file",
+            "size": 500000,
+            "sha": "0000000000000000000000000000000000000000",
+            "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/huge.md?ref=main"
+          },
+          {
+            "name": "README.txt",
+            "path": ".github/ISSUE_TEMPLATE/README.txt",
+            "type": "file",
+            "size": 600,
+            "sha": "0000000000000000000000000000000000000000",
+            "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/README.txt?ref=main"
+          },
+          {
+            "name": "archive",
+            "path": ".github/ISSUE_TEMPLATE/archive",
+            "type": "dir",
+            "size": 0,
+            "sha": "0000000000000000000000000000000000000000",
+            "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/archive?ref=main"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/10_bug.yml",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body_text": "name: Bug report\ndescription: Something is broken\nlabels: [bug]\nbody:\n  - type: textarea\n    id: what\n    attributes:\n      label: What happened?\n    validations:\n      required: true\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/config.yml",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body_text": "blank_issues_enabled: false\ncontact_links:\n  - name: Questions\n    url: https://github.com/orgs/octo-org/discussions\n    about: Ask in Discussions.\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE/feature.md",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body_text": "---\nname: Feature request\nabout: Suggest an idea\nlabels: enhancement\n---\n\n## Idea\n"
+      }
+    }
+  ]
+}

@@ -1,0 +1,210 @@
+{
+  "description": "The detail's writes on #1347: title edit, base change and close, requesting and withdrawing reviews, draft and ready, and a subscription refused for a token without the notifications scope.",
+  "source": "Written from docs.github.com/en/rest/pulls/pulls#update-a-pull-request, /en/rest/pulls/review-requests (request, remove) and the GraphQL mutations convertPullRequestToDraft, markPullRequestReadyForReview and updateSubscription (2026-03-10); the INSUFFICIENT_SCOPES answer is the one GitHub returned to a read-only probe with a nonexistent id on 2026-12-04. Write calls are never made against GitHub to record fixtures; response bodies are trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347",
+        "body": {
+          "title": "Back off when rate limited"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347,
+          "title": "Back off when rate limited"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347",
+        "body": {
+          "state": "closed",
+          "base": "develop"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347,
+          "state": "closed"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers",
+        "body": {
+          "reviewers": [
+            "mkovac"
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers",
+        "body": {
+          "reviewers": [
+            "hubot"
+          ],
+          "team_reviewers": [
+            "core"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "number": 1347
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "ConvertPullToDraft",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "convertPullRequestToDraft": {
+              "pullRequest": {
+                "isDraft": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "MarkPullReady",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "markPullRequestReadyForReview": {
+              "pullRequest": {
+                "isDraft": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UpdateSubscription",
+          "variables": {
+            "id": "PR_kwDOAAABmc5xyz01",
+            "state": "UNSUBSCRIBED"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "errors": [
+            {
+              "type": "INSUFFICIENT_SCOPES",
+              "locations": [
+                {
+                  "line": 4,
+                  "column": 3
+                }
+              ],
+              "message": "Your token has not been granted the required scopes to execute this query. The 'updateSubscription' field requires one of the following scopes: ['notifications'], but your token has only been granted the: ['gist', 'read:org', 'repo', 'workflow'] scopes. Please modify your token's scopes at: https://github.com/settings/tokens."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

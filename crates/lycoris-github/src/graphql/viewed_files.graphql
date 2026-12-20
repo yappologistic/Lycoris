@@ -1,0 +1,13 @@
+# One page of the viewer's "Viewed" marks on a pull request's files.
+# Fields per docs.github.com/en/graphql/reference/objects#pullrequestchangedfile.
+query ViewedFiles($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      files(first: 100, after: $after) {
+        pageInfo { endCursor hasNextPage }
+        nodes { path viewerViewedState }
+      }
+    }
+  }
+}

@@ -1,0 +1,137 @@
+{
+  "description": "GET /repos/zed-industries/async-task: a fork, whose parent is smol-rs/async-task.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04; link-template `*_url` fields the client never reads were removed; nested parent/source objects trimmed to their identity fields.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/zed-industries/async-task"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:27:59 GMT",
+          "etag": "W/\"69950622bab34e5aefe9abea64a922f12331a12cd5d7b25a81b0e0794dc73440\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4995",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "5"
+        },
+        "body": {
+          "id": 340761251,
+          "node_id": "MDEwOlJlcG9zaXRvcnkzNDA3NjEyNTE=",
+          "name": "async-task",
+          "full_name": "zed-industries/async-task",
+          "private": false,
+          "owner": {
+            "login": "zed-industries",
+            "id": 79345384,
+            "node_id": "MDEyOk9yZ2FuaXphdGlvbjc5MzQ1Mzg0",
+            "avatar_url": "https://avatars.githubusercontent.com/u/79345384?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/zed-industries",
+            "html_url": "https://github.com/zed-industries",
+            "type": "Organization",
+            "user_view_type": "public",
+            "site_admin": false
+          },
+          "html_url": "https://github.com/zed-industries/async-task",
+          "description": "Task abstraction for building executors",
+          "fork": true,
+          "url": "https://api.github.com/repos/zed-industries/async-task",
+          "created_at": "2021-02-20T21:53:59Z",
+          "updated_at": "2026-10-07T12:05:09Z",
+          "pushed_at": "2026-10-07T13:59:41Z",
+          "ssh_url": "git@github.com:zed-industries/async-task.git",
+          "clone_url": "https://github.com/zed-industries/async-task.git",
+          "homepage": null,
+          "size": 223,
+          "stargazers_count": 1,
+          "watchers_count": 1,
+          "language": "Rust",
+          "has_issues": false,
+          "has_projects": true,
+          "has_wiki": true,
+          "has_pages": false,
+          "has_discussions": false,
+          "forks_count": 6,
+          "archived": false,
+          "disabled": false,
+          "open_issues_count": 0,
+          "license": {
+            "key": "apache-2.0",
+            "name": "Apache License 2.0",
+            "spdx_id": "Apache-2.0",
+            "url": "https://api.github.com/licenses/apache-2.0",
+            "node_id": "MDc6TGljZW5zZTI="
+          },
+          "allow_forking": true,
+          "is_template": false,
+          "web_commit_signoff_required": false,
+          "has_pull_requests": true,
+          "pull_request_creation_policy": "all",
+          "topics": [],
+          "visibility": "public",
+          "forks": 6,
+          "open_issues": 0,
+          "watchers": 1,
+          "default_branch": "master",
+          "permissions": {
+            "admin": false,
+            "maintain": false,
+            "push": false,
+            "triage": false,
+            "pull": true
+          },
+          "temp_clone_token": "",
+          "custom_properties": {},
+          "organization": {
+            "login": "zed-industries",
+            "id": 79345384,
+            "node_id": "MDEyOk9yZ2FuaXphdGlvbjc5MzQ1Mzg0",
+            "avatar_url": "https://avatars.githubusercontent.com/u/79345384?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/zed-industries",
+            "html_url": "https://github.com/zed-industries",
+            "type": "Organization",
+            "user_view_type": "public",
+            "site_admin": false
+          },
+          "parent": {
+            "id": 262871328,
+            "node_id": "MDEwOlJlcG9zaXRvcnkyNjI4NzEzMjg=",
+            "name": "async-task",
+            "full_name": "smol-rs/async-task",
+            "owner": {
+              "login": "smol-rs",
+              "id": 73748432,
+              "type": "Organization"
+            },
+            "private": false,
+            "html_url": "https://github.com/smol-rs/async-task",
+            "fork": false
+          },
+          "source": {
+            "id": 262871328,
+            "node_id": "MDEwOlJlcG9zaXRvcnkyNjI4NzEzMjg=",
+            "name": "async-task",
+            "full_name": "smol-rs/async-task",
+            "owner": {
+              "login": "smol-rs",
+              "id": 73748432,
+              "type": "Organization"
+            },
+            "private": false,
+            "html_url": "https://github.com/smol-rs/async-task",
+            "fork": false
+          },
+          "network_count": 68,
+          "subscribers_count": 0
+        }
+      }
+    }
+  ]
+}

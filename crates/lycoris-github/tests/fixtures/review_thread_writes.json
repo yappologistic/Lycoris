@@ -1,0 +1,170 @@
+{
+  "description": "Resolving and unresolving a review thread, hiding a comment as off topic, showing it again, and deleting a review comment.",
+  "source": "Written from the GraphQL mutations resolveReviewThread, unresolveReviewThread, minimizeComment, unminimizeComment and deletePullRequestReviewComment (docs.github.com/en/graphql/reference/mutations, read 2026-12-05) using the committed .graphql files. Write calls are never made against GitHub to record fixtures; ids are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "ResolveReviewThread",
+          "variables": {
+            "id": "PRRT_kwDOAAABmc000001"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "resolveReviewThread": {
+              "thread": {
+                "id": "PRRT_kwDOAAABmc000001",
+                "isResolved": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UnresolveReviewThread",
+          "variables": {
+            "id": "PRRT_kwDOAAABmc000003"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "unresolveReviewThread": {
+              "thread": {
+                "id": "PRRT_kwDOAAABmc000003",
+                "isResolved": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "MinimizeComment",
+          "variables": {
+            "id": "PRRC_kwDOAAABmc000003",
+            "classifier": "OFF_TOPIC"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "minimizeComment": {
+              "minimizedComment": {
+                "isMinimized": true,
+                "minimizedReason": "off-topic"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "UnminimizeComment",
+          "variables": {
+            "id": "PRRC_kwDOAAABmc000004"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "unminimizeComment": {
+              "unminimizedComment": {
+                "isMinimized": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "DeleteReviewComment",
+          "variables": {
+            "id": "PRRC_kwDOAAABmc000002"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "deletePullRequestReviewComment": {
+              "pullRequestReview": {
+                "id": "PRR_kwDOAAABmc000002"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "description": "Images in a comment, each one ranged GET: an attachment on github.com (sent with the token; the redirect to S3 is followed by the transport), a small anonymous image from a server that ignores ranges, one whose Content-Range total is larger than the cap, one a server sends whole although larger than the cap, and a small image answered as a range.",
+  "source": "User attachments are served from https://github.com/user-attachments/assets/<id> (docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files), which redirects to an S3 URL presigned for GET only (HEAD gets 403; checked December 2026). Range and Content-Range per RFC 9110 §14.2 and §14.4. Image bytes are placeholders.",
+  "exchanges": [
+    {
+      "request": { "method": "GET", "url": "https://github.com/user-attachments/assets/2f1c7a40-1d1e-4b0a-9d1c-3a6f0b7d2e11", "headers": { "range": "bytes=0-10485760" } },
+      "response": { "status": 206, "headers": { "content-type": "image/png", "content-range": "bytes 0-6/7" }, "body_text": "PNGDATA" }
+    },
+    {
+      "request": { "method": "GET", "url": "https://images.example.com/small.gif", "headers": { "range": "bytes=0-10485760" } },
+      "response": { "status": 200, "headers": { "content-type": "image/gif" }, "body_text": "GIF8" }
+    },
+    {
+      "request": { "method": "GET", "url": "https://images.example.com/huge.png", "headers": { "range": "bytes=0-10485760" } },
+      "response": { "status": 206, "headers": { "content-type": "image/png", "content-range": "bytes 0-10485760/20000000" }, "body_text": "PART" }
+    },
+    {
+      "request": { "method": "GET", "url": "https://images.example.com/cut.png", "headers": { "range": "bytes=0-10485760" } },
+      "response": { "status": 206, "headers": { "content-type": "image/png", "content-range": "bytes 0-3/9" }, "body_text": "PART" }
+    },
+    {
+      "request": { "method": "GET", "url": "https://images.example.com/gone.png", "headers": { "range": "bytes=0-10485760" } },
+      "response": { "status": 404, "headers": { "content-type": "text/plain" }, "body_text": "Not Found" }
+    }
+  ]
+}

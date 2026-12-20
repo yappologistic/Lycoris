@@ -1,0 +1,176 @@
+{
+  "description": "RepositoryAbout: the About facts of octo-org/hello-world (description, website, topics with a null node, counts, an SPDX licence, default branch); then a bare repository (no description, an empty website, a licence GitHub could not identify, no default branch); then a repository the token cannot see.",
+  "source": "Hand-written for Lycoris (no real account data) on the shapes documented at https://docs.github.com/en/graphql/reference/objects#repository (read 2026-12-12): description, homepageUrl, isArchived, stargazerCount, forkCount, watchers.totalCount, licenseInfo { name spdxId }, defaultBranchRef, repositoryTopics; an unknown repository answers `repository: null` with a NOT_FOUND error.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RepositoryAbout",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-12T22:00:00Z"
+            },
+            "repository": {
+              "description": "  A small greeting service  ",
+              "homepageUrl": "https://hello.example.com",
+              "isArchived": false,
+              "stargazerCount": 1280,
+              "forkCount": 96,
+              "watchers": {
+                "totalCount": 41
+              },
+              "licenseInfo": {
+                "name": "MIT License",
+                "spdxId": "MIT"
+              },
+              "defaultBranchRef": {
+                "name": "main"
+              },
+              "repositoryTopics": {
+                "nodes": [
+                  {
+                    "topic": {
+                      "name": "rust"
+                    }
+                  },
+                  null,
+                  {
+                    "topic": {
+                      "name": "greeting"
+                    }
+                  },
+                  {
+                    "topic": {
+                      "name": "cli"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RepositoryAbout",
+          "variables": {
+            "owner": "octo-org",
+            "name": "bare"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-12T22:00:00Z"
+            },
+            "repository": {
+              "description": null,
+              "homepageUrl": "",
+              "isArchived": true,
+              "stargazerCount": 0,
+              "forkCount": 0,
+              "watchers": {
+                "totalCount": 1
+              },
+              "licenseInfo": {
+                "name": "Other",
+                "spdxId": "NOASSERTION"
+              },
+              "defaultBranchRef": null,
+              "repositoryTopics": {
+                "nodes": []
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RepositoryAbout",
+          "variables": {
+            "owner": "octo-org",
+            "name": "secret"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-12T22:00:00Z"
+            },
+            "repository": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "repository"
+              ],
+              "locations": [
+                {
+                  "line": 5,
+                  "column": 3
+                }
+              ],
+              "message": "Could not resolve to a Repository with the name 'octo-org/secret'."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

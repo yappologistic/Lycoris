@@ -1,0 +1,7 @@
+# Clears the viewer's "Viewed" mark on a pull request's file; REST has no equivalent.
+# docs.github.com/en/graphql/reference/mutations#unmarkfileasviewed
+mutation UnmarkFileAsViewed($pullRequestId: ID!, $path: String!) {
+  unmarkFileAsViewed(input: { pullRequestId: $pullRequestId, path: $path }) {
+    clientMutationId
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "description": "The labels of octocat/Hello-World over two pages, then its open milestones.",
+  "source": "Written from docs.github.com/en/rest/issues/labels#list-labels-for-a-repository and /en/rest/issues/milestones#list-milestones (2026-03-10); the second page's link is the `/repositories/{id}` form GitHub uses; bodies trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/labels?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "link": "<https://api.github.com/repositories/1296269/labels?per_page=100&page=2>; rel=\"next\", <https://api.github.com/repositories/1296269/labels?per_page=100&page=2>; rel=\"last\""
+        },
+        "body": [
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "bug",
+            "color": "d73a4a",
+            "default": false,
+            "description": "Something isn't working"
+          },
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "good first issue",
+            "color": "7057ff",
+            "default": false,
+            "description": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repositories/1296269/labels?per_page=100&page=2"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "id": 1,
+            "node_id": "LA_1",
+            "url": "",
+            "name": "network",
+            "color": "0e8a16",
+            "default": false,
+            "description": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/milestones?state=open&sort=due_on&direction=asc&per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796380000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "number": 4,
+            "title": "v1.2",
+            "state": "open",
+            "due_on": "2026-12-20T08:00:00Z",
+            "description": "Rate limits"
+          },
+          {
+            "number": 5,
+            "title": "Someday",
+            "state": "open",
+            "due_on": null,
+            "description": null
+          }
+        ]
+      }
+    }
+  ]
+}

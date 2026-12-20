@@ -1,0 +1,26 @@
+{
+  "description": "Uploading a PNG for cli/cli (repository id 212613049, as `repo.json` reads it): the asset URL comes back.",
+  "source": "Written from the GitHub CLI's attachment upload, `cli/cli` `internal/attachments/client.go` (`postAsset`, `uploadError`) and `userasset.go` (`contentTypes`, size limits) at commit a2e5290fb623f189fd78b631d755e295a454ee42 (2026-12-04): the endpoint, query, headers and `{\"url\": ...}` answer; the service is not documented on docs.github.com, whose \"Attaching files\" page (docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files) gives the same limits (10 MB images, 100 MB videos on paid plans). gh accepts any 2xx; the status, ids and asset URLs here are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://uploads.github.com/user-attachments/assets?name=Screen%20Shot.png&content_type=image%2Fpng&repository_id=212613049",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "url": "https://github.com/user-attachments/assets/2f0c6b3e-8d7a-4c1e-9a51-0d6f2b7c4e11"
+        }
+      }
+    }
+  ]
+}

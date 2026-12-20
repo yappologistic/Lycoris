@@ -1,0 +1,540 @@
+{
+  "description": "IssueDetail of octo-org/hello-world#231 with its sub-issues, dependencies, issue field values, linked branch, the default branch's head, and one of every issue event the conversation draws (ISS-12).",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/objects#issue (subIssues, blockedBy, blocking, issueFieldValues, linkedBranches), https://docs.github.com/en/graphql/reference/unions#issuetimelineitems, https://docs.github.com/en/graphql/reference/unions#issuefieldvalue and https://docs.github.com/en/graphql/reference/objects#linkedbranch, API version 2026-03-10, read 2026-12-12.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "IssueDetail",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world",
+            "number": 231
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4980,
+              "resetAt": "2026-12-04T17:00:00Z"
+            },
+            "repository": {
+              "hasIssuesEnabled": true,
+              "viewerPermission": "WRITE",
+              "defaultBranchRef": {
+                "name": "main",
+                "target": {
+                  "oid": "0123456789abcdef0123456789abcdef01234567"
+                }
+              },
+              "issue": {
+                "id": "I_kwDOExtras231",
+                "fullDatabaseId": "3500000231",
+                "number": 231,
+                "title": "Fetch scheduler stalls after sleep",
+                "body": "After resume the scheduler never fires.",
+                "bodyHTML": "",
+                "url": "https://github.com/octo-org/hello-world/issues/231",
+                "state": "OPEN",
+                "stateReason": null,
+                "author": {
+                  "__typename": "User",
+                  "login": "mona",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                },
+                "createdAt": "2026-11-20T09:00:00Z",
+                "updatedAt": "2026-12-03T10:00:00Z",
+                "lastEditedAt": "2026-11-21T09:00:00Z",
+                "locked": false,
+                "activeLockReason": null,
+                "labels": {
+                  "nodes": []
+                },
+                "assignees": {
+                  "nodes": []
+                },
+                "milestone": null,
+                "issueType": {
+                  "name": "Bug",
+                  "color": "RED"
+                },
+                "subIssues": {
+                  "totalCount": 3,
+                  "nodes": [
+                    {
+                      "number": 233,
+                      "title": "Retry after wake",
+                      "url": "https://github.com/octo-org/hello-world/issues/233",
+                      "issueState": "CLOSED",
+                      "stateReason": "COMPLETED",
+                      "repository": {
+                        "nameWithOwner": "octo-org/hello-world"
+                      },
+                      "subIssuesSummary": {
+                        "total": 0,
+                        "completed": 0
+                      }
+                    },
+                    {
+                      "number": 235,
+                      "title": "Measure drift",
+                      "url": "https://github.com/octo-org/hello-world/issues/235",
+                      "issueState": "OPEN",
+                      "stateReason": null,
+                      "repository": {
+                        "nameWithOwner": "octo-org/hello-world"
+                      },
+                      "subIssuesSummary": {
+                        "total": 4,
+                        "completed": 1
+                      }
+                    },
+                    null
+                  ]
+                },
+                "blockedBy": {
+                  "totalCount": 1,
+                  "nodes": [
+                    {
+                      "number": 210,
+                      "title": "Clock source",
+                      "url": "https://github.com/octo-org/clock/issues/210",
+                      "issueState": "OPEN",
+                      "stateReason": null,
+                      "repository": {
+                        "nameWithOwner": "octo-org/clock"
+                      },
+                      "subIssuesSummary": {
+                        "total": 0,
+                        "completed": 0
+                      }
+                    }
+                  ]
+                },
+                "blocking": {
+                  "totalCount": 0,
+                  "nodes": []
+                },
+                "issueFieldValues": {
+                  "nodes": [
+                    {
+                      "__typename": "IssueFieldSingleSelectValue",
+                      "field": {
+                        "name": "Priority"
+                      },
+                      "option": "P1"
+                    },
+                    {
+                      "__typename": "IssueFieldNumberValue",
+                      "field": {
+                        "name": "Estimate"
+                      },
+                      "number": 3.0
+                    },
+                    {
+                      "__typename": "IssueFieldDateValue",
+                      "field": {
+                        "name": "Due"
+                      },
+                      "date": "2026-12-31"
+                    },
+                    {
+                      "__typename": "IssueFieldTextValue",
+                      "field": {
+                        "name": "Notes"
+                      },
+                      "text": "Only on laptops"
+                    },
+                    {
+                      "__typename": "IssueFieldMultiSelectValue",
+                      "field": {
+                        "name": "Platforms"
+                      },
+                      "options": [
+                        {
+                          "name": "Linux"
+                        },
+                        {
+                          "name": "BSD"
+                        }
+                      ]
+                    },
+                    {
+                      "__typename": "IssueFieldTextValue",
+                      "field": {
+                        "name": "Empty"
+                      },
+                      "text": "  "
+                    },
+                    {
+                      "__typename": "IssueFieldTextValue",
+                      "field": null,
+                      "text": "orphan"
+                    }
+                  ]
+                },
+                "linkedBranches": {
+                  "nodes": [
+                    {
+                      "ref": {
+                        "name": "231-fetch-scheduler-stalls",
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "ref": null
+                    }
+                  ]
+                },
+                "subIssuesSummary": {
+                  "total": 3,
+                  "completed": 1
+                },
+                "parent": null,
+                "closedByPullRequestsReferences": {
+                  "nodes": []
+                },
+                "viewerCanUpdate": true,
+                "viewerCanClose": true,
+                "viewerCanReopen": true,
+                "viewerCanLabel": true,
+                "viewerCanAssign": true,
+                "viewerCanReact": true,
+                "reactionGroups": [],
+                "timelineItems": {
+                  "totalCount": 18,
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOjE4",
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "__typename": "TransferredEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "fromRepository": {
+                        "nameWithOwner": "octo-org/old-home"
+                      }
+                    },
+                    {
+                      "__typename": "MarkedAsDuplicateEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "canonical": {
+                        "number": 198,
+                        "title": "Scheduler hangs",
+                        "url": "https://github.com/octo-org/hello-world/issues/198",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "PinnedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z"
+                    },
+                    {
+                      "__typename": "UnpinnedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z"
+                    },
+                    {
+                      "__typename": "ConnectedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "source": {
+                        "number": 231,
+                        "title": "Fetch scheduler stalls after sleep",
+                        "url": "https://github.com/octo-org/hello-world/issues/231",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      },
+                      "subject": {
+                        "number": 240,
+                        "title": "Wake the scheduler",
+                        "url": "https://github.com/octo-org/hello-world/issues/240",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "DisconnectedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "source": {
+                        "number": 231,
+                        "title": "Fetch scheduler stalls after sleep",
+                        "url": "https://github.com/octo-org/hello-world/issues/231",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      },
+                      "subject": {
+                        "number": 240,
+                        "title": "Wake the scheduler",
+                        "url": "https://github.com/octo-org/hello-world/issues/240",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "IssueTypeAddedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "issueType": {
+                        "name": "Task"
+                      }
+                    },
+                    {
+                      "__typename": "IssueTypeChangedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "issueType": {
+                        "name": "Bug"
+                      },
+                      "prevIssueType": {
+                        "name": "Task"
+                      }
+                    },
+                    {
+                      "__typename": "IssueTypeRemovedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "issueType": {
+                        "name": "Bug"
+                      }
+                    },
+                    {
+                      "__typename": "SubIssueAddedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "subIssue": {
+                        "number": 233,
+                        "title": "Retry after wake",
+                        "url": "https://github.com/octo-org/hello-world/issues/233",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "SubIssueRemovedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "subIssue": {
+                        "number": 234,
+                        "title": "Log wake events",
+                        "url": "https://github.com/octo-org/hello-world/issues/234",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "ParentIssueAddedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "parent": {
+                        "number": 200,
+                        "title": "Scheduler epic",
+                        "url": "https://github.com/octo-org/hello-world/issues/200",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "ParentIssueRemovedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "parent": {
+                        "number": 150,
+                        "title": "Old epic",
+                        "url": "https://github.com/octo-org/hello-world/issues/150",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "BlockedByAddedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "blockingIssue": {
+                        "number": 210,
+                        "title": "Clock source",
+                        "url": "https://github.com/octo-org/hello-world/issues/210",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "BlockedByRemovedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "blockingIssue": {
+                        "number": 211,
+                        "title": "Timer wheel",
+                        "url": "https://github.com/octo-org/hello-world/issues/211",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "BlockingAddedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "blockedIssue": {
+                        "number": 250,
+                        "title": "Release 0.3",
+                        "url": "https://github.com/octo-org/hello-world/issues/250",
+                        "issueState": "OPEN",
+                        "stateReason": null,
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "BlockingRemovedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "blockedIssue": null
+                    },
+                    {
+                      "__typename": "ReferencedEvent",
+                      "actor": {
+                        "__typename": "User",
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-25T10:00:00Z",
+                      "referencedCommit": {
+                        "oid": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                        "messageHeadline": "Wake the scheduler"
+                      },
+                      "commitRepository": {
+                        "nameWithOwner": "octo-org/hello-world"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[package]
+name = "lycoris-testkit"
+description = "Test fixtures: scripted git repositories and git oracles (dev-only)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bstr.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

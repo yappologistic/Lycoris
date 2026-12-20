@@ -1,0 +1,151 @@
+{
+  "description": "RepoFilterOptions: the labels, open milestones and assignable people the list filters of octo-org/hello-world offer, in one round trip; then a repository the token cannot see. The repository has more labels than one page holds (totalCount 140), a null node, and a person without a display name.",
+  "source": "Hand-written for Lycoris (no real account data) on the shape of a live response read on 2026-12-05 from api.github.com with a read-only `gh api graphql` call running the committed `src/graphql/repo_filter_options.graphql` (cost 1). Docs: https://docs.github.com/en/graphql/reference/objects#repository (labels, milestones, assignableUsers), https://docs.github.com/en/graphql/reference/objects#label, https://docs.github.com/en/graphql/reference/objects#milestone and https://docs.github.com/en/graphql/reference/objects#user, API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RepoFilterOptions",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T20:00:00Z"
+            },
+            "repository": {
+              "labels": {
+                "totalCount": 140,
+                "nodes": [
+                  {
+                    "name": "bug",
+                    "color": "d73a4a",
+                    "description": "Something isn't working"
+                  },
+                  null,
+                  {
+                    "name": "good first issue",
+                    "color": "7057ff",
+                    "description": null
+                  },
+                  {
+                    "name": "size:XS",
+                    "color": "ededed",
+                    "description": "0-9 changed lines"
+                  }
+                ]
+              },
+              "milestones": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "number": 4,
+                    "title": "0.2",
+                    "dueOn": "2026-12-20T08:00:00Z",
+                    "description": "The GitHub screens"
+                  },
+                  {
+                    "number": 7,
+                    "title": "Next release",
+                    "dueOn": null,
+                    "description": null
+                  }
+                ]
+              },
+              "assignableUsers": {
+                "totalCount": 3,
+                "nodes": [
+                  {
+                    "login": "monalisa",
+                    "databaseId": 2,
+                    "name": "Mona Lisa",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                  },
+                  {
+                    "login": "hubot",
+                    "databaseId": 3,
+                    "name": "",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                  },
+                  {
+                    "login": "octocat",
+                    "databaseId": null,
+                    "name": null,
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=64&v=4"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "RepoFilterOptions",
+          "variables": {
+            "owner": "octo-org",
+            "name": "secret"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T20:00:00Z"
+            },
+            "repository": null
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "repository"
+              ],
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Could not resolve to a Repository with the name 'octo-org/secret'."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

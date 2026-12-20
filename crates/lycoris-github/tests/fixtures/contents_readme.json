@@ -1,0 +1,75 @@
+{
+  "description": "The README of octo-org/hello-world as GitHub has it at a commit, with the raw media type (the body is the file); then a repository without a README (404); then the default branch's README (no ref).",
+  "source": "Hand-written for Lycoris (no real account data) on the shapes documented at https://docs.github.com/en/rest/repos/contents#get-a-repository-readme (read 2026-12-12): `ref` names the commit, branch or tag; the `application/vnd.github.raw+json` media type returns the raw file contents; 404 when the repository has no README.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/readme?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "content-type": "application/vnd.github.raw+json; charset=utf-8"
+        },
+        "body_text": "# Hello World\n\nA small greeting service.\n\n- says hello\n- says goodbye\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/bare/readme?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/repos/contents#get-a-repository-readme",
+          "status": "404"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/readme",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "content-type": "application/vnd.github.raw+json; charset=utf-8"
+        },
+        "body_text": "# Hello World\n"
+      }
+    }
+  ]
+}

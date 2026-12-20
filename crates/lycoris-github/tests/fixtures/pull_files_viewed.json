@@ -1,0 +1,116 @@
+{
+  "description": "The viewer's marks on the files of octocat/Hello-World#1347 over two pages: README.md viewed, docs/guide.md dismissed (changed since it was viewed), logo.png unviewed, and on the second page src/backoff.rs viewed.",
+  "source": "Written for these tests from the GraphQL reference (docs.github.com/en/graphql/reference/objects#pullrequestchangedfile, enums#fileviewedstate; read 2026-12-05) using the committed src/graphql/viewed_files.graphql. Names and cursors are placeholders.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "ViewedFiles",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347,
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "files": {
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOjM=",
+                    "hasNextPage": true
+                  },
+                  "nodes": [
+                    {
+                      "path": "README.md",
+                      "viewerViewedState": "VIEWED"
+                    },
+                    {
+                      "path": "docs/guide.md",
+                      "viewerViewedState": "DISMISSED"
+                    },
+                    {
+                      "path": "logo.png",
+                      "viewerViewedState": "UNVIEWED"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "ViewedFiles",
+          "variables": {
+            "owner": "octocat",
+            "name": "Hello-World",
+            "number": 1347,
+            "after": "Y3Vyc29yOjM="
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T11:00:00Z"
+            },
+            "repository": {
+              "pullRequest": {
+                "files": {
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOjQ=",
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "path": "src/backoff.rs",
+                      "viewerViewedState": "VIEWED"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

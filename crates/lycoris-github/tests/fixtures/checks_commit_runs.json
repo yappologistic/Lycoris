@@ -1,0 +1,128 @@
+{
+  "description": "GET \u2026/commits/{ref}/check-runs?filter=latest: two GitHub Actions jobs (one failed with 2 annotations) and another app's check with a title, summary and text.",
+  "source": "Shape of the `check-run-paginated` example of `checks/list-for-ref` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04), docs page https://docs.github.com/rest/checks/runs#list-check-runs-for-a-git-reference; trimmed, names and ids invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/commits/acb5820ced9479c074f688cc328bf03f341a511d/check-runs?filter=latest&per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "12",
+          "etag": "W/\"check-runs-acb5820\""
+        },
+        "body": {
+          "total_count": 3,
+          "check_runs": [
+            {
+              "id": 399444496,
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "node_id": "CR_kwDOAAA",
+              "external_id": "",
+              "url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444496",
+              "html_url": "https://github.com/octocat/Hello-World/runs/399444496",
+              "details_url": "https://github.com/octocat/Hello-World/actions/runs/30433642/job/399444496",
+              "status": "completed",
+              "conclusion": "failure",
+              "started_at": "2026-12-04T06:00:10Z",
+              "completed_at": "2026-12-04T06:03:10Z",
+              "output": {
+                "title": "test",
+                "summary": "",
+                "text": null,
+                "annotations_count": 2,
+                "annotations_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444496/annotations"
+              },
+              "name": "test",
+              "check_suite": {
+                "id": 414944374
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions",
+                "owner": {
+                  "login": "github"
+                }
+              },
+              "pull_requests": []
+            },
+            {
+              "id": 399444497,
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "node_id": "CR_kwDOAAA",
+              "external_id": "",
+              "url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444497",
+              "html_url": "https://github.com/octocat/Hello-World/runs/399444497",
+              "details_url": "https://github.com/octocat/Hello-World/actions/runs/30433642/job/399444497",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-04T06:00:10Z",
+              "completed_at": "2026-12-04T06:03:10Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0,
+                "annotations_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444497/annotations"
+              },
+              "name": "lint",
+              "check_suite": {
+                "id": 414944374
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions",
+                "owner": {
+                  "login": "github"
+                }
+              },
+              "pull_requests": []
+            },
+            {
+              "id": 399445001,
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "node_id": "CR_kwDOAAA",
+              "external_id": "",
+              "url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399445001",
+              "html_url": "https://github.com/octocat/Hello-World/runs/399445001",
+              "details_url": "https://ci.example.com/octocat/Hello-World/commit/acb5820",
+              "status": "completed",
+              "conclusion": "neutral",
+              "started_at": "2026-12-04T06:00:10Z",
+              "completed_at": "2026-12-04T06:03:10Z",
+              "output": {
+                "title": "Coverage 87.4% (-0.3%)",
+                "summary": "**87.4%** of lines covered; 3 files changed coverage.",
+                "text": "| File | Coverage |\n|---|---|\n| src/parser.rs | 91.2% |",
+                "annotations_count": 0,
+                "annotations_url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399445001/annotations"
+              },
+              "name": "coverage",
+              "check_suite": {
+                "id": 414944374
+              },
+              "app": {
+                "id": 15368,
+                "slug": "coverage-bot",
+                "name": "Coverage Bot",
+                "owner": {
+                  "login": "github"
+                }
+              },
+              "pull_requests": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

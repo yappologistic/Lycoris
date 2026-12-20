@@ -1,0 +1,60 @@
+{
+  "description": "The live-log probe, replayed: a running job's finished step 2 is served (302, then the step's text from the blob host), while its running step 3 answers 404.",
+  "source": "Probed once with `gh api -H 'X-GitHub-Api-Version: 2026-03-10'` on 2026-12-04T18:57Z against job 145269257186 of run 47398057316 in rust-lang/rust while it ran: finished step 3 returned 200 text/plain (after the redirect), running step 30 and pending step 31 returned 404 with documentation_url https://docs.github.com/rest/actions/workflow-jobs#download-step-logs-for-a-workflow-run-job, and the whole job log 404ed at the blob. Re-created here on the fixture repository; signature fake, text written for the test.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444496/steps/2/logs"
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4985",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "15",
+          "location": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/workflow-job-run-399444496/logs/steps/step-logs-2.txt?rsct=text%2Fplain&se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&st=2026-12-04T06%3A20%3A55Z&sv=2025-11-05"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/workflow-job-run-399444496/logs/steps/step-logs-2.txt?rsct=text%2Fplain&se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&st=2026-12-04T06%3A20%3A55Z&sv=2025-11-05"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body_text": "\ufeff2026-12-04T06:20:12.1000000Z ##[group]Run actions/checkout@v5\n2026-12-04T06:20:12.2000000Z with:\n2026-12-04T06:20:12.3000000Z   fetch-depth: 1\n2026-12-04T06:20:12.4000000Z ##[endgroup]\n2026-12-04T06:20:15.0000000Z Checked out acb5820ced9479c074f688cc328bf03f341a511d\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444496/steps/3/logs"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4984",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "16",
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/actions/workflow-jobs#download-step-logs-for-a-workflow-run-job",
+          "status": "404"
+        }
+      }
+    }
+  ]
+}

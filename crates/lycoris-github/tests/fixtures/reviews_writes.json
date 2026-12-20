@@ -1,0 +1,234 @@
+{
+  "description": "Review writes on octocat/Hello-World#1347: start a pending review with a multi-line comment, add a one-line comment on the old side, reply to an existing thread inside the review, submit it requesting changes with a summary, approve another pull request state at once without comments, and discard a pending review. Write calls are never made against GitHub to record fixtures; response bodies are trimmed to what the docs' schemas name.",
+  "source": "https://docs.github.com/en/graphql/reference/mutations#addpullrequestreview (also #addpullrequestreviewthread, #addpullrequestreviewthreadreply, #submitpullrequestreview, #deletepullrequestreview; read 2026-12-05)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "AddPullRequestReview",
+          "variables": {
+            "pullRequestId": "PR_kwDOAAABmc5xyz01",
+            "commitOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "threads": [
+              {
+                "path": "src/backoff.rs",
+                "line": 12,
+                "side": "RIGHT",
+                "startLine": 10,
+                "startSide": "RIGHT",
+                "body": "Should this back off longer?"
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "addPullRequestReview": {
+              "pullRequestReview": {
+                "id": "PRR_kwDOAAABmc000009",
+                "databaseId": 9009,
+                "state": "PENDING"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "AddPullRequestReviewThread",
+          "variables": {
+            "reviewId": "PRR_kwDOAAABmc000009",
+            "path": "README.md",
+            "line": 3,
+            "side": "LEFT",
+            "body": "Typo"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "addPullRequestReviewThread": {
+              "thread": {
+                "id": "PRRT_kwDOAAABmc000093",
+                "comments": {
+                  "nodes": [
+                    {
+                      "id": "PRRC_kwDOAAABmc000093",
+                      "databaseId": 9093
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "AddPullRequestReviewThreadReply",
+          "variables": {
+            "reviewId": "PRR_kwDOAAABmc000009",
+            "threadId": "PRRT_kwDOAAABmc000001",
+            "body": "Agreed with the above."
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "addPullRequestReviewThreadReply": {
+              "comment": {
+                "id": "PRRC_kwDOAAABmc000092",
+                "databaseId": 9092
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "SubmitPullRequestReview",
+          "variables": {
+            "reviewId": "PRR_kwDOAAABmc000009",
+            "event": "REQUEST_CHANGES",
+            "body": "Two things before this goes in."
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "submitPullRequestReview": {
+              "pullRequestReview": {
+                "id": "PRR_kwDOAAABmc000009",
+                "state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-12-05T10:00:00Z"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "AddPullRequestReview",
+          "variables": {
+            "pullRequestId": "PR_kwDOAAABmc5xyz01",
+            "commitOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "event": "APPROVE"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "addPullRequestReview": {
+              "pullRequestReview": {
+                "id": "PRR_kwDOAAABmc000010",
+                "databaseId": 9010,
+                "state": "APPROVED"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "DeletePullRequestReview",
+          "variables": {
+            "reviewId": "PRR_kwDOAAABmc000011"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 10:00:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796480000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "deletePullRequestReview": {
+              "pullRequestReview": {
+                "id": "PRR_kwDOAAABmc000011"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

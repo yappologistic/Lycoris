@@ -1,0 +1,580 @@
+//! [`Scheduler`]: paces every request to a GitHub host the way GitHub's rate-limit pages ask,
+//! and holds a host back while it is rate-limiting us.
+//!
+//! The scheduler is a [`Transport`] that wraps the real one, so every [`Client`](crate::Client)
+//! built over it is paced without knowing it. It keeps one lane per API host
+//! (`api.github.com`, `ghe.example.com`), and in each lane:
+//!
+//! - at most [`MAX_READS_IN_FLIGHT`] reads run at once; requests the user started go before
+//!   background ones;
+//! - writes run one at a time, in the order they were sent, and each starts at least
+//!   [`WRITE_SPACING`] after the previous one finished ("wait at least one second between each
+//!   request" and "make requests serially", GitHub's REST best-practices page);
+//! - after a response, rate-limit headers are recorded per budget ([`RateResource`]) and a
+//!   refusal holds requests back. Budgets are read only from answers to requests that carried
+//!   the token ([`Request::carries_token`]): an anonymous request to the same host (an image a
+//!   comment links on the API host) draws on the address's budget of 60 an hour, which says
+//!   nothing about the account's. A `retry-after` or secondary refusal holds the host either
+//!   way, since it is the host asking for quiet:
+//!   - `retry-after` on a 403 or 429: the whole host waits that long;
+//!   - `x-ratelimit-remaining: 0`: that budget waits for `x-ratelimit-reset` (a REST 403 or
+//!     429, or a GraphQL 200: the GraphQL primary limit answers 200 with an error);
+//!   - otherwise a 403 or 429 about a secondary limit: the host waits [`SECONDARY_FIRST_WAIT`],
+//!     doubling with each refusal in a row up to [`SECONDARY_MAX_WAIT`]; any answer that is
+//!     not a refusal resets the doubling. Answers that arrive while the host is held came
+//!     from requests already on their way when the hold began: a refusal among them neither
+//!     doubles the wait nor a success resets it.
+//! - background requests also wait while less than a tenth of their budget is left, so the
+//!   user's own actions still have requests to spend.
+//!
+//! A held-back request is never sent and never queued for later: it fails at once with
+//! [`TransportError::Throttled`], which the client reports as
+//! [`ApiError::RateLimited`](crate::ApiError::RateLimited) with the time requests may resume.
+//! Callers decide when to ask again; nothing is retried here.
+//!
+//! Time comes from a [`Clock`]: [`HttpTransport::clock`](crate::HttpTransport::clock) in the
+//! app, [`ManualClock`] in tests, so waits are tested without real time passing.
+//!
+//! ```
+//! use std::sync::Arc;
+//! use lycoris_github::{Client, Host, ManualClock, ReplayTransport, Scheduler, Secret};
+//!
+//! let replay = Arc::new(ReplayTransport::new(Vec::new()));
+//! let clock = ManualClock::starting_at(chrono::Utc::now());
+//! let scheduler = Arc::new(Scheduler::new(replay, clock));
+//! let host = Host::new("github.com")?;
+//! // Every request of this client, and of its background clone, is paced per host.
+//! let client = Client::new(host, Secret::new("token".to_owned()), scheduler.clone());
+//! let polling = client.background();
+//! assert_eq!(scheduler.held_until("api.github.com"), None);
+//! # Ok::<(), lycoris_github::InvalidHost>(())
+//! ```
+//!
+//! # Threading
+//!
+//! `Send + Sync`; the lane state sits behind one short-held lock that is never held across an
+//! `.await`. Dropping a request's future gives its place in the queue (or its slot) back.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use futures::FutureExt as _;
+use futures::channel::oneshot;
+use futures::future::BoxFuture;
+use parking_lot::Mutex;
+
+use crate::rate_limit::{self, RateLimit, RateResource, Refusal};
+use crate::transport::{
+    DownloadProgressFn, DownloadSink, Priority, Request, RequestClass, Response, Transport,
+    TransportError,
+};
+
+/// Reads one host runs at once.
+pub const MAX_READS_IN_FLIGHT: usize = 4;
+/// The shortest gap between the end of one write and the start of the next.
+pub const WRITE_SPACING: Duration = Duration::from_secs(1);
+/// The first wait after a secondary-limit refusal that gave no wait of its own.
+pub const SECONDARY_FIRST_WAIT: Duration = Duration::from_mins(1);
+/// The longest wait the doubling after repeated secondary-limit refusals reaches.
+pub const SECONDARY_MAX_WAIT: Duration = Duration::from_mins(16);
+
+/// Where the scheduler's time comes from.
+pub trait Clock: Send + Sync + 'static {
+    /// The current time.
+    fn now(&self) -> DateTime<Utc>;
+    /// A future that completes after `duration`. Dropping it cancels the wait.
+    fn sleep(&self, duration: Duration) -> BoxFuture<'static, ()>;
+}
+
+/// Paces requests per host and holds hosts back while GitHub rate-limits them. See the module
+/// docs for the rules.
+pub struct Scheduler {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    transport: Arc<dyn Transport>,
+    clock: Arc<dyn Clock>,
+    lanes: Mutex<HashMap<String, Lane>>,
+}
+
+impl std::fmt::Debug for Scheduler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lanes = self.shared.lanes.lock();
+        f.debug_struct("Scheduler")
+            .field("hosts", &lanes.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+/// One host's queue, slots and holds.
+#[derive(Default)]
+struct Lane {
+    reads_in_flight: usize,
+    writing: bool,
+    last_write_done: Option<DateTime<Utc>>,
+    waiting: VecDeque<Waiter>,
+    next_waiter: u64,
+    /// The whole host is held (a `retry-after` or a secondary limit) until then.
+    held_until: Option<DateTime<Utc>>,
+    /// Secondary-limit holds in a row (refusals without a wait of their own). Refusals of
+    /// requests already on their way when the hold began count once, with the hold.
+    secondary_refusals: u32,
+    /// Budgets spent until their reset.
+    spent: HashMap<RateResource, DateTime<Utc>>,
+    /// The latest rate limit seen per budget.
+    limits: HashMap<RateResource, RateLimit>,
+}
+
+struct Waiter {
+    id: u64,
+    class: RequestClass,
+    priority: Priority,
+    grant: oneshot::Sender<()>,
+}
+
+impl Scheduler {
+    /// A scheduler sending through `transport`, timed by `clock`.
+    pub fn new(transport: Arc<dyn Transport>, clock: Arc<dyn Clock>) -> Scheduler {
+        Scheduler {
+            shared: Arc::new(Shared {
+                transport,
+                clock,
+                lanes: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// Until when every request to `api_host` (such as `api.github.com`) is held back, if it
+    /// is. Budget-specific holds (one spent budget) are not included.
+    pub fn held_until(&self, api_host: &str) -> Option<DateTime<Utc>> {
+        let now = self.shared.clock.now();
+        self.shared
+            .lanes
+            .lock()
+            .get(api_host)
+            .and_then(|lane| lane.held_until)
+            .filter(|until| *until > now)
+    }
+}
+
+impl Transport for Scheduler {
+    fn send(&self, request: Request) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let shared = self.shared.clone();
+        async move { shared.send(request, None).await }.boxed()
+    }
+
+    /// A download waits for its turn and is observed like any request, then streams through
+    /// the wrapped transport's own `download`; it holds its read slot until the body ended.
+    fn download(
+        &self,
+        request: Request,
+        sink: Box<dyn DownloadSink>,
+        progress: DownloadProgressFn,
+    ) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let shared = self.shared.clone();
+        async move { shared.send(request, Some((sink, progress))).await }.boxed()
+    }
+}
+
+impl Shared {
+    /// Sends `request` in its turn; with `download`, as a [`Transport::download`] into that
+    /// sink.
+    async fn send(
+        self: Arc<Self>,
+        request: Request,
+        download: Option<(Box<dyn DownloadSink>, DownloadProgressFn)>,
+    ) -> Result<Response, TransportError> {
+        let lane = request.url().host_str().unwrap_or_default().to_owned();
+        let resource = resource_of(&request);
+        let class = request.request_class();
+        let priority = request.request_priority();
+        let budget = request.carries_token();
+
+        self.check_held(&lane, resource, priority)?;
+        let mut permit = self.clone().acquire(lane.clone(), class, priority).await;
+        // A refusal may have arrived while this request waited for its turn.
+        self.check_held(&lane, resource, priority)?;
+        if class == RequestClass::Write
+            && let Some(wait) = self.write_wait(&lane)
+        {
+            self.clock.sleep(wait).await;
+        }
+        permit.sent = true;
+        let response = match download {
+            Some((sink, progress)) => self.transport.download(request, sink, progress).await,
+            None => self.transport.send(request).await,
+        };
+        if let Ok(response) = &response {
+            self.observe(&lane, resource, budget, response);
+        }
+        drop(permit);
+        response
+    }
+
+    /// Fails with [`TransportError::Throttled`] when the host, the request's budget, or (for a
+    /// background request) a nearly spent budget holds it back.
+    fn check_held(
+        &self,
+        lane: &str,
+        resource: RateResource,
+        priority: Priority,
+    ) -> Result<(), TransportError> {
+        let now = self.clock.now();
+        let lanes = self.shared_lanes();
+        let Some(lane) = lanes.get(lane) else {
+            return Ok(());
+        };
+        let held = [lane.held_until, lane.spent.get(&resource).copied()]
+            .into_iter()
+            .flatten()
+            .filter(|until| *until > now)
+            .max();
+        let saving = (priority == Priority::Background)
+            .then(|| lane.limits.get(&resource))
+            .flatten()
+            .filter(|limit| {
+                limit.reset_at > now && u64::from(limit.remaining) * 10 < u64::from(limit.limit)
+            })
+            .map(|limit| limit.reset_at);
+        match held.max(saving) {
+            Some(until) => Err(TransportError::Throttled { until }),
+            None => Ok(()),
+        }
+    }
+
+    fn shared_lanes(&self) -> parking_lot::MutexGuard<'_, HashMap<String, Lane>> {
+        self.lanes.lock()
+    }
+
+    /// Waits for a read slot or the write slot of `lane`.
+    async fn acquire(
+        self: Arc<Self>,
+        lane: String,
+        class: RequestClass,
+        priority: Priority,
+    ) -> Permit {
+        let (id, granted) = {
+            let mut lanes = self.lanes.lock();
+            let state = lanes.entry(lane.clone()).or_default();
+            let id = state.next_waiter;
+            state.next_waiter += 1;
+            let (grant, granted) = oneshot::channel();
+            state.waiting.push_back(Waiter {
+                id,
+                class,
+                priority,
+                grant,
+            });
+            state.grant_slots();
+            (id, granted)
+        };
+        let mut waiting = Waiting {
+            shared: self,
+            lane,
+            id,
+            class,
+            done: false,
+        };
+        // The sender is only ever dropped after sending, so this always succeeds.
+        let sent = granted.await;
+        debug_assert!(sent.is_ok(), "a waiter's grant was dropped unsent");
+        waiting.done = true;
+        Permit {
+            shared: waiting.shared.clone(),
+            lane: std::mem::take(&mut waiting.lane),
+            class,
+            sent: false,
+        }
+    }
+
+    /// How long a write that holds the write slot must still wait after the previous write.
+    fn write_wait(&self, lane: &str) -> Option<Duration> {
+        let now = self.clock.now();
+        let lanes = self.lanes.lock();
+        let done = lanes.get(lane)?.last_write_done?;
+        let ready = done + TimeDelta::from_std(WRITE_SPACING).unwrap_or(TimeDelta::MAX);
+        (ready > now).then(|| (ready - now).to_std().unwrap_or_default())
+    }
+
+    /// Records the response's rate limit and any hold it calls for. `budget` is whether the
+    /// request carried the token: only then do the answer's rate-limit headers describe the
+    /// account's budget (module docs).
+    fn observe(&self, lane: &str, resource: RateResource, budget: bool, response: &Response) {
+        let now = self.clock.now();
+        let mut lanes = self.lanes.lock();
+        let state = lanes.entry(lane.to_owned()).or_default();
+        if budget && let Some(limit) = RateLimit::from_headers(&response.headers) {
+            state.limits.insert(limit.resource, limit);
+        }
+        match rate_limit::refusal(response.status, &response.headers, &response.body, now) {
+            Some(Refusal::RetryAfter(until)) => {
+                state.hold(until);
+            }
+            Some(Refusal::Exhausted {
+                resource: named,
+                reset_at,
+            }) => {
+                if budget {
+                    state.spent.insert(named.unwrap_or(resource), reset_at);
+                }
+            }
+            // Answers within a hold come from requests already on their way when it began: a
+            // refusal among them is the same burst, already waited for, and a success predates
+            // the hold. Neither moves the doubling; only answers after the hold do.
+            Some(Refusal::Secondary) | None if state.is_held(now) => {}
+            Some(Refusal::Secondary) => {
+                let doublings = state.secondary_refusals.min(4);
+                let wait = SECONDARY_FIRST_WAIT
+                    .saturating_mul(1 << doublings)
+                    .min(SECONDARY_MAX_WAIT);
+                state.secondary_refusals += 1;
+                state.hold(now + TimeDelta::from_std(wait).unwrap_or(TimeDelta::MAX));
+                tracing::warn!(
+                    host = lane,
+                    wait_seconds = wait.as_secs(),
+                    "GitHub's secondary rate limit; holding requests back"
+                );
+            }
+            None => state.secondary_refusals = 0,
+        }
+    }
+
+    /// Frees `lane`'s slot of `class`. A write slot freed by a write that `sent` starts the
+    /// spacing before the next write; one held back unsent does not.
+    fn release(&self, lane: &str, class: RequestClass, sent: bool) {
+        let now = self.clock.now();
+        let mut lanes = self.lanes.lock();
+        let Some(state) = lanes.get_mut(lane) else {
+            debug_assert!(false, "a slot was released on a lane that does not exist");
+            return;
+        };
+        match class {
+            RequestClass::Read => state.reads_in_flight = state.reads_in_flight.saturating_sub(1),
+            RequestClass::Write => {
+                state.writing = false;
+                if sent {
+                    state.last_write_done = Some(now);
+                }
+            }
+        }
+        state.grant_slots();
+    }
+}
+
+impl Lane {
+    /// Whether the whole host is held at `now`.
+    fn is_held(&self, now: DateTime<Utc>) -> bool {
+        self.held_until.is_some_and(|until| until > now)
+    }
+
+    /// Holds the whole host until `until`, keeping a later hold already in place.
+    fn hold(&mut self, until: DateTime<Utc>) {
+        self.held_until = Some(self.held_until.map_or(until, |held| held.max(until)));
+    }
+
+    /// Hands free slots to waiters: the first waiting user request that fits, else the first
+    /// background one. Writes keep their order because the write slot fits only one.
+    fn grant_slots(&mut self) {
+        loop {
+            let fits = |waiter: &Waiter| match waiter.class {
+                RequestClass::Read => self.reads_in_flight < MAX_READS_IN_FLIGHT,
+                RequestClass::Write => !self.writing,
+            };
+            let next = self
+                .waiting
+                .iter()
+                .position(|waiter| waiter.priority == Priority::User && fits(waiter))
+                .or_else(|| self.waiting.iter().position(fits));
+            let Some(waiter) = next.and_then(|index| self.waiting.remove(index)) else {
+                return;
+            };
+            match waiter.class {
+                RequestClass::Read => self.reads_in_flight += 1,
+                RequestClass::Write => self.writing = true,
+            }
+            if waiter.grant.send(()).is_err() {
+                // Its future is gone (it removes itself first, so this is only a safeguard).
+                match waiter.class {
+                    RequestClass::Read => self.reads_in_flight -= 1,
+                    RequestClass::Write => self.writing = false,
+                }
+            }
+        }
+    }
+}
+
+/// A request waiting for its slot. Dropped before the slot arrives, it leaves the queue; dropped
+/// after the slot was granted but before it was seen, it gives the slot back.
+struct Waiting {
+    shared: Arc<Shared>,
+    lane: String,
+    id: u64,
+    class: RequestClass,
+    done: bool,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        let queued = {
+            let mut lanes = self.shared.lanes.lock();
+            lanes.get_mut(&self.lane).is_some_and(|state| {
+                let position = state.waiting.iter().position(|w| w.id == self.id);
+                position
+                    .and_then(|index| state.waiting.remove(index))
+                    .is_some()
+            })
+        };
+        if !queued {
+            self.shared.release(&self.lane, self.class, false);
+        }
+    }
+}
+
+/// A granted slot; dropping it frees the slot for the next waiter.
+struct Permit {
+    shared: Arc<Shared>,
+    lane: String,
+    class: RequestClass,
+    /// The request went out (it may have reached GitHub).
+    sent: bool,
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.shared.release(&self.lane, self.class, self.sent);
+    }
+}
+
+/// The budget a request draws on: GraphQL, search, or the REST core budget.
+fn resource_of(request: &Request) -> RateResource {
+    let path = request.url().path();
+    if path.ends_with("/graphql") {
+        RateResource::Graphql
+    } else if path.contains("/search/") {
+        RateResource::Search
+    } else {
+        RateResource::Core
+    }
+}
+
+/// A clock that only moves when told to: [`ManualClock::advance`] wakes the sleeps it passes.
+/// For tests (always compiled, like [`ReplayTransport`](crate::ReplayTransport); nothing in
+/// the app uses it).
+#[derive(Debug)]
+pub struct ManualClock {
+    state: Mutex<ManualState>,
+}
+
+#[derive(Debug)]
+struct ManualState {
+    now: DateTime<Utc>,
+    sleepers: Vec<(DateTime<Utc>, oneshot::Sender<()>)>,
+}
+
+impl ManualClock {
+    /// A clock reading `start` until advanced.
+    pub fn starting_at(start: DateTime<Utc>) -> Arc<ManualClock> {
+        Arc::new(ManualClock {
+            state: Mutex::new(ManualState {
+                now: start,
+                sleepers: Vec::new(),
+            }),
+        })
+    }
+
+    /// Moves time forward and completes every sleep that has run out.
+    pub fn advance(&self, by: Duration) {
+        let mut state = self.state.lock();
+        state.now += TimeDelta::from_std(by).unwrap_or(TimeDelta::MAX);
+        let now = state.now;
+        let (due, waiting) = std::mem::take(&mut state.sleepers)
+            .into_iter()
+            .partition(|(deadline, _)| *deadline <= now);
+        state.sleepers = waiting;
+        drop(state);
+        for (_, wake) in due {
+            // A sleep whose future was dropped has nobody to wake.
+            let _ = wake.send(());
+        }
+    }
+
+    /// How many sleeps are waiting for time to pass.
+    pub fn sleeping(&self) -> usize {
+        self.state
+            .lock()
+            .sleepers
+            .iter()
+            .filter(|(_, wake)| !wake.is_canceled())
+            .count()
+    }
+}
+
+impl Clock for ManualClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.state.lock().now
+    }
+
+    fn sleep(&self, duration: Duration) -> BoxFuture<'static, ()> {
+        let mut state = self.state.lock();
+        let deadline = state.now + TimeDelta::from_std(duration).unwrap_or(TimeDelta::MAX);
+        if deadline <= state.now {
+            return futures::future::ready(()).boxed();
+        }
+        let (wake, woken) = oneshot::channel();
+        state.sleepers.push((deadline, wake));
+        woken.map(drop).boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http::Method;
+    use url::Url;
+
+    use super::*;
+
+    fn request(url: &str) -> Request {
+        Request::new(Method::POST, Url::parse(url).unwrap(), "test")
+    }
+
+    #[test]
+    fn requests_draw_on_the_budget_of_their_api() {
+        assert_eq!(
+            resource_of(&request("https://api.github.com/graphql")),
+            RateResource::Graphql
+        );
+        assert_eq!(
+            resource_of(&request("https://ghe.example.com/api/graphql")),
+            RateResource::Graphql
+        );
+        assert_eq!(
+            resource_of(&request("https://api.github.com/search/issues?q=a")),
+            RateResource::Search
+        );
+        assert_eq!(
+            resource_of(&request("https://api.github.com/repos/o/r/pulls")),
+            RateResource::Core
+        );
+    }
+
+    #[test]
+    fn the_manual_clock_wakes_only_sleeps_that_ran_out() {
+        let clock = ManualClock::starting_at(DateTime::<Utc>::UNIX_EPOCH);
+        let mut short = clock.sleep(Duration::from_secs(1));
+        let mut long = clock.sleep(Duration::from_secs(5));
+        assert_eq!(clock.sleeping(), 2);
+        clock.advance(Duration::from_secs(2));
+        assert!((&mut short).now_or_never().is_some());
+        assert!((&mut long).now_or_never().is_none());
+        assert_eq!(clock.sleeping(), 1);
+        clock.advance(Duration::from_secs(3));
+        assert!(long.now_or_never().is_some());
+        assert!(clock.sleep(Duration::ZERO).now_or_never().is_some());
+    }
+}

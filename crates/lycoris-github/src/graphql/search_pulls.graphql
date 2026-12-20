@@ -1,0 +1,60 @@
+# The fields of one pull request row. The same fragment heads pull_list.graphql; a test in
+# `pulls_list.rs` keeps the two copies identical.
+fragment PullRowFields on PullRequest {
+  id
+  number
+  title
+  state
+  isDraft
+  url
+  createdAt
+  updatedAt
+  author { __typename login avatarUrl(size: 64) }
+  repository { name owner { login } }
+  baseRefName
+  headRefName
+  headRefOid
+  headRepository {
+    name
+    owner {
+      login
+    }
+  }
+  maintainerCanModify
+  reviewDecision
+  totalCommentsCount
+  additions
+  deletions
+  changedFiles
+  labels(first: 10, orderBy: { field: NAME, direction: ASC }) { totalCount nodes { name color } }
+  reviewRequests(first: 10) {
+    nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 64) } ... on Team { slug } } }
+  }
+  latestOpinionatedReviews(first: 10) { nodes { state author { login avatarUrl(size: 64) } } }
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          state
+          contexts {
+            checkRunCount
+            checkRunCountsByState { state count }
+            statusContextCount
+            statusContextCountsByState { state count }
+          }
+        }
+      }
+    }
+  }
+}
+
+# Pull requests matching a search query (GitHub's issue search syntax, `is:pr` included by the
+# caller), in the order the query's `sort:` asks for, 50 a page.
+query SearchPullRequests($search: String!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE, query: $search, first: 50, after: $after) {
+    issueCount
+    pageInfo { endCursor hasNextPage }
+    nodes { __typename ...PullRowFields }
+  }
+}

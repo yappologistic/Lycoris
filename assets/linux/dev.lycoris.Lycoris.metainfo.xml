@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata (https://www.freedesktop.org/software/appstream/docs/). -->
+<component type="desktop-application">
+  <id>dev.lycoris.Lycoris</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Lycoris</name>
+  <summary>Git and GitHub client for everyday development</summary>
+  <developer id="dev.lycoris">
+    <name>The Lycoris Authors</name>
+  </developer>
+
+  <description>
+    <p>
+      Lycoris is a fast, keyboard-friendly Git client for Linux.
+      It covers the everyday loop of working on a project hosted on GitHub, from reviewing and staging changes to opening a pull request, in one calm window.
+    </p>
+    <ul>
+      <li>Stage whole files, hunks or single lines, with unified and split diffs and syntax highlighting</li>
+      <li>Commit with co-authors, templates and signing, and amend or reword later</li>
+      <li>Browse history with a commit graph; cherry-pick, revert, reset, squash, reorder and drop commits</li>
+      <li>Create, rename and delete branches and tags, and rebase interactively</li>
+      <li>Push, pull and fetch with one button, with plain explanations when something is rejected</li>
+      <li>Resolve merge and rebase conflicts, and undo local operations with Ctrl+Z</li>
+      <li>Open pull requests and follow their checks without leaving the app</li>
+    </ul>
+    <p>
+      Every command is in a command palette, and every shortcut can be changed.
+      Tokens are kept in the system keyring.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">dev.lycoris.Lycoris.desktop</launchable>
+  <provides>
+    <binary>lycoris</binary>
+  </provides>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge" side="shortest">500</display_length>
+    <display_length compare="ge" side="longest">800</display_length>
+  </requires>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.3.0" date="2026-12-19" type="development">
+      <description>
+        <p>Development version, not a public release. Reviews and merging in the app: review threads, pending reviews, suggested changes, the Files tab, the merge box and a conflict editor. Also several accounts and hosts, history search and compare, file history and blame, worktrees, submodules and Git LFS, the Code and Releases screens, a command line, more colour themes, and many fixes.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-05" type="development">
+      <description>
+        <p>Development version, not a public release. GitHub in the app: pull requests, issues, Actions runs and an inbox for notifications, with images and media shown as on GitHub, plus speed and safety work across the client.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-04" type="development">
+      <description>
+        <p>Development version, not a public release. A complete local Git client, with pull request creation and check status.</p>
+      </description>
+    </release>
+  </releases>
+</component>

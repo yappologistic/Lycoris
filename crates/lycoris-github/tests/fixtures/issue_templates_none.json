@@ -1,0 +1,27 @@
+{
+  "description": "A repository without .github/ISSUE_TEMPLATE: the contents API answers 404.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/rest/repos/contents#get-repository-content, API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/.github/ISSUE_TEMPLATE"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/repos/contents#get-repository-content",
+          "status": "404"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+# The first page of a filtered issue list and, in the same round trip, how many issues match
+# the same filter open and closed. `$query` carries the list's own state and `sort:`; `$open`
+# and `$closed` are the same filter with the state replaced. `first: 0` asks for the count
+# alone. Advanced search syntax, as IssueSearch.
+query FilteredIssues($query: String!, $open: String!, $closed: String!) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE_ADVANCED, query: $query, first: 50) {
+    issueCount
+    pageInfo { endCursor hasNextPage }
+    nodes {
+      __typename
+      ... on Issue { ...IssueRow }
+    }
+  }
+  open: search(type: ISSUE_ADVANCED, query: $open, first: 0) { issueCount }
+  closed: search(type: ISSUE_ADVANCED, query: $closed, first: 0) { issueCount }
+}
+
+# The row fields of issue_search.graphql, copied (a test in `filtered_search.rs` keeps the
+# copies identical).
+fragment IssueRow on Issue {
+  number
+  fullDatabaseId
+  title
+  url
+  state
+  stateReason(enableDuplicate: true)
+  createdAt
+  updatedAt
+  author { __typename login avatarUrl(size: 64) }
+  labels(first: 10) { nodes { name color } }
+  assignees(first: 5) { nodes { login avatarUrl(size: 64) } }
+  comments { totalCount }
+  milestone { title }
+  subIssuesSummary { total completed }
+  issueType { name color }
+}

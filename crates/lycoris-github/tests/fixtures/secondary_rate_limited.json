@@ -1,0 +1,29 @@
+{
+  "description": "GET /repos/cli/cli refused by a secondary rate limit: 429 with retry-after 60.",
+  "source": "Written from GitHub's \"Rate limits for the REST API\" page (secondary limits answer 403 or 429, with retry-after when GitHub knows the wait); cannot be recorded on purpose.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/cli"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4800",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "200",
+          "retry-after": "60"
+        },
+        "body": {
+          "message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+          "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits",
+          "status": "429"
+        }
+      }
+    }
+  ]
+}

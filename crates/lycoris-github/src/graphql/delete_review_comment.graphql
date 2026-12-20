@@ -1,0 +1,7 @@
+# Deletes one review comment the viewer may delete; the thread goes with its last comment.
+# docs.github.com/en/graphql/reference/mutations#deletepullrequestreviewcomment
+mutation DeleteReviewComment($id: ID!) {
+  deletePullRequestReviewComment(input: { id: $id }) {
+    pullRequestReview { id }
+  }
+}

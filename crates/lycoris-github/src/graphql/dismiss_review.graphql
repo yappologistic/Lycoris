@@ -1,0 +1,8 @@
+# Dismisses an approving or change-requesting review; GitHub shows the message in its place.
+# Needs write access to the repository.
+# docs.github.com/en/graphql/reference/mutations#dismisspullrequestreview
+mutation DismissPullRequestReview($reviewId: ID!, $message: String!) {
+  dismissPullRequestReview(input: { pullRequestReviewId: $reviewId, message: $message }) {
+    pullRequestReview { id state }
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "description": "GET /repos/cli/go-gh/pulls?head=cli:dependabot/github_actions/codeql-actions-dd39455b1f: one open pull request from a bot, then 304 for its ETag.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04; link-template `*_url` fields the client never reads were removed; body shortened, reviewer and assignee lists emptied, nested repository objects trimmed to their identity fields.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/go-gh/pulls?head=cli%3Adependabot%2Fgithub_actions%2Fcodeql-actions-dd39455b1f&state=all&sort=updated&direction=desc&per_page=10"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:56 GMT",
+          "etag": "W/\"29c7e9389adc7d55c5c8a3e32328f3c9ee90edc339c22949fd05b67485661a37\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4965",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "35"
+        },
+        "body": [
+          {
+            "url": "https://api.github.com/repos/cli/go-gh/pulls/339",
+            "id": 5637314890,
+            "node_id": "PR_kwDOF_MgQc8AAAABUAKZSg",
+            "html_url": "https://github.com/cli/go-gh/pull/339",
+            "number": 339,
+            "state": "open",
+            "locked": false,
+            "title": "chore(deps): Bump the codeql-actions group with 2 updates",
+            "user": {
+              "login": "dependabot[bot]",
+              "id": 49699333,
+              "node_id": "MDM6Qm90NDk2OTkzMzM=",
+              "avatar_url": "https://avatars.githubusercontent.com/in/29110?v=4",
+              "gravatar_id": "",
+              "url": "https://api.github.com/users/dependabot%5Bbot%5D",
+              "html_url": "https://github.com/apps/dependabot",
+              "type": "Bot",
+              "user_view_type": "public",
+              "site_admin": false
+            },
+            "body": "Bumps the codeql-actions group with 2 updates.",
+            "created_at": "2026-12-03T23:58:38Z",
+            "updated_at": "2026-12-03T23:58:43Z",
+            "closed_at": null,
+            "merged_at": null,
+            "assignees": [],
+            "requested_reviewers": [],
+            "requested_teams": [],
+            "labels": [
+              {
+                "id": 5168182078,
+                "node_id": "LA_kwDOF_MgQc8AAAABNAwzPg",
+                "url": "https://api.github.com/repos/cli/go-gh/labels/dependencies",
+                "name": "dependencies",
+                "color": "0366d6",
+                "default": false,
+                "description": "Pull requests that update a dependency file",
+                "archived_at": null,
+                "archived_by": null
+              },
+              {
+                "id": 11006809389,
+                "node_id": "LA_kwDOF_MgQc8AAAACkA6VLQ",
+                "url": "https://api.github.com/repos/cli/go-gh/labels/github_actions",
+                "name": "github_actions",
+                "color": "000000",
+                "default": false,
+                "description": "Pull requests that update GitHub Actions code",
+                "archived_at": null,
+                "archived_by": null
+              }
+            ],
+            "milestone": null,
+            "draft": false,
+            "head": {
+              "label": "cli:dependabot/github_actions/codeql-actions-dd39455b1f",
+              "ref": "dependabot/github_actions/codeql-actions-dd39455b1f",
+              "sha": "711d6c84479fdb74cf51ca6b59265bbd16763ef8",
+              "user": {
+                "login": "cli",
+                "id": 59704711,
+                "type": "Organization"
+              },
+              "repo": {
+                "id": 401809473,
+                "node_id": "MDEwOlJlcG9zaXRvcnk0MDE4MDk0NzM=",
+                "name": "go-gh",
+                "full_name": "cli/go-gh",
+                "owner": {
+                  "login": "cli",
+                  "id": 59704711,
+                  "type": "Organization"
+                },
+                "private": false,
+                "html_url": "https://github.com/cli/go-gh",
+                "fork": false
+              }
+            },
+            "base": {
+              "label": "cli:trunk",
+              "ref": "trunk",
+              "sha": "7806604ba299ea995acbfd74cde9afddfa740d83",
+              "user": {
+                "login": "cli",
+                "id": 59704711,
+                "type": "Organization"
+              },
+              "repo": {
+                "id": 401809473,
+                "node_id": "MDEwOlJlcG9zaXRvcnk0MDE4MDk0NzM=",
+                "name": "go-gh",
+                "full_name": "cli/go-gh",
+                "owner": {
+                  "login": "cli",
+                  "id": 59704711,
+                  "type": "Organization"
+                },
+                "private": false,
+                "html_url": "https://github.com/cli/go-gh",
+                "fork": false
+              }
+            },
+            "author_association": "CONTRIBUTOR",
+            "auto_merge": null,
+            "active_lock_reason": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/go-gh/pulls?head=cli%3Adependabot%2Fgithub_actions%2Fcodeql-actions-dd39455b1f&state=all&sort=updated&direction=desc&per_page=10",
+        "headers": {
+          "if-none-match": "W/\"29c7e9389adc7d55c5c8a3e32328f3c9ee90edc339c22949fd05b67485661a37\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:57 GMT",
+          "etag": "\"29c7e9389adc7d55c5c8a3e32328f3c9ee90edc339c22949fd05b67485661a37\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4965",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "35"
+        }
+      }
+    }
+  ]
+}

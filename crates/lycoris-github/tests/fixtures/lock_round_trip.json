@@ -1,0 +1,62 @@
+{
+  "description": "Locks octo-org/hello-world#231 as too heated, unlocks it, then a lock without push access is refused.",
+  "source": "Hand-written for Lycoris in the shape documented at https://docs.github.com/en/rest/issues/issues#lock-an-issue and https://docs.github.com/en/rest/issues/issues#unlock-an-issue (204 No Content; 403 without push access), API version 2026-03-10, read 2026-12-12.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues/231/lock",
+        "body": {
+          "lock_reason": "too heated"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "20"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues/231/lock"
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "20"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/repos/octo-org/hello-world/issues/231/lock"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "message": "Must have push access to repository",
+          "documentation_url": "https://docs.github.com/rest/issues/issues#lock-an-issue",
+          "status": "403"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,440 @@
+//! Reading and writing back the index and working-tree state of individual paths.
+//!
+//! [`Repository::path_states`] reads what the index holds for each path (every stage) and
+//! what the working tree holds (a file's raw bytes, a symlink's target, a directory, or
+//! nothing). A file without unstaged changes is recorded as [`WorktreeState::MatchesIndex`]
+//! instead of copying its bytes, so undo restores it through git's own checkout (filters
+//! such as LFS apply) and large unchanged files never land in the object database.
+//! [`Repository::restore_paths`] writes such states back: the index through
+//! `git update-index --index-info`, raw files directly, index-matching files through
+//! `git checkout-index`.
+//!
+//! A stage action is about the index alone: [`Repository::index_states`] reads only the
+//! entries and marks the file [`WorktreeState::Unrecorded`], and writing such a state back
+//! leaves the file alone.
+//!
+//! A path below a file (`a.txt/x.txt` while `a.txt` is a file) holds nothing: it reads as
+//! [`WorktreeState::Missing`]. Writing states back copes with a file and a directory having
+//! swapped places: removals go first and prune the directories they empty, and a recorded
+//! file standing where a recorded path needs its parent directory is removed (it is written
+//! back itself, or was captured by whoever runs the restore).
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+
+use bstr::{BStr, BString, ByteSlice as _};
+
+use super::{IndexEntry, PathState, WorktreeState};
+use crate::{GitError, Interrupt, Oid, Repository, Status, StatusEntry};
+
+/// Git's mode for a regular file, an executable file, a symbolic link and a submodule.
+pub(crate) const MODE_FILE: u32 = 0o100_644;
+pub(crate) const MODE_EXECUTABLE: u32 = 0o100_755;
+pub(crate) const MODE_SYMLINK: u32 = 0o120_000;
+pub(crate) const MODE_GITLINK: u32 = 0o160_000;
+
+/// Whether working-tree content read for a state is written to the object database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Store {
+    /// Write blobs: the state is a "before" that undo must be able to restore.
+    Write,
+    /// Only compute ids: the state is compared, never restored from.
+    HashOnly,
+}
+
+/// The paths an operation on `requested` affects: for a directory (or an untracked nested
+/// repository listed with a trailing `/`), every changed path below it; otherwise the
+/// requested path itself; plus the source of every rename among them. Order of first
+/// appearance, no duplicates.
+pub(crate) fn expand_paths(requested: &[BString], status: &Status) -> Vec<BString> {
+    let mut paths: Vec<BString> = Vec::new();
+    let mut push = |path: &BStr| {
+        if !paths.iter().any(|known| known == path) {
+            paths.push(path.to_owned());
+        }
+    };
+    for path in requested {
+        let trimmed = path.trim_end_with(|c| c == '/').as_bstr();
+        let mut matched = false;
+        for entry in &status.entries {
+            let entry_path = entry.path.trim_end_with(|c| c == '/').as_bstr();
+            let below = entry_path.len() > trimmed.len()
+                && entry_path.starts_with(trimmed)
+                && entry_path.get(trimmed.len()) == Some(&b'/');
+            if entry_path == trimmed || below {
+                matched = true;
+                push(entry_path);
+                if let Some(from) = &entry.renamed_from {
+                    push(from.as_bstr());
+                }
+            }
+        }
+        if !matched {
+            push(trimmed);
+        }
+    }
+    paths
+}
+
+/// Every path with a staged, unstaged or untracked change, rename sources included.
+pub(crate) fn changed_paths(status: &Status) -> Vec<BString> {
+    let mut paths: Vec<BString> = Vec::new();
+    for entry in &status.entries {
+        let path = BString::from(entry.path.trim_end_with(|c| c == '/'));
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+        if let Some(from) = &entry.renamed_from
+            && !paths.contains(from)
+        {
+            paths.push(from.clone());
+        }
+    }
+    paths
+}
+
+impl Repository {
+    /// The index and working-tree state of each path, in order. `status` must be current: it
+    /// tells which files have unstaged changes.
+    pub(crate) fn path_states(
+        &self,
+        paths: &[BString],
+        status: &Status,
+        store: Store,
+    ) -> Result<Vec<PathState>, GitError> {
+        let index = self.read_index()?;
+        let changed: HashMap<&BStr, &StatusEntry> = status
+            .entries
+            .iter()
+            .map(|entry| (entry.path.trim_end_with(|c| c == '/').as_bstr(), entry))
+            .collect();
+        let repo = self.gix();
+        paths
+            .iter()
+            .map(|path| {
+                let entries = index_entries(&index, path.as_bstr());
+                let worktree = self.worktree_state(
+                    &repo,
+                    path.as_bstr(),
+                    &entries,
+                    changed.get(path.as_bstr()),
+                    store,
+                )?;
+                Ok(PathState {
+                    index: entries,
+                    worktree,
+                })
+            })
+            .collect()
+    }
+
+    /// What the index holds for each path, in order, and nothing of the working tree
+    /// ([`WorktreeState::Unrecorded`]): the states of a stage action. One read of the index
+    /// file; no `git status`, no git process.
+    pub(crate) fn index_states(&self, paths: &[BString]) -> Result<Vec<PathState>, GitError> {
+        let index = self.read_index()?;
+        Ok(paths
+            .iter()
+            .map(|path| PathState {
+                index: index_entries(&index, path.as_bstr()),
+                worktree: WorktreeState::Unrecorded,
+            })
+            .collect())
+    }
+
+    /// Writes `states` back: index entries first, then removals, then files.
+    ///
+    /// Raw content is written as stored (no filters), with the executable bit; files that
+    /// matched the index are checked out from the restored index; directories are left alone,
+    /// except an empty one where a file goes; a file that was not recorded
+    /// ([`WorktreeState::Unrecorded`]) is left exactly as it is. A removal also removes the directories it
+    /// leaves empty. Only paths in `states` are ever removed to make room (module docs).
+    pub(crate) fn restore_paths(&self, states: &[(BString, PathState)]) -> Result<(), GitError> {
+        if states.is_empty() {
+            return Ok(());
+        }
+        let mut index_info = Vec::new();
+        for (path, state) in states {
+            // A mode-0 record removes every stage of the path; the entries follow.
+            index_info.extend_from_slice(b"0 0000000000000000000000000000000000000000\t");
+            index_info.extend_from_slice(path);
+            index_info.push(0);
+            for entry in &state.index {
+                index_info.extend_from_slice(
+                    format!("{:o} {} {}\t", entry.mode, entry.oid, entry.stage).as_bytes(),
+                );
+                index_info.extend_from_slice(path);
+                index_info.push(0);
+            }
+        }
+        self.git()
+            .args(["update-index", "-z", "--index-info"])
+            .stdin(index_info)
+            .run(&Interrupt::new())?
+            .ensure_success()?;
+
+        let repo = self.gix();
+        let restored: Vec<&BStr> = states.iter().map(|(path, _)| path.as_bstr()).collect();
+        for (path, state) in states {
+            if state.worktree == WorktreeState::Missing {
+                let existed = std::fs::symlink_metadata(self.worktree_path(path.as_bstr()))
+                    .is_ok_and(|metadata| !metadata.is_dir());
+                self.remove_file(path.as_bstr())?;
+                if existed {
+                    self.prune_empty_parents(path.as_bstr());
+                }
+            }
+        }
+        let mut from_index = Vec::new();
+        for (path, state) in states {
+            match state.worktree {
+                WorktreeState::Missing | WorktreeState::Directory | WorktreeState::Unrecorded => {}
+                WorktreeState::File { mode, oid } => {
+                    self.make_room(path.as_bstr(), &restored)?;
+                    self.write_file(&repo, path.as_bstr(), mode, oid)?;
+                }
+                WorktreeState::MatchesIndex => {
+                    self.make_room(path.as_bstr(), &restored)?;
+                    from_index.extend_from_slice(path);
+                    from_index.push(0);
+                }
+            }
+        }
+        if !from_index.is_empty() {
+            self.git()
+                .args(["checkout-index", "--force", "-z", "--stdin"])
+                .stdin(from_index)
+                .run(&Interrupt::new())?
+                .ensure_success()?;
+        }
+        // The entries written above carry no stat data; refreshing spares the next status
+        // from re-reading every restored file. A path that still differs makes the exit code
+        // non-zero, which is expected and harmless here.
+        self.git()
+            .args(["update-index", "-q", "--refresh"])
+            .run(&Interrupt::new())?;
+        Ok(())
+    }
+
+    /// The absolute path of `path` (relative to the working directory).
+    pub(crate) fn worktree_path(&self, path: &BStr) -> PathBuf {
+        self.work_dir().join(OsStr::from_bytes(path))
+    }
+
+    /// Deletes the file or symbolic link at `path`, if any. A directory there is left alone;
+    /// a path below a file holds nothing to delete.
+    pub(crate) fn remove_file(&self, path: &BStr) -> Result<(), GitError> {
+        let absolute = self.worktree_path(path);
+        match std::fs::symlink_metadata(&absolute) {
+            Ok(metadata) if metadata.is_dir() => Ok(()),
+            Ok(_) => std::fs::remove_file(&absolute).map_err(|source| GitError::WriteFile {
+                path: absolute,
+                source,
+            }),
+            Err(error) if is_absent(&error) => Ok(()),
+            Err(source) => Err(GitError::WriteFile {
+                path: absolute,
+                source,
+            }),
+        }
+    }
+
+    /// Removes the directories above `path` that are empty, up to the working directory.
+    /// Best effort: a directory that cannot be removed simply stays.
+    fn prune_empty_parents(&self, path: &BStr) {
+        let mut absolute = self.worktree_path(path);
+        while absolute.pop() && absolute != self.work_dir() && absolute.starts_with(self.work_dir())
+        {
+            // `remove_dir` removes only an empty directory.
+            if std::fs::remove_dir(&absolute).is_err() {
+                break;
+            }
+        }
+    }
+
+    /// Makes room to write `path`: an empty directory at `path` itself is removed, and so is a
+    /// file or symbolic link standing where one of its parent directories goes, when that
+    /// file is one of `restored` (never anything else).
+    fn make_room(&self, path: &BStr, restored: &[&BStr]) -> Result<(), GitError> {
+        let absolute = self.worktree_path(path);
+        if std::fs::symlink_metadata(&absolute).is_ok_and(|metadata| metadata.is_dir()) {
+            // Fails, and leaves it, when it is not empty.
+            let _ = std::fs::remove_dir(&absolute);
+        }
+        let mut ancestor = BString::default();
+        let components: Vec<&[u8]> = path.split_str("/").collect();
+        for component in components.iter().take(components.len().saturating_sub(1)) {
+            if !ancestor.is_empty() {
+                ancestor.push(b'/');
+            }
+            ancestor.extend_from_slice(component);
+            let at = self.worktree_path(ancestor.as_bstr());
+            let in_the_way =
+                std::fs::symlink_metadata(&at).is_ok_and(|metadata| !metadata.is_dir());
+            if in_the_way && restored.contains(&ancestor.as_bstr()) {
+                std::fs::remove_file(&at).map_err(|source| GitError::WriteFile {
+                    path: at.clone(),
+                    source,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The current index, read fresh from disk (empty when there is no index file yet).
+    pub(crate) fn read_index(&self) -> Result<gix::index::File, GitError> {
+        let repo = self.gix();
+        if !repo.index_path().exists() {
+            return Ok(gix::index::File::from_state(
+                gix::index::State::new(repo.object_hash()),
+                repo.index_path(),
+            ));
+        }
+        repo.open_index()
+            .map_err(|error| GitError::gix("cannot read the index", error))
+    }
+
+    fn worktree_state(
+        &self,
+        repo: &gix::Repository,
+        path: &BStr,
+        entries: &[IndexEntry],
+        status: Option<&&StatusEntry>,
+        store: Store,
+    ) -> Result<WorktreeState, GitError> {
+        if entries.iter().any(|entry| entry.mode == MODE_GITLINK) {
+            let exists = self.worktree_path(path).is_dir();
+            return Ok(if exists {
+                WorktreeState::Directory
+            } else {
+                WorktreeState::Missing
+            });
+        }
+        let conflicted = entries.iter().any(|entry| entry.stage != 0);
+        let staged = entries.iter().any(|entry| entry.stage == 0);
+        // Intent-to-add entries (`worktree == Added`) hold no content, so the file itself is
+        // the only copy.
+        let unstaged =
+            status.is_some_and(|entry| entry.worktree.is_some() || entry.conflict.is_some());
+        if staged && !conflicted && !unstaged {
+            return Ok(WorktreeState::MatchesIndex);
+        }
+        let absolute = self.worktree_path(path);
+        let metadata = match std::fs::symlink_metadata(&absolute) {
+            Ok(metadata) => metadata,
+            Err(error) if is_absent(&error) => return Ok(WorktreeState::Missing),
+            Err(source) => {
+                return Err(GitError::ReadFile {
+                    path: absolute,
+                    source,
+                });
+            }
+        };
+        let read_error = |source| GitError::ReadFile {
+            path: absolute.clone(),
+            source,
+        };
+        let (mode, bytes) = if metadata.is_dir() {
+            return Ok(WorktreeState::Directory);
+        } else if metadata.is_symlink() {
+            let target = std::fs::read_link(&absolute).map_err(read_error)?;
+            (MODE_SYMLINK, target.into_os_string().into_encoded_bytes())
+        } else {
+            let executable = metadata.permissions().mode() & 0o100 != 0;
+            let bytes = std::fs::read(&absolute).map_err(read_error)?;
+            (
+                if executable {
+                    MODE_EXECUTABLE
+                } else {
+                    MODE_FILE
+                },
+                bytes,
+            )
+        };
+        let oid = match store {
+            Store::Write => repo
+                .write_blob(&bytes)
+                .map_err(|error| GitError::gix(format!("cannot store {path}"), error))?
+                .detach(),
+            Store::HashOnly => {
+                gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes)
+                    .map_err(|error| GitError::gix(format!("cannot hash {path}"), error))?
+            }
+        };
+        Ok(WorktreeState::File {
+            mode,
+            oid: oid.into(),
+        })
+    }
+
+    /// Replaces whatever file is at `path` with the blob `oid`, as a regular file (with the
+    /// executable bit for `MODE_EXECUTABLE`) or a symbolic link.
+    fn write_file(
+        &self,
+        repo: &gix::Repository,
+        path: &BStr,
+        mode: u32,
+        oid: Oid,
+    ) -> Result<(), GitError> {
+        let blob = repo.find_blob(gix::ObjectId::from(oid)).map_err(|error| {
+            GitError::gix(format!("cannot read the saved content of {path}"), error)
+        })?;
+        let absolute = self.worktree_path(path);
+        let write_error = |source| GitError::WriteFile {
+            path: absolute.clone(),
+            source,
+        };
+        self.remove_file(path)?;
+        if let Some(parent) = absolute.parent() {
+            std::fs::create_dir_all(parent).map_err(write_error)?;
+        }
+        if mode == MODE_SYMLINK {
+            return std::os::unix::fs::symlink(OsStr::from_bytes(&blob.data), &absolute)
+                .map_err(write_error);
+        }
+        std::fs::write(&absolute, &blob.data).map_err(write_error)?;
+        if mode == MODE_EXECUTABLE {
+            let mut permissions = std::fs::metadata(&absolute)
+                .map_err(write_error)?
+                .permissions();
+            // Execute wherever read is allowed, which is how git honours the umask.
+            let bits = permissions.mode();
+            permissions.set_mode(bits | ((bits & 0o444) >> 2));
+            std::fs::set_permissions(&absolute, permissions).map_err(write_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether `error` means nothing is at a path: it does not exist, or one of its parents is
+/// a file (`ENOTDIR`).
+pub(crate) fn is_absent(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+/// Every index entry for exactly `path`, in stage order.
+fn index_entries(index: &gix::index::File, path: &BStr) -> Vec<IndexEntry> {
+    let Some(range) = index.entry_range(path) else {
+        return Vec::new();
+    };
+    index
+        .entries()
+        .get(range)
+        .unwrap_or_default()
+        .iter()
+        .map(index_entry)
+        .collect()
+}
+
+/// What the oplog records of one entry of the index: its mode, object and stage.
+pub(crate) fn index_entry(entry: &gix::index::Entry) -> IndexEntry {
+    IndexEntry {
+        mode: entry.mode.bits(),
+        oid: entry.id.into(),
+        stage: u8::try_from(entry.stage_raw()).unwrap_or(0),
+    }
+}

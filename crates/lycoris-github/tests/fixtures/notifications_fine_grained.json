@@ -1,0 +1,30 @@
+{
+  "description": "GET /notifications with a fine-grained personal access token: 403, because the notifications endpoints accept only classic tokens.",
+  "source": "Hand-written from docs.github.com 'REST API endpoints for notifications' (API version 2026-03-10, read 2026-12-04): response shapes and status codes from the docs; headers (etag, last-modified, x-poll-interval, cache-control, rate limits) shaped like a read-only `gh api -i /notifications` probe on 2026-12-04. Repositories, people and titles are fictional; repository objects trimmed to the fields the client reads plus identity fields. The 403 message is the one GitHub gives fine-grained tokens on endpoints they cannot use.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/notifications?all=true&is_done=false&per_page=50"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-github-permissions": "",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "1"
+        },
+        "body": {
+          "message": "Resource not accessible by personal access token",
+          "documentation_url": "https://docs.github.com/rest/activity/notifications#list-notifications-for-the-authenticated-user",
+          "status": "403"
+        }
+      }
+    }
+  ]
+}

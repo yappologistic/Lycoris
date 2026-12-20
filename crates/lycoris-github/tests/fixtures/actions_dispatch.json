@@ -1,0 +1,104 @@
+{
+  "description": "Run a workflow by hand: the workflow file from the default branch (contents API, raw), then POST …/actions/workflows/{workflow_id}/dispatches answered 200 with the new run (API version 2026-03-10), 204 with nothing (the 2022-11-28 answer), and 422 for a ref that does not exist.",
+  "source": "Request body (`ref`, `inputs`) and the 200 answer (`workflow_run_id`, `run_url`, `html_url`) from `actions/create-workflow-dispatch` in github/rest-api-description `api.github.com.2026-03-10.json` (commit eda9ff5e, read 2026-12-06), docs page https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event; the 204 is the 2022-11-28 description's answer. The workflow file is the `workflow_dispatch` inputs example of https://docs.github.com/actions/reference/events-that-trigger-workflows#workflow_dispatch (read 2026-12-06). Write calls are never made against GitHub to record fixtures; the 422 body is GitHub's usual validation error object.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/contents/.github/workflows/deploy.yml",
+        "headers": {
+          "accept": "application/vnd.github.raw+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "content-type": "application/vnd.github.raw+json; charset=utf-8"
+        },
+        "body_text": "name: Deploy\n\non:\n  workflow_dispatch:\n    inputs:\n      logLevel:\n        description: 'Log level'\n        required: true\n        default: 'warning'\n        type: choice\n        options:\n          - info\n          - warning\n          - debug\n      print_tags:\n        description: 'True to print to STDOUT'\n        required: true\n        type: boolean\n      tags:\n        description: 'Test scenario tags'\n        required: true\n        type: string\n      environment:\n        description: 'Environment to run tests against'\n        type: environment\n        required: true\n\njobs:\n  print-tag:\n    runs-on: ubuntu-latest\n    if: ${{ inputs.print_tags }}\n    steps:\n      - name: Print the input tag to STDOUT\n        run: echo  The tags are ${{ inputs.tags }}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/workflows/161337/dispatches",
+        "body": {
+          "ref": "main",
+          "inputs": {
+            "logLevel": "debug",
+            "print_tags": "true",
+            "tags": "smoke",
+            "environment": "staging"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "workflow_run_id": 30433700,
+          "run_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433700",
+          "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433700"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/workflows/161337/dispatches",
+        "body": {
+          "ref": "main"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/workflows/161337/dispatches",
+        "body": {
+          "ref": "no-such-branch"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "No ref found for: no-such-branch",
+          "documentation_url": "https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event",
+          "status": "422"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# Removes the viewer's reaction; needs no reaction id, unlike the REST endpoint.
+# docs.github.com/en/graphql/reference/mutations#removereaction
+mutation RemoveReaction($id: ID!, $content: ReactionContent!) {
+  removeReaction(input: { subjectId: $id, content: $content }) {
+    subject { id }
+  }
+}

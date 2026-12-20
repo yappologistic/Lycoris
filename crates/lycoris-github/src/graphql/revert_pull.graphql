@@ -1,0 +1,7 @@
+# Opens a pull request that reverts a merged one, on a new branch GitHub makes.
+# docs.github.com/en/graphql/reference/mutations#revertpullrequest
+mutation RevertPull($id: ID!) {
+  revertPullRequest(input: { pullRequestId: $id }) {
+    revertPullRequest { number url }
+  }
+}

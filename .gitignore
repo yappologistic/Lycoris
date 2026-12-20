@@ -1,0 +1,29 @@
+# Build output
+/target
+**/target
+/dist
+
+# Local working material, and the renders `cargo xtask screenshot` writes
+/.reference/
+/.qa/
+
+# Editors and OS
+*.swp
+*~
+.idea/
+.vscode/
+.zed/
+.DS_Store
+
+# Profiling and patch leftovers
+perf.data*
+*.profraw
+flamegraph*.svg
+*.orig
+*.rej
+
+# Local environment and secrets
+.env
+.env.*
+*.pem
+*.key

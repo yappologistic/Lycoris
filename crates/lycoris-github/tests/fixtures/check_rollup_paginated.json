@@ -1,0 +1,375 @@
+{
+  "description": "A commit with 131 check runs: the first page links to a second page under /repositories/<id>/…, which the client follows verbatim; no ETag is returned.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04 (zed-industries/zed); link-template `*_url` fields the client never reads were removed; each page trimmed to its first runs (total_count left as recorded), app objects and outputs trimmed.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/zed-industries/zed/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/check-runs?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:38 GMT",
+          "etag": "W/\"86c0bdbda53e3f315c4b257cd8d1b22986a26a3e38b0b31ed20c93d9f3d69da7\"",
+          "link": "<https://api.github.com/repositories/340547520/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/check-runs?per_page=100&page=2>; rel=\"next\", <https://api.github.com/repositories/340547520/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/check-runs?per_page=100&page=2>; rel=\"last\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4971",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "29"
+        },
+        "body": {
+          "total_count": 131,
+          "check_runs": [
+            {
+              "id": 144865961955,
+              "name": "notify-slack",
+              "node_id": "CR_kwDOFExXwM8AAAAhuq8n4w",
+              "head_sha": "e0c88ef2133859cfe0259df9db2b80570588cda4",
+              "external_id": "6c3b93e6-b1db-5625-9d40-57846ce7de4e",
+              "url": "https://api.github.com/repos/zed-industries/zed/check-runs/144865961955",
+              "html_url": "https://github.com/zed-industries/zed/actions/runs/47280877119/job/144865961955",
+              "details_url": "https://github.com/zed-industries/zed/actions/runs/47280877119/job/144865961955",
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2026-12-04T06:23:09Z",
+              "completed_at": "2026-12-04T06:22:59Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127862798281
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 29
+                },
+                {
+                  "number": 1557
+                },
+                {
+                  "number": 952
+                },
+                {
+                  "number": 28
+                },
+                {
+                  "number": 8
+                },
+                {
+                  "number": 7
+                },
+                {
+                  "number": 187
+                },
+                {
+                  "number": 2
+                },
+                {
+                  "number": 7
+                }
+              ]
+            },
+            {
+              "id": 144865736181,
+              "name": "Sync triage queue board",
+              "node_id": "CR_kwDOFExXwM8AAAAhuqu19Q",
+              "head_sha": "e0c88ef2133859cfe0259df9db2b80570588cda4",
+              "external_id": "bbd748ae-3fa0-5566-bb9f-913582f8b2e2",
+              "url": "https://api.github.com/repos/zed-industries/zed/check-runs/144865736181",
+              "html_url": "https://github.com/zed-industries/zed/actions/runs/47280830263/job/144865736181",
+              "details_url": "https://github.com/zed-industries/zed/actions/runs/47280830263/job/144865736181",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-04T06:22:45Z",
+              "completed_at": "2026-12-04T06:22:55Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 1
+              },
+              "check_suite": {
+                "id": 127862682068
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 29
+                },
+                {
+                  "number": 1557
+                },
+                {
+                  "number": 952
+                },
+                {
+                  "number": 28
+                },
+                {
+                  "number": 8
+                },
+                {
+                  "number": 7
+                },
+                {
+                  "number": 187
+                },
+                {
+                  "number": 2
+                },
+                {
+                  "number": 7
+                }
+              ]
+            },
+            {
+              "id": 144861036355,
+              "name": "notify-slack",
+              "node_id": "CR_kwDOFExXwM8AAAAhumP_Qw",
+              "head_sha": "e0c88ef2133859cfe0259df9db2b80570588cda4",
+              "external_id": "9fc5e42d-3a99-55ad-9916-ca3a1a0a80b9",
+              "url": "https://api.github.com/repos/zed-industries/zed/check-runs/144861036355",
+              "html_url": "https://github.com/zed-industries/zed/actions/runs/47279410184/job/144861036355",
+              "details_url": "https://github.com/zed-industries/zed/actions/runs/47279410184/job/144861036355",
+              "status": "completed",
+              "conclusion": "skipped",
+              "started_at": "2026-12-04T06:11:33Z",
+              "completed_at": "2026-12-04T06:11:33Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127859012526
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 29
+                },
+                {
+                  "number": 1557
+                },
+                {
+                  "number": 952
+                },
+                {
+                  "number": 28
+                },
+                {
+                  "number": 8
+                },
+                {
+                  "number": 7
+                },
+                {
+                  "number": 187
+                },
+                {
+                  "number": 2
+                },
+                {
+                  "number": 7
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/zed-industries/zed/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/status?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:40 GMT",
+          "etag": "W/\"49f027ff42904f14fdee8bc83afdef7d452b700230cc6495093f8740ee061460\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4969",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "31"
+        },
+        "body": {
+          "state": "pending",
+          "statuses": [],
+          "sha": "e0c88ef2133859cfe0259df9db2b80570588cda4",
+          "total_count": 0,
+          "repository": {
+            "id": 340547520,
+            "name": "zed",
+            "full_name": "zed-industries/zed"
+          },
+          "url": "https://api.github.com/repos/zed-industries/zed/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/status"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repositories/340547520/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/check-runs?per_page=100&page=2"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:39 GMT",
+          "etag": "W/\"e1736856e75e338055cb7d989486b0210ef832d27781144cb455f45e04315c93\"",
+          "link": "<https://api.github.com/repositories/340547520/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/check-runs?per_page=100&page=1>; rel=\"prev\", <https://api.github.com/repositories/340547520/commits/e0c88ef2133859cfe0259df9db2b80570588cda4/check-runs?per_page=100&page=1>; rel=\"first\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4970",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "30"
+        },
+        "body": {
+          "total_count": 131,
+          "check_runs": [
+            {
+              "id": 144749918782,
+              "name": "check_wasm",
+              "node_id": "CR_kwDOFExXwM8AAAAhs8R6Pg",
+              "head_sha": "e0c88ef2133859cfe0259df9db2b80570588cda4",
+              "external_id": "7a1fd3ed-1f91-5670-9a1b-596dee8cc55c",
+              "url": "https://api.github.com/repos/zed-industries/zed/check-runs/144749918782",
+              "html_url": "https://github.com/zed-industries/zed/actions/runs/47246027468/job/144749918782",
+              "details_url": "https://github.com/zed-industries/zed/actions/runs/47246027468/job/144749918782",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-04T01:45:45Z",
+              "completed_at": "2026-12-04T01:46:42Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127773007259
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 29
+                },
+                {
+                  "number": 1557
+                },
+                {
+                  "number": 952
+                },
+                {
+                  "number": 28
+                },
+                {
+                  "number": 8
+                },
+                {
+                  "number": 7
+                },
+                {
+                  "number": 187
+                },
+                {
+                  "number": 2
+                },
+                {
+                  "number": 7
+                }
+              ]
+            },
+            {
+              "id": 144749525695,
+              "name": "congrats / post-message",
+              "node_id": "CR_kwDOFExXwM8AAAAhs756vw",
+              "head_sha": "e0c88ef2133859cfe0259df9db2b80570588cda4",
+              "external_id": "8cf07c40-6786-5f94-a306-5d82e94b2034",
+              "url": "https://api.github.com/repos/zed-industries/zed/check-runs/144749525695",
+              "html_url": "https://github.com/zed-industries/zed/actions/runs/47246027816/job/144749525695",
+              "details_url": "https://github.com/zed-industries/zed/actions/runs/47246027816/job/144749525695",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-04T01:44:48Z",
+              "completed_at": "2026-12-04T01:45:06Z",
+              "output": {
+                "title": null,
+                "summary": null,
+                "text": null,
+                "annotations_count": 0
+              },
+              "check_suite": {
+                "id": 127773008132
+              },
+              "app": {
+                "id": 15368,
+                "slug": "github-actions",
+                "name": "GitHub Actions"
+              },
+              "pull_requests": [
+                {
+                  "number": 29
+                },
+                {
+                  "number": 1557
+                },
+                {
+                  "number": 952
+                },
+                {
+                  "number": 28
+                },
+                {
+                  "number": 8
+                },
+                {
+                  "number": 7
+                },
+                {
+                  "number": 187
+                },
+                {
+                  "number": 2
+                },
+                {
+                  "number": 7
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

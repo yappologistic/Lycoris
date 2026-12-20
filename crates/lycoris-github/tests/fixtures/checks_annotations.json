@@ -1,0 +1,49 @@
+{
+  "description": "GET \u2026/check-runs/{id}/annotations: an error and a warning reported by a failed Actions job.",
+  "source": "Shape of the `check-annotation-items` example of `checks/list-annotations` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04), docs page https://docs.github.com/rest/checks/runs#list-check-run-annotations; paths and messages invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/check-runs/399444496/annotations?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "path": "src/parser.rs",
+            "blob_href": "https://github.com/octocat/Hello-World/blob/acb5820/src/parser.rs",
+            "start_line": 42,
+            "end_line": 42,
+            "start_column": null,
+            "end_column": null,
+            "annotation_level": "failure",
+            "title": "test parser::cache_hits",
+            "message": "assertion failed: hits == 2",
+            "raw_details": null
+          },
+          {
+            "path": "src/lib.rs",
+            "blob_href": "https://github.com/octocat/Hello-World/blob/acb5820/src/lib.rs",
+            "start_line": 7,
+            "end_line": 9,
+            "start_column": null,
+            "end_column": null,
+            "annotation_level": "warning",
+            "title": null,
+            "message": "unused import: `std::fmt`",
+            "raw_details": null
+          }
+        ]
+      }
+    }
+  ]
+}

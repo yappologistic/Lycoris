@@ -1,0 +1,210 @@
+{
+  "description": "FilteredPullRequests for a pull request list with a label filter: the first page of the open matches and, in the same round trip, how many match open and closed. A non-pull-request node and a null node in the results are skipped.",
+  "source": "Hand-written (placeholders for repositories, people, numbers and titles) on the shape of a live response read on 2026-12-05 from api.github.com with a read-only `gh api graphql` call running the committed `src/graphql/filtered_pulls.graphql` (cost 2; `first: 0` returns `issueCount` alone). Docs: https://docs.github.com/en/graphql/reference/queries#search (SearchResultItemConnection.issueCount), https://docs.github.com/en/graphql/reference/objects#pullrequest and https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests, API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "FilteredPullRequests",
+          "variables": {
+            "search": "is:pr repo:octo-org/hello is:open label:\"good first issue\" archived:false sort:updated-desc",
+            "open": "is:pr repo:octo-org/hello is:open label:\"good first issue\" archived:false",
+            "closed": "is:pr repo:octo-org/hello is:closed label:\"good first issue\" archived:false"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 2,
+              "remaining": 4990,
+              "resetAt": "2026-12-05T20:00:00Z"
+            },
+            "search": {
+              "issueCount": 51,
+              "pageInfo": {
+                "endCursor": "Y3Vyc29yOjUw",
+                "hasNextPage": true
+              },
+              "nodes": [
+                {
+                  "__typename": "PullRequest",
+                  "id": "PR_kwDOtest0077",
+                  "number": 77,
+                  "title": "Parse SGR colours in logs",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "url": "https://github.com/octo-org/hello/pull/77",
+                  "createdAt": "2026-12-01T09:00:00Z",
+                  "updatedAt": "2026-12-04T08:00:00Z",
+                  "author": {
+                    "login": "hubot",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                  },
+                  "repository": {
+                    "name": "hello",
+                    "owner": {
+                      "login": "octo-org"
+                    }
+                  },
+                  "baseRefName": "main",
+                  "headRefName": "sgr",
+                  "headRefOid": "0077c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                  "headRepository": {
+                    "name": "hello",
+                    "owner": {
+                      "login": "octo-org"
+                    }
+                  },
+                  "maintainerCanModify": false,
+                  "reviewDecision": "REVIEW_REQUIRED",
+                  "totalCommentsCount": 0,
+                  "labels": {
+                    "totalCount": 1,
+                    "nodes": [
+                      {
+                        "name": "good first issue",
+                        "color": "7057ff"
+                      }
+                    ]
+                  },
+                  "reviewRequests": {
+                    "nodes": [
+                      {
+                        "requestedReviewer": {
+                          "__typename": "User",
+                          "login": "monalisa",
+                          "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                        }
+                      }
+                    ]
+                  },
+                  "latestOpinionatedReviews": {
+                    "nodes": []
+                  },
+                  "commits": {
+                    "nodes": [
+                      {
+                        "commit": {
+                          "statusCheckRollup": {
+                            "state": "SUCCESS",
+                            "contexts": {
+                              "checkRunCount": 6,
+                              "checkRunCountsByState": [
+                                {
+                                  "state": "ACTION_REQUIRED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "CANCELLED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "COMPLETED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "FAILURE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "IN_PROGRESS",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "NEUTRAL",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "PENDING",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "QUEUED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "SKIPPED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "STALE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "STARTUP_FAILURE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "SUCCESS",
+                                  "count": 6
+                                },
+                                {
+                                  "state": "TIMED_OUT",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "WAITING",
+                                  "count": 0
+                                }
+                              ],
+                              "statusContextCount": 0,
+                              "statusContextCountsByState": [
+                                {
+                                  "state": "EXPECTED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "ERROR",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "FAILURE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "PENDING",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "SUCCESS",
+                                  "count": 0
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                null,
+                {
+                  "__typename": "Issue"
+                }
+              ]
+            },
+            "open": {
+              "issueCount": 51
+            },
+            "closed": {
+              "issueCount": 340
+            }
+          }
+        }
+      }
+    }
+  ]
+}

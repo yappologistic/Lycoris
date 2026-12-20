@@ -1,0 +1,93 @@
+{
+  "description": "Signing in to GitHub Enterprise Server 3.21 with a token: the meta probe (sent with the version every release accepts), then REST at /api/v3 with the newest version 3.21 accepts, then GraphQL at /api/graphql.",
+  "source": "Written from docs.github.com: \"REST API endpoints for meta data\" for Enterprise Server 3.21 (`GET /meta`, its `installed_version` field), \"API Versions\" for Enterprise Server 3.21 (`2026-03-10` and `2022-11-28`) and 3.20 (`2022-11-28` only), and \"Forming calls with GraphQL\" (the endpoint `http(s)://HOSTNAME/api/graphql`), 2026-12-05. Bodies trimmed to the fields Lycoris reads; the host `ghe.example.com`, the login and every value are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://ghe.example.com/api/v3/meta",
+        "headers": {
+          "x-github-api-version": "2022-11-28"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 09:00:00 GMT",
+          "x-github-enterprise-version": "3.21.0",
+          "x-oauth-scopes": "read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1796461200",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "1"
+        },
+        "body": {
+          "verifiable_password_authentication": false,
+          "installed_version": "3.21.0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://ghe.example.com/api/v3/user",
+        "headers": {
+          "x-github-api-version": "2026-03-10"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 09:00:00 GMT",
+          "x-github-enterprise-version": "3.21.0",
+          "x-oauth-scopes": "read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4998",
+          "x-ratelimit-reset": "1796461200",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "2"
+        },
+        "body": {
+          "login": "mona",
+          "id": 3,
+          "node_id": "MDQ6VXNlcjM=",
+          "avatar_url": "https://ghe.example.com/avatars/u/3?",
+          "html_url": "https://ghe.example.com/mona",
+          "type": "User",
+          "site_admin": false,
+          "name": "Mona"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://ghe.example.com/api/graphql",
+        "body": {
+          "operationName": "GhesViewer"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sat, 05 Dec 2026 09:00:00 GMT",
+          "x-github-enterprise-version": "3.21.0",
+          "x-oauth-scopes": "read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1796461200",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "1"
+        },
+        "body": {
+          "data": {
+            "viewer": {
+              "login": "mona"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

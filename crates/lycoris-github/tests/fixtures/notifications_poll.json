@@ -1,0 +1,178 @@
+{
+  "description": "GET /notifications (all=true, is_done=false): a first poll without validators returns two threads and a next link, the second page one workflow-run thread; the next poll sends both validators and gets 304.",
+  "source": "Hand-written from docs.github.com 'REST API endpoints for notifications' (API version 2026-03-10, read 2026-12-04): response shapes and status codes from the docs; headers (etag, last-modified, x-poll-interval, cache-control, rate limits) shaped like a read-only `gh api -i /notifications` probe on 2026-12-04. Repositories, people and titles are fictional; repository objects trimmed to the fields the client reads plus identity fields.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/notifications?all=true&is_done=false&per_page=50"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"5c1f0e7d2a9b4c3e8f6a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f\"",
+          "last-modified": "Fri, 04 Dec 2026 15:20:36 GMT",
+          "link": "<https://api.github.com/notifications?all=true&is_done=false&per_page=50&page=2>; rel=\"next\", <https://api.github.com/notifications?all=true&is_done=false&per_page=50&page=2>; rel=\"last\""
+        },
+        "body": [
+          {
+            "id": "21000000001",
+            "repository": {
+              "id": 9101,
+              "node_id": "R_kgDO00009101",
+              "name": "scheduler",
+              "full_name": "octo-org/scheduler",
+              "private": false,
+              "owner": {
+                "login": "octo-org",
+                "id": 9102,
+                "type": "Organization",
+                "site_admin": false
+              },
+              "html_url": "https://github.com/octo-org/scheduler",
+              "fork": false
+            },
+            "subject": {
+              "title": "Run fetches on a timer wheel",
+              "url": "https://api.github.com/repos/octo-org/scheduler/pulls/418",
+              "latest_comment_url": "https://api.github.com/repos/octo-org/scheduler/pulls/418",
+              "type": "PullRequest"
+            },
+            "reason": "review_requested",
+            "unread": true,
+            "updated_at": "2026-12-04T15:20:36Z",
+            "last_read_at": null,
+            "url": "https://api.github.com/notifications/threads/21000000001",
+            "subscription_url": "https://api.github.com/notifications/threads/21000000001/subscription"
+          },
+          {
+            "id": "21000000002",
+            "repository": {
+              "id": 9101,
+              "node_id": "R_kgDO00009101",
+              "name": "scheduler",
+              "full_name": "octo-org/scheduler",
+              "private": false,
+              "owner": {
+                "login": "octo-org",
+                "id": 9102,
+                "type": "Organization",
+                "site_admin": false
+              },
+              "html_url": "https://github.com/octo-org/scheduler",
+              "fork": false
+            },
+            "subject": {
+              "title": "Fetch stalls behind a slow remote",
+              "url": "https://api.github.com/repos/octo-org/scheduler/issues/77",
+              "latest_comment_url": "https://api.github.com/repos/octo-org/scheduler/issues/comments/3100000001",
+              "type": "Issue"
+            },
+            "reason": "mention",
+            "unread": true,
+            "updated_at": "2026-12-04T14:02:10Z",
+            "last_read_at": "2026-12-03T09:00:00Z",
+            "url": "https://api.github.com/notifications/threads/21000000002",
+            "subscription_url": "https://api.github.com/notifications/threads/21000000002/subscription"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/notifications?all=true&is_done=false&per_page=50&page=2"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "11",
+          "etag": "W/\"0aa1\"",
+          "last-modified": "Fri, 04 Dec 2026 15:20:36 GMT",
+          "link": "<https://api.github.com/notifications?all=true&is_done=false&per_page=50&page=1>; rel=\"prev\", <https://api.github.com/notifications?all=true&is_done=false&per_page=50&page=1>; rel=\"first\""
+        },
+        "body": [
+          {
+            "id": "21000000003",
+            "repository": {
+              "id": 9202,
+              "node_id": "R_kgDO00009202",
+              "name": "docs",
+              "full_name": "octo-org/docs",
+              "private": false,
+              "owner": {
+                "login": "octo-org",
+                "id": 9203,
+                "type": "Organization",
+                "site_admin": false
+              },
+              "html_url": "https://github.com/octo-org/docs",
+              "fork": false
+            },
+            "subject": {
+              "title": "Docs site workflow run failed for main branch",
+              "url": null,
+              "latest_comment_url": null,
+              "type": "CheckSuite"
+            },
+            "reason": "ci_activity",
+            "unread": false,
+            "updated_at": "2026-12-03T08:15:00Z",
+            "last_read_at": "2026-12-03T08:20:00Z",
+            "url": "https://api.github.com/notifications/threads/21000000003",
+            "subscription_url": "https://api.github.com/notifications/threads/21000000003/subscription"
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/notifications?all=true&is_done=false&per_page=50",
+        "headers": {
+          "if-none-match": "W/\"5c1f0e7d2a9b4c3e8f6a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f\"",
+          "if-modified-since": "Fri, 04 Dec 2026 15:20:36 GMT"
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "120",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "11",
+          "etag": "\"5c1f0e7d2a9b4c3e8f6a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f\"",
+          "last-modified": "Fri, 04 Dec 2026 15:20:36 GMT"
+        }
+      }
+    }
+  ]
+}

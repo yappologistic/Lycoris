@@ -1,0 +1,96 @@
+{
+  "description": "Writing releases of octo-org/hello-world: generated notes for a new tag made on main; a new release published on that tag; the same tag again, which GitHub refuses (422, already_exists); an edit that publishes a draft as a pre-release; a delete.",
+  "source": "Hand-written for Lycoris (no real account data) on the shapes documented at https://docs.github.com/en/rest/releases/releases (create, update, delete, generate release notes; read 2026-12-19): 201 with the release object on create, 200 on update, 204 on delete, 200 with { name, body } on generate-notes, and 422 Validation Failed with errors [{ resource: Release, code: already_exists, field: tag_name }] for a tag that already has a release.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octo-org/hello-world/releases/generate-notes",
+        "body": { "tag_name": "v2.2.0", "target_commitish": "main" }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "name": "v2.2.0",
+          "body": "## What's Changed\n* Faster greetings by @octocat in https://github.com/octo-org/hello-world/pull/51\n\n**Full Changelog**: https://github.com/octo-org/hello-world/compare/v2.1.0...v2.2.0"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octo-org/hello-world/releases",
+        "body": {
+          "tag_name": "v2.2.0",
+          "target_commitish": "main",
+          "name": "Hello 2.2",
+          "body": "Faster greetings.",
+          "draft": false,
+          "prerelease": false
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": 2202,
+          "tag_name": "v2.2.0",
+          "target_commitish": "main",
+          "name": "Hello 2.2",
+          "body": "Faster greetings.",
+          "draft": false,
+          "prerelease": false,
+          "html_url": "https://github.com/octo-org/hello-world/releases/tag/v2.2.0",
+          "created_at": "2026-12-19T15:00:00Z",
+          "published_at": "2026-12-19T15:00:00Z"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octo-org/hello-world/releases",
+        "body": { "tag_name": "v2.2.0" }
+      },
+      "response": {
+        "status": 422,
+        "body": {
+          "message": "Validation Failed",
+          "errors": [{ "resource": "Release", "code": "already_exists", "field": "tag_name" }],
+          "documentation_url": "https://docs.github.com/rest/releases/releases#create-a-release",
+          "status": "422"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/octo-org/hello-world/releases/2110",
+        "body": {
+          "tag_name": "v2.1.0-rc.2",
+          "name": "2.1.0 release candidate 2",
+          "body": "Try it.",
+          "draft": false,
+          "prerelease": true
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": 2110,
+          "tag_name": "v2.1.0-rc.2",
+          "name": "2.1.0 release candidate 2",
+          "draft": false,
+          "prerelease": true,
+          "html_url": "https://github.com/octo-org/hello-world/releases/tag/v2.1.0-rc.2"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/repos/octo-org/hello-world/releases/2110"
+      },
+      "response": { "status": 204 }
+    }
+  ]
+}

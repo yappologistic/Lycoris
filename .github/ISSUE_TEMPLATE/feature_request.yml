@@ -1,0 +1,86 @@
+name: Feature request
+description: Suggest an improvement or a new capability.
+title: "[Feature]: "
+labels:
+  - enhancement
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem before the solution: what you were trying to do, and where Lycoris got in the way.
+        A request is a proposal, not a promise. Wait for the `accepted` label before you start a pull request.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues, open and closed, and did not find this request.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you want to do and cannot, or what takes more steps than it should.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How it could work, from the user's side. Keys, commands and settings if you have them in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: What you do today instead, and other ways it could be solved.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Changes and commits
+        - History
+        - Branches and sync
+        - Pull requests and review
+        - Issues
+        - Actions
+        - Inbox
+        - Code and Releases
+        - Settings and themes
+        - Something else, or not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you send a pull request for this?
+      options:
+        - "No"
+        - Yes, once it is accepted
+        - Maybe
+
+  - type: dropdown
+    id: ai
+    attributes:
+      label: Was an AI tool used to write this request?
+      options:
+        - "No"
+        - Yes, it helped
+        - Yes, it wrote this request or most of it
+    validations:
+      required: true
+
+  - type: input
+    id: ai_details
+    attributes:
+      label: AI model and harness
+      description: If yes, the exact model and the tool it ran in, with versions.

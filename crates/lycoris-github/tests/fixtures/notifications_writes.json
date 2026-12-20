@@ -1,0 +1,167 @@
+{
+  "description": "The inbox writes: mark a thread read (205), mark one already read (304), mark a thread done (204), mark all read up to a time (202, marked in the background), unsubscribe (ignored: true) and subscribe again (ignored: false).",
+  "source": "Hand-written from docs.github.com 'REST API endpoints for notifications' (API version 2026-03-10, read 2026-12-04): response shapes and status codes from the docs; headers (etag, last-modified, x-poll-interval, cache-control, rate limits) shaped like a read-only `gh api -i /notifications` probe on 2026-12-04. Repositories, people and titles are fictional; repository objects trimmed to the fields the client reads plus identity fields.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/notifications/threads/21000000001"
+      },
+      "response": {
+        "status": 205,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "12"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "https://api.github.com/notifications/threads/21000000003"
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4988",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "12"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "https://api.github.com/notifications/threads/21000000002"
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4987",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "13"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/notifications",
+        "body": {
+          "last_read_at": "2026-12-04T15:20:36Z",
+          "read": true
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4986",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "14"
+        },
+        "body": {
+          "message": "Unread notifications couldn't be marked in a single request. Notifications are being marked as read in the background."
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/notifications/threads/21000000001/subscription",
+        "body": {
+          "ignored": true
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4985",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "15"
+        },
+        "body": {
+          "subscribed": false,
+          "ignored": true,
+          "reason": null,
+          "created_at": "2026-12-04T15:22:00Z",
+          "url": "https://api.github.com/notifications/threads/21000000001/subscription",
+          "thread_url": "https://api.github.com/notifications/threads/21000000001"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "https://api.github.com/notifications/threads/21000000001/subscription",
+        "body": {
+          "ignored": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:00 GMT",
+          "cache-control": "private, max-age=60, s-maxage=60",
+          "x-poll-interval": "60",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-accepted-oauth-scopes": "notifications, repo",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4984",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "16"
+        },
+        "body": {
+          "subscribed": true,
+          "ignored": false,
+          "reason": "manual",
+          "created_at": "2026-12-04T15:23:00Z",
+          "url": "https://api.github.com/notifications/threads/21000000001/subscription",
+          "thread_url": "https://api.github.com/notifications/threads/21000000001"
+        }
+      }
+    }
+  ]
+}

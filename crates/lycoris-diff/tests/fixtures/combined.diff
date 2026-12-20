@@ -1,0 +1,10 @@
+diff --cc m
+index 4963b44,b1c72b4..bb976d0
+--- a/m
++++ b/m
+@@@ -1,3 -1,3 +1,3 @@@
+  base
+- main
+ -side
+++resolved
+  end

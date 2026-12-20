@@ -1,0 +1,10 @@
+# Commits one changed file to a branch, provided the branch still points at
+# `expectedHeadOid` (applying a suggested change). GitHub refuses a stale head.
+# docs.github.com/en/graphql/reference/mutations#createcommitonbranch
+mutation CreateCommitOnBranch($input: CreateCommitOnBranchInput!) {
+  createCommitOnBranch(input: $input) {
+    commit {
+      oid
+    }
+  }
+}

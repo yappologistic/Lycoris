@@ -1,0 +1,4 @@
++ p [#9329] and [#9083 (comment)] and [`eb1e0f7`] and [other/repo#5] [www.example.com] [foo@bar.com]
++ p SHA [`eb1e0f7`] and [`c2fcf77`] and deadbeef and 1234567 and [`eb1e0f751`] [#9083] [#9083] [GH-9083] [@monalisa] [@acme/core]
+- p [#9329] and [#9083 (comment)] and [`eb1e0f7`] and [https://github.com/other/repo/pull/5] [www.example.com] [foo@bar.com]
+- p SHA [`eb1e0f7`] and [`c2fcf77`] and deadbeef and 1234567 and [`eb1e0f751`] [#9083] [#9083] [GH-9083] [@monalisa] @acme/core

@@ -1,0 +1,22 @@
+# Turns auto-merge on: GitHub merges with the method once every requirement is met, unless
+# the head moved past expectedHeadOid.
+# docs.github.com/en/graphql/reference/mutations#enablepullrequestautomerge
+mutation EnableAutoMerge(
+  $id: ID!
+  $method: PullRequestMergeMethod!
+  $head: GitObjectID!
+  $headline: String
+  $body: String
+) {
+  enablePullRequestAutoMerge(
+    input: {
+      pullRequestId: $id
+      mergeMethod: $method
+      expectedHeadOid: $head
+      commitHeadline: $headline
+      commitBody: $body
+    }
+  ) {
+    pullRequest { autoMergeRequest { mergeMethod } }
+  }
+}

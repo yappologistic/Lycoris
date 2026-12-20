@@ -1,0 +1,28 @@
+{
+  "description": "GET /repos/cli/cli refused because the primary rate limit is used up: 403 with x-ratelimit-remaining 0.",
+  "source": "Written from GitHub's \"Rate limits for the REST API\" page (headers and message for an exhausted primary limit); cannot be recorded without exhausting a real budget.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/cli"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "5000"
+        },
+        "body": {
+          "message": "API rate limit exceeded for user ID 583231. If you reach out to GitHub Support for help, please include the request ID.",
+          "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api",
+          "status": "403"
+        }
+      }
+    }
+  ]
+}

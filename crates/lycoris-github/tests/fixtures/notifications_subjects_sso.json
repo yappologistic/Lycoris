@@ -1,0 +1,310 @@
+{
+  "description": "NotificationSubjects for four subjects, one in an organization whose SAML single sign-on the token is not authorized for: the batch fails with FORBIDDEN, so it is halved until the refused subject is asked alone (five queries), and only that subject comes back empty.",
+  "source": "Hand-written from docs.github.com (GraphQL Repository.issueOrPullRequest; REST 'SAML single sign-on' partial-results X-GitHub-SSO header and refusal message; API version 2026-03-10, read 2026-12-04). How GraphQL reports an SSO refusal per alias is not documented: the FORBIDDEN error with a path beside the other aliases' data is an assumption. Repositories are fictional.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "scheduler",
+            "number0": 418,
+            "owner1": "octo-org",
+            "name1": "scheduler",
+            "number1": 77,
+            "owner2": "acme-corp",
+            "name2": "payments",
+            "number2": 12,
+            "owner3": "octo-org",
+            "name3": "widgets",
+            "number3": 3
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10",
+          "x-github-sso": "partial-results; organizations=21955855"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "OPEN",
+                "isDraft": false,
+                "reviewDecision": "APPROVED"
+              }
+            },
+            "subject1": {
+              "issueOrPullRequest": {
+                "__typename": "Issue",
+                "issueState": "OPEN",
+                "stateReason": null
+              }
+            },
+            "subject2": null,
+            "subject3": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "MERGED",
+                "isDraft": false,
+                "reviewDecision": null
+              }
+            }
+          },
+          "errors": [
+            {
+              "type": "FORBIDDEN",
+              "path": [
+                "subject2"
+              ],
+              "extensions": {
+                "saml_failure": true
+              },
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "scheduler",
+            "number0": 418,
+            "owner1": "octo-org",
+            "name1": "scheduler",
+            "number1": 77
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "OPEN",
+                "isDraft": false,
+                "reviewDecision": "APPROVED"
+              }
+            },
+            "subject1": {
+              "issueOrPullRequest": {
+                "__typename": "Issue",
+                "issueState": "OPEN",
+                "stateReason": null
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "acme-corp",
+            "name0": "payments",
+            "number0": 12,
+            "owner1": "octo-org",
+            "name1": "widgets",
+            "number1": 3
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10",
+          "x-github-sso": "partial-results; organizations=21955855"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": null,
+            "subject1": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "MERGED",
+                "isDraft": false,
+                "reviewDecision": null
+              }
+            }
+          },
+          "errors": [
+            {
+              "type": "FORBIDDEN",
+              "path": [
+                "subject0"
+              ],
+              "extensions": {
+                "saml_failure": true
+              },
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "acme-corp",
+            "name0": "payments",
+            "number0": 12
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10",
+          "x-github-sso": "partial-results; organizations=21955855"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": null
+          },
+          "errors": [
+            {
+              "type": "FORBIDDEN",
+              "path": [
+                "subject0"
+              ],
+              "extensions": {
+                "saml_failure": true
+              },
+              "locations": [
+                {
+                  "line": 7,
+                  "column": 3
+                }
+              ],
+              "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "NotificationSubjects",
+          "variables": {
+            "owner0": "octo-org",
+            "name0": "widgets",
+            "number0": 3
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 15:21:05 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T16:00:00Z"
+            },
+            "subject0": {
+              "issueOrPullRequest": {
+                "__typename": "PullRequest",
+                "pullState": "MERGED",
+                "isDraft": false,
+                "reviewDecision": null
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

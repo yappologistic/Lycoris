@@ -1,0 +1,36 @@
+# One page of issues and pull requests matching a search across repositories,
+# with what a result row shows. Advanced search syntax
+# (docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests).
+# The two `state` fields have different enum types, so each is asked under its own name.
+query SearchItems($query: String!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE_ADVANCED, query: $query, first: 50, after: $after) {
+    issueCount
+    pageInfo { endCursor hasNextPage }
+    nodes {
+      __typename
+      ... on Issue {
+        number
+        title
+        url
+        updatedAt
+        issueState: state
+        stateReason(enableDuplicate: true)
+        author { __typename login avatarUrl(size: 64) }
+        repository { name owner { login } }
+        comments { totalCount }
+      }
+      ... on PullRequest {
+        number
+        title
+        url
+        updatedAt
+        pullState: state
+        isDraft
+        author { __typename login avatarUrl(size: 64) }
+        repository { name owner { login } }
+        comments { totalCount }
+      }
+    }
+  }
+}

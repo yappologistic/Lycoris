@@ -1,0 +1,252 @@
+{
+  "description": "PullRequestList of closed and merged pull requests: one merged with passing checks, one closed.",
+  "source": "Hand-written on the shapes of live responses recorded on 2026-12-04 from api.github.com with read-only `gh api graphql` calls running the committed `src/graphql/pull_list.graphql` (cost 2); repositories, people, numbers and titles are placeholders. Docs: https://docs.github.com/en/graphql/reference/objects#pullrequest and https://docs.github.com/en/graphql/reference/objects#repository (pullRequests).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullRequestList",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello",
+            "states": [
+              "CLOSED",
+              "MERGED"
+            ],
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:15 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 2,
+              "remaining": 4990,
+              "resetAt": "2026-12-04T19:58:03Z"
+            },
+            "repository": {
+              "pullRequests": {
+                "totalCount": 2,
+                "pageInfo": {
+                  "endCursor": "Y3Vyc29yOnYyOpK0Mw==",
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "id": "PR_kwDOtest0402",
+                    "number": 402,
+                    "title": "Cache avatars on disk",
+                    "state": "MERGED",
+                    "isDraft": false,
+                    "url": "https://github.com/octo-org/hello/pull/402",
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "updatedAt": "2026-11-30T12:00:00Z",
+                    "author": {
+                      "login": "monalisa",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                    },
+                    "repository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "avatar-cache",
+                    "headRefOid": "0402c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                    "headRepository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "maintainerCanModify": false,
+                    "reviewDecision": "APPROVED",
+                    "totalCommentsCount": 0,
+                    "labels": {
+                      "totalCount": 0,
+                      "nodes": []
+                    },
+                    "reviewRequests": {
+                      "nodes": []
+                    },
+                    "latestOpinionatedReviews": {
+                      "nodes": [
+                        {
+                          "state": "APPROVED",
+                          "author": {
+                            "login": "octocat",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=64&v=4"
+                          }
+                        }
+                      ]
+                    },
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": {
+                              "state": "SUCCESS",
+                              "contexts": {
+                                "checkRunCount": 5,
+                                "checkRunCountsByState": [
+                                  {
+                                    "state": "ACTION_REQUIRED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "CANCELLED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "COMPLETED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "IN_PROGRESS",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "NEUTRAL",
+                                    "count": 1
+                                  },
+                                  {
+                                    "state": "PENDING",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "QUEUED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SKIPPED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "STALE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "STARTUP_FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SUCCESS",
+                                    "count": 4
+                                  },
+                                  {
+                                    "state": "TIMED_OUT",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "WAITING",
+                                    "count": 0
+                                  }
+                                ],
+                                "statusContextCount": 0,
+                                "statusContextCountsByState": [
+                                  {
+                                    "state": "EXPECTED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "ERROR",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "PENDING",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SUCCESS",
+                                    "count": 0
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PR_kwDOtest0399",
+                    "number": 399,
+                    "title": "Try a second window",
+                    "state": "CLOSED",
+                    "isDraft": false,
+                    "url": "https://github.com/octo-org/hello/pull/399",
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "updatedAt": "2026-11-28T12:00:00Z",
+                    "author": {
+                      "login": "monalisa",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                    },
+                    "repository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "second-window",
+                    "headRefOid": "0399c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                    "headRepository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "maintainerCanModify": false,
+                    "reviewDecision": null,
+                    "totalCommentsCount": 0,
+                    "labels": {
+                      "totalCount": 0,
+                      "nodes": []
+                    },
+                    "reviewRequests": {
+                      "nodes": []
+                    },
+                    "latestOpinionatedReviews": {
+                      "nodes": []
+                    },
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": null
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

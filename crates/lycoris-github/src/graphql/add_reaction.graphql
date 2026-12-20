@@ -1,0 +1,7 @@
+# Adds the viewer's reaction to a comment, review or issue or pull request body.
+# docs.github.com/en/graphql/reference/mutations#addreaction
+mutation AddReaction($id: ID!, $content: ReactionContent!) {
+  addReaction(input: { subjectId: $id, content: $content }) {
+    subject { id }
+  }
+}

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/yappologistic/Lycoris/security/advisories/new
+    about: Report vulnerabilities privately. Never open a public issue for one.
+  - name: Documentation
+    url: https://github.com/yappologistic/Lycoris/tree/main/docs
+    about: Getting started, features, configuration, keyboard shortcuts and troubleshooting.

@@ -1,0 +1,123 @@
+{
+  "description": "A commit whose CI reports only commit statuses (Prow and EasyCLA), one failing and one pending.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04 (kubernetes/kubernetes); link-template `*_url` fields the client never reads were removed; statuses trimmed to five, `creator` objects removed, the author login in one target URL replaced with `octocat`.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/kubernetes/kubernetes/commits/78ce3f3899029783c7dc060f7a6d81f9b9ce0931/check-runs?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:40 GMT",
+          "etag": "W/\"81d5f00d4ba269a00ab77df42951a21461f075721c4ab841c301d2b02f6f4d22\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4968",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "32"
+        },
+        "body": {
+          "total_count": 0,
+          "check_runs": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/kubernetes/kubernetes/commits/78ce3f3899029783c7dc060f7a6d81f9b9ce0931/status?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:41 GMT",
+          "etag": "W/\"c4850eb48a41db70f76346a410d8809e5c6f1eed999feda94024c8b53f859fe8\"",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4967",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "33"
+        },
+        "body": {
+          "state": "failure",
+          "statuses": [
+            {
+              "url": "https://api.github.com/repos/kubernetes/kubernetes/statuses/78ce3f3899029783c7dc060f7a6d81f9b9ce0931",
+              "avatar_url": "https://avatars.githubusercontent.com/in/17893?v=4",
+              "id": 60633055784,
+              "node_id": "SC_kwDOAToIks8AAAAOHgMCKA",
+              "state": "success",
+              "description": "EasyCLA check passed. You are authorized to contribute.",
+              "target_url": "https://easycla.lfx.linuxfoundation.org/#/?version=2",
+              "context": "EasyCLA",
+              "created_at": "2026-12-04T04:58:14Z",
+              "updated_at": "2026-12-04T04:58:14Z"
+            },
+            {
+              "url": "https://api.github.com/repos/kubernetes/kubernetes/statuses/78ce3f3899029783c7dc060f7a6d81f9b9ce0931",
+              "avatar_url": "https://avatars.githubusercontent.com/in/992787?v=4",
+              "id": 60633124467,
+              "node_id": "SC_kwDOAToIks8AAAAOHgQOcw",
+              "state": "success",
+              "description": "Job succeeded.                     BaseSHA:95543ece9b16e17d866212c9079d7757fee5220e",
+              "target_url": "https://prow.k8s.io/view/gs/kubernetes-ci-logs/pr-logs/pull/144662/check-dependency-stats/2128715466447785984",
+              "context": "check-dependency-stats",
+              "created_at": "2026-12-04T04:59:40Z",
+              "updated_at": "2026-12-04T04:59:40Z"
+            },
+            {
+              "url": "https://api.github.com/repos/kubernetes/kubernetes/statuses/78ce3f3899029783c7dc060f7a6d81f9b9ce0931",
+              "avatar_url": "https://avatars.githubusercontent.com/in/992787?v=4",
+              "id": 60633145211,
+              "node_id": "SC_kwDOAToIks8AAAAOHgRfew",
+              "state": "pending",
+              "description": "Not mergeable. Must be in milestone v1.38.",
+              "target_url": "https://prow.k8s.io/pr?query=is%3Apr+repo%3Akubernetes%2Fkubernetes+author%3Aoctocat+head%3Aotel-1.48.0",
+              "context": "tide",
+              "created_at": "2026-12-04T05:00:07Z",
+              "updated_at": "2026-12-04T05:00:07Z"
+            },
+            {
+              "url": "https://api.github.com/repos/kubernetes/kubernetes/statuses/78ce3f3899029783c7dc060f7a6d81f9b9ce0931",
+              "avatar_url": "https://avatars.githubusercontent.com/in/992787?v=4",
+              "id": 60634483141,
+              "node_id": "SC_kwDOAToIks8AAAAOHhjJxQ",
+              "state": "failure",
+              "description": "Job failed.                     BaseSHA:95543ece9b16e17d866212c9079d7757fee5220e",
+              "target_url": "https://prow.k8s.io/view/gs/kubernetes-ci-logs/pr-logs/pull/144662/pull-kubernetes-unit/2128715466703638528",
+              "context": "pull-kubernetes-unit",
+              "created_at": "2026-12-04T05:26:14Z",
+              "updated_at": "2026-12-04T05:26:14Z"
+            },
+            {
+              "url": "https://api.github.com/repos/kubernetes/kubernetes/statuses/78ce3f3899029783c7dc060f7a6d81f9b9ce0931",
+              "avatar_url": "https://avatars.githubusercontent.com/in/992787?v=4",
+              "id": 60634664804,
+              "node_id": "SC_kwDOAToIks8AAAAOHhuPZA",
+              "state": "success",
+              "description": "Job succeeded.                     BaseSHA:95543ece9b16e17d866212c9079d7757fee5220e",
+              "target_url": "https://prow.k8s.io/view/gs/kubernetes-ci-logs/pr-logs/pull/144662/pull-kubernetes-e2e-kind/2128715466531672064",
+              "context": "pull-kubernetes-e2e-kind",
+              "created_at": "2026-12-04T05:29:55Z",
+              "updated_at": "2026-12-04T05:29:55Z"
+            }
+          ],
+          "sha": "78ce3f3899029783c7dc060f7a6d81f9b9ce0931",
+          "total_count": 16,
+          "repository": {
+            "id": 20580498,
+            "name": "kubernetes",
+            "full_name": "kubernetes/kubernetes"
+          },
+          "url": "https://api.github.com/repos/kubernetes/kubernetes/commits/78ce3f3899029783c7dc060f7a6d81f9b9ce0931/status"
+        }
+      }
+    }
+  ]
+}

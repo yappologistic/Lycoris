@@ -1,0 +1,256 @@
+# One page of a pull request's conversation timeline: only the item types the conversation
+# renders, oldest first. `commit` is aliased where it is nullable, because fields of one name
+# must have one type within a selection set (PullRequestCommit.commit is non-null). Fields per docs.github.com/en/graphql/reference/unions#pullrequesttimelineitems.
+# Connected/Disconnected carry both ends (`source`, `subject`); the view shows the end that is
+# not this pull request.
+query PullTimeline($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      timelineItems(
+        first: 100
+        after: $after
+        itemTypes: [
+          ISSUE_COMMENT
+          PULL_REQUEST_REVIEW
+          PULL_REQUEST_COMMIT
+          HEAD_REF_FORCE_PUSHED_EVENT
+          LABELED_EVENT
+          UNLABELED_EVENT
+          ASSIGNED_EVENT
+          UNASSIGNED_EVENT
+          REVIEW_REQUESTED_EVENT
+          REVIEW_REQUEST_REMOVED_EVENT
+          REVIEW_DISMISSED_EVENT
+          CROSS_REFERENCED_EVENT
+          REFERENCED_EVENT
+          CLOSED_EVENT
+          REOPENED_EVENT
+          MERGED_EVENT
+          READY_FOR_REVIEW_EVENT
+          CONVERT_TO_DRAFT_EVENT
+          RENAMED_TITLE_EVENT
+          BASE_REF_CHANGED_EVENT
+          HEAD_REF_DELETED_EVENT
+          HEAD_REF_RESTORED_EVENT
+          MILESTONED_EVENT
+          DEMILESTONED_EVENT
+          LOCKED_EVENT
+          UNLOCKED_EVENT
+          AUTO_MERGE_ENABLED_EVENT
+          AUTO_MERGE_DISABLED_EVENT
+          ADDED_TO_MERGE_QUEUE_EVENT
+          REMOVED_FROM_MERGE_QUEUE_EVENT
+          AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT
+          AUTOMATIC_BASE_CHANGE_FAILED_EVENT
+          CONNECTED_EVENT
+          DISCONNECTED_EVENT
+          MARKED_AS_DUPLICATE_EVENT
+          TRANSFERRED_EVENT
+          PINNED_EVENT
+          DEPLOYED_EVENT
+          DEPLOYMENT_ENVIRONMENT_CHANGED_EVENT
+        ]
+      ) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          __typename
+          ...Comment
+          ...Review
+          ... on PullRequestCommit {
+            commit {
+              oid
+              messageHeadline
+              committedDate
+              author { name user { login avatarUrl(size: 64) } }
+              statusCheckRollup { state }
+            }
+          }
+          ... on HeadRefForcePushedEvent {
+            actor { ...ActorFields }
+            createdAt
+            beforeCommit { oid }
+            afterCommit { oid }
+          }
+          ... on LabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on UnlabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on AssignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on UnassignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on ReviewRequestedEvent {
+            actor { ...ActorFields }
+            createdAt
+            requestedReviewer { ...ReviewerFields }
+          }
+          ... on ReviewRequestRemovedEvent {
+            actor { ...ActorFields }
+            createdAt
+            requestedReviewer { ...ReviewerFields }
+          }
+          ... on ReviewDismissedEvent {
+            actor { ...ActorFields }
+            createdAt
+            dismissalMessage
+            review { author { login } }
+          }
+          ... on CrossReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            willCloseTarget
+            source { ...SubjectFields }
+          }
+          ... on ReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            referencedCommit: commit { oid messageHeadline }
+            commitRepository { nameWithOwner }
+          }
+          ... on ClosedEvent { actor { ...ActorFields } createdAt stateReason }
+          ... on ReopenedEvent { actor { ...ActorFields } createdAt }
+          ... on MergedEvent { actor { ...ActorFields } createdAt mergeCommit: commit { oid } mergeRefName }
+          ... on ReadyForReviewEvent { actor { ...ActorFields } createdAt }
+          ... on ConvertToDraftEvent { actor { ...ActorFields } createdAt }
+          ... on RenamedTitleEvent { actor { ...ActorFields } createdAt previousTitle currentTitle }
+          ... on BaseRefChangedEvent {
+            actor { ...ActorFields }
+            createdAt
+            previousRefName
+            currentRefName
+          }
+          ... on HeadRefDeletedEvent { actor { ...ActorFields } createdAt headRefName }
+          ... on HeadRefRestoredEvent { actor { ...ActorFields } createdAt }
+          ... on MilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on DemilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on LockedEvent { actor { ...ActorFields } createdAt lockReason }
+          ... on UnlockedEvent { actor { ...ActorFields } createdAt }
+          ... on AutoMergeEnabledEvent { actor { ...ActorFields } createdAt }
+          ... on AutoMergeDisabledEvent { actor { ...ActorFields } createdAt reason }
+          ... on AddedToMergeQueueEvent { actor { ...ActorFields } createdAt }
+          ... on RemovedFromMergeQueueEvent { actor { ...ActorFields } createdAt reason }
+          ... on AutomaticBaseChangeSucceededEvent { actor { ...ActorFields } createdAt oldBase newBase }
+          ... on AutomaticBaseChangeFailedEvent { actor { ...ActorFields } createdAt oldBase newBase }
+          ... on ConnectedEvent {
+            actor { ...ActorFields }
+            createdAt
+            source { ...SubjectFields }
+            subject { ...SubjectFields }
+          }
+          ... on DisconnectedEvent {
+            actor { ...ActorFields }
+            createdAt
+            source { ...SubjectFields }
+            subject { ...SubjectFields }
+          }
+          ... on MarkedAsDuplicateEvent { actor { ...ActorFields } createdAt canonical { ...SubjectFields } }
+          ... on TransferredEvent { actor { ...ActorFields } createdAt fromRepository { nameWithOwner } }
+          ... on PinnedEvent { actor { ...ActorFields } createdAt }
+          ... on DeployedEvent { actor { ...ActorFields } createdAt deployment { environment } }
+          ... on DeploymentEnvironmentChangedEvent {
+            actor { ...ActorFields }
+            createdAt
+            deploymentStatus { environment deploymentState: state }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}
+
+fragment AssigneeFields on Assignee {
+  ... on Actor { login }
+}
+
+fragment ReviewerFields on RequestedReviewer {
+  __typename
+  ... on Actor { login }
+  ... on Team { slug name }
+}
+
+fragment SubjectFields on ReferencedSubject {
+  ... on Issue {
+    number
+    title
+    url
+    issueState: state
+    stateReason
+    repository { nameWithOwner }
+  }
+  ... on PullRequest {
+    number
+    title
+    url
+    pullState: state
+    repository { nameWithOwner }
+  }
+}
+
+fragment Reactions on Reactable {
+  reactionGroups {
+    content
+    viewerHasReacted
+    reactors { totalCount }
+  }
+}
+
+fragment Comment on IssueComment {
+  id
+  fullDatabaseId
+  author { ...ActorFields }
+  authorAssociation
+  body
+  bodyHTML
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanReact
+  viewerDidAuthor
+  ...Reactions
+}
+
+fragment Review on PullRequestReview {
+  id
+  author { ...ActorFields }
+  authorAssociation
+  state
+  body
+  bodyHTML
+  createdAt
+  submittedAt
+  url
+  viewerCanReact
+  # The head the review was submitted on: "Since your last review" in the Files tab.
+  # Aliased: PullRequestCommit's `commit` has another shape in the same selection.
+  reviewCommit: commit { oid }
+  ...Reactions
+  # The first page only: Client::pull_conversation reads the rest with
+  # review_comments.graphql, from pageInfo.endCursor.
+  comments(first: 20) {
+    totalCount
+    pageInfo { endCursor hasNextPage }
+    nodes {
+      id
+      author { ...ActorFields }
+      body
+      bodyHTML
+      createdAt
+      path
+      line
+      originalLine
+      startLine
+      originalStartLine
+      diffHunk
+      outdated
+      url
+      replyTo { id }
+    }
+  }
+}

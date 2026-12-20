@@ -1,0 +1,9 @@
+# Adds a reply to an existing thread as part of the viewer's pending review.
+# docs.github.com/en/graphql/reference/mutations#addpullrequestreviewthreadreply
+mutation AddPullRequestReviewThreadReply($reviewId: ID!, $threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(
+    input: { pullRequestReviewId: $reviewId, pullRequestReviewThreadId: $threadId, body: $body }
+  ) {
+    comment { id databaseId }
+  }
+}

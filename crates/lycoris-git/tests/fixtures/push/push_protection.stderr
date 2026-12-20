@@ -1,0 +1,14 @@
+remote: error: GH013: Repository rule violations found for refs/heads/main.        
+remote: 
+remote: - GITHUB PUSH PROTECTION        
+remote:   —————————————————————————————————————————        
+remote:     Resolve the following violations before pushing again        
+remote: 
+remote:     - Push cannot contain secrets        
+remote: 
+remote:      —— GitHub Personal Access Token ——————————————————————        
+remote:        locations:        
+remote:          - commit: 8728dbe67d1cf8bc4d6fc8ffd8c4fd9c8cde01ad        
+remote:            path: config/settings.toml:3        
+remote: 
+error: failed to push some refs to 'https://github.com/octo-org/hello.git'

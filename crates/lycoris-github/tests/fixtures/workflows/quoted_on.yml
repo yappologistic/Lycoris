@@ -1,0 +1,25 @@
+# source: https://github.com/jab/bidict/blob/0a01e61d04c419fc019019c607dffeb554a2588b/.github/workflows/lint.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: lint
+
+"on":
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - dev
+      - deps
+  pull_request:
+    branches:
+      - main
+
+# A push to a pull request supersedes any run still in progress for an earlier push, so cancel
+# that run rather than make the new one wait for it. Each run for any other event gets a group
+# of its own, so always runs to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PREK_HOME: ~/.cache/prek
+

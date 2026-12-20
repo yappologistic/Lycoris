@@ -1,0 +1,464 @@
+{
+  "description": "GET \u2026/actions/runs: the first page (4 runs: failed push, running pull request, scheduled success, fork run awaiting approval), its 304 revalidation, every filter as a query parameter, and one workflow's runs.",
+  "source": "Shapes from the `workflow-run-paginated` example of `actions/list-workflow-runs-for-repo` and `actions/list-workflow-runs` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04), docs page https://docs.github.com/rest/actions/workflow-runs; trimmed to the fields Lycoris reads plus a few neighbours, names and ids invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs?per_page=50&page=1"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"7d1b0c5f2e\""
+        },
+        "body": {
+          "total_count": 4,
+          "workflow_runs": [
+            {
+              "id": 30433642,
+              "name": "CI",
+              "node_id": "WFR_kwLOAAA",
+              "head_branch": "main",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "path": ".github/workflows/ci.yml",
+              "display_title": "Fix the flaky retry test",
+              "run_number": 1234,
+              "event": "push",
+              "status": "completed",
+              "conclusion": "failure",
+              "workflow_id": 161335,
+              "check_suite_id": 414944374,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433642",
+              "pull_requests": [],
+              "created_at": "2026-12-04T06:00:00Z",
+              "updated_at": "2026-12-04T06:03:17Z",
+              "run_attempt": 1,
+              "run_started_at": "2026-12-04T06:00:05Z",
+              "actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "triggering_actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/jobs",
+              "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/logs",
+              "head_commit": {
+                "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+                "message": "Fix the flaky retry test",
+                "timestamp": "2026-12-04T06:00:00Z",
+                "author": {
+                  "name": "Mona Octocat"
+                }
+              },
+              "repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              },
+              "head_repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              }
+            },
+            {
+              "id": 30433650,
+              "name": "CI",
+              "node_id": "WFR_kwLOAAA",
+              "head_branch": "parser-cache",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "path": ".github/workflows/ci.yml",
+              "display_title": "Add a cache to the parser",
+              "run_number": 1235,
+              "event": "pull_request",
+              "status": "in_progress",
+              "conclusion": null,
+              "workflow_id": 161335,
+              "check_suite_id": 414944374,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433650",
+              "pull_requests": [
+                {
+                  "number": 418,
+                  "id": 1418
+                }
+              ],
+              "created_at": "2026-12-04T06:20:00Z",
+              "updated_at": "2026-12-04T06:24:00Z",
+              "run_attempt": 1,
+              "run_started_at": "2026-12-04T06:20:04Z",
+              "actor": {
+                "login": "hubot",
+                "id": 2
+              },
+              "triggering_actor": {
+                "login": "hubot",
+                "id": 2
+              },
+              "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/jobs",
+              "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/logs",
+              "head_commit": {
+                "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+                "message": "Add a cache to the parser",
+                "timestamp": "2026-12-04T06:20:00Z",
+                "author": {
+                  "name": "Mona Octocat"
+                }
+              },
+              "repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              },
+              "head_repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              }
+            },
+            {
+              "id": 30433660,
+              "name": "Nightly",
+              "node_id": "WFR_kwLOAAA",
+              "head_branch": "main",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "path": ".github/workflows/nightly.yml",
+              "display_title": "Nightly",
+              "run_number": 88,
+              "event": "schedule",
+              "status": "completed",
+              "conclusion": "success",
+              "workflow_id": 161336,
+              "check_suite_id": 414944374,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433660",
+              "pull_requests": [],
+              "created_at": "2026-12-04T03:00:00Z",
+              "updated_at": "2026-12-04T03:12:40Z",
+              "run_attempt": 1,
+              "run_started_at": "2026-12-04T03:00:02Z",
+              "actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "triggering_actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/jobs",
+              "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/logs",
+              "head_commit": {
+                "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+                "message": "Nightly",
+                "timestamp": "2026-12-04T03:00:00Z",
+                "author": {
+                  "name": "Mona Octocat"
+                }
+              },
+              "repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              },
+              "head_repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              }
+            },
+            {
+              "id": 30433670,
+              "name": "CI",
+              "node_id": "WFR_kwLOAAA",
+              "head_branch": "speedups",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "path": ".github/workflows/ci.yml",
+              "display_title": "Speed up the status bar",
+              "run_number": 1236,
+              "event": "pull_request",
+              "status": "completed",
+              "conclusion": "action_required",
+              "workflow_id": 161335,
+              "check_suite_id": 414944374,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433670",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433670",
+              "pull_requests": [
+                {
+                  "number": 420,
+                  "id": 1420
+                }
+              ],
+              "created_at": "2026-12-04T06:25:00Z",
+              "updated_at": "2026-12-04T06:25:01Z",
+              "run_attempt": 1,
+              "run_started_at": null,
+              "actor": {
+                "login": "first-timer",
+                "id": 2
+              },
+              "triggering_actor": {
+                "login": "first-timer",
+                "id": 2
+              },
+              "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433670/jobs",
+              "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433670/logs",
+              "head_commit": {
+                "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+                "message": "Speed up the status bar",
+                "timestamp": "2026-12-04T06:25:00Z",
+                "author": {
+                  "name": "Mona Octocat"
+                }
+              },
+              "repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              },
+              "head_repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "first-timer/Hello-World",
+                "owner": {
+                  "login": "first-timer",
+                  "id": 1
+                },
+                "private": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs?per_page=50&page=1",
+        "headers": {
+          "if-none-match": "W/\"7d1b0c5f2e\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"7d1b0c5f2e\""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs?branch=main&status=failure&event=push&actor=monalisa&per_page=50&page=1"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "total_count": 1,
+          "workflow_runs": [
+            {
+              "id": 30433642,
+              "name": "CI",
+              "node_id": "WFR_kwLOAAA",
+              "head_branch": "main",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "path": ".github/workflows/ci.yml",
+              "display_title": "Fix the flaky retry test",
+              "run_number": 1234,
+              "event": "push",
+              "status": "completed",
+              "conclusion": "failure",
+              "workflow_id": 161335,
+              "check_suite_id": 414944374,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433642",
+              "pull_requests": [],
+              "created_at": "2026-12-04T06:00:00Z",
+              "updated_at": "2026-12-04T06:03:17Z",
+              "run_attempt": 1,
+              "run_started_at": "2026-12-04T06:00:05Z",
+              "actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "triggering_actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/jobs",
+              "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433642/logs",
+              "head_commit": {
+                "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+                "message": "Fix the flaky retry test",
+                "timestamp": "2026-12-04T06:00:00Z",
+                "author": {
+                  "name": "Mona Octocat"
+                }
+              },
+              "repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              },
+              "head_repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/workflows/161336/runs?per_page=50&page=2"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "total_count": 51,
+          "workflow_runs": [
+            {
+              "id": 30433660,
+              "name": "Nightly",
+              "node_id": "WFR_kwLOAAA",
+              "head_branch": "main",
+              "head_sha": "acb5820ced9479c074f688cc328bf03f341a511d",
+              "path": ".github/workflows/nightly.yml",
+              "display_title": "Nightly",
+              "run_number": 88,
+              "event": "schedule",
+              "status": "completed",
+              "conclusion": "success",
+              "workflow_id": 161336,
+              "check_suite_id": 414944374,
+              "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660",
+              "html_url": "https://github.com/octocat/Hello-World/actions/runs/30433660",
+              "pull_requests": [],
+              "created_at": "2026-12-04T03:00:00Z",
+              "updated_at": "2026-12-04T03:12:40Z",
+              "run_attempt": 1,
+              "run_started_at": "2026-12-04T03:00:02Z",
+              "actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "triggering_actor": {
+                "login": "monalisa",
+                "id": 2
+              },
+              "jobs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/jobs",
+              "logs_url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/logs",
+              "head_commit": {
+                "id": "acb5820ced9479c074f688cc328bf03f341a511d",
+                "message": "Nightly",
+                "timestamp": "2026-12-04T03:00:00Z",
+                "author": {
+                  "name": "Mona Octocat"
+                }
+              },
+              "repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              },
+              "head_repository": {
+                "id": 1296269,
+                "name": "Hello-World",
+                "full_name": "octocat/Hello-World",
+                "owner": {
+                  "login": "octocat",
+                  "id": 1
+                },
+                "private": false
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

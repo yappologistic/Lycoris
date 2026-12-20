@@ -1,0 +1,75 @@
+{
+  "description": "GET /user, then GET /user/memberships/orgs refused with 403 because the token lacks read:org: the user alone is offered.",
+  "source": "The GET /user exchange is the one of `viewer.json`; the 403 follows the documented error schema. Hand-written.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:28:05 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4998",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "2"
+        },
+        "body": {
+          "login": "octocat",
+          "id": 583231,
+          "node_id": "MDQ6VXNlcjU4MzIzMQ==",
+          "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/octocat",
+          "html_url": "https://github.com/octocat",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false,
+          "name": "The Octocat",
+          "company": "@github",
+          "blog": "https://github.blog",
+          "location": "San Francisco",
+          "email": null,
+          "hireable": null,
+          "bio": null,
+          "twitter_username": null,
+          "public_repos": 8,
+          "public_gists": 8,
+          "followers": 25501,
+          "following": 9,
+          "created_at": "2011-01-25T18:44:36Z",
+          "updated_at": "2026-11-22T12:47:20Z",
+          "private_gists": 0,
+          "total_private_repos": 0,
+          "owned_private_repos": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user/memberships/orgs?state=active&per_page=100"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "You need at least read:org scope or user scope to list your organization memberships.",
+          "documentation_url": "https://docs.github.com/rest/orgs/members#list-organization-memberships-for-the-authenticated-user",
+          "status": "403"
+        }
+      }
+    }
+  ]
+}

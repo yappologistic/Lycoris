@@ -1,0 +1,23 @@
+{
+  "description": "GET /user with a revoked token: 401 Bad credentials.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04 using a deliberately invalid token.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/user"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:27:59 GMT"
+        },
+        "body": {
+          "message": "Bad credentials",
+          "documentation_url": "https://docs.github.com/rest",
+          "status": "401"
+        }
+      }
+    }
+  ]
+}

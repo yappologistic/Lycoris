@@ -1,0 +1,28 @@
+[package]
+name = "lycoris-ui"
+description = "UI components built on the Lycoris design tokens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bstr.workspace = true
+gpui.workspace = true
+lycoris-assets.workspace = true
+lycoris-diff.workspace = true
+lycoris-syntax.workspace = true
+lycoris-theme.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+gpui_wgpu = { workspace = true, features = ["test-support", "font-kit"] }
+image.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

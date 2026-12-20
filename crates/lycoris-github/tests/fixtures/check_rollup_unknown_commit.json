@@ -1,0 +1,30 @@
+{
+  "description": "Check runs of a commit GitHub does not have (not pushed yet): 422.",
+  "source": "Recorded from api.github.com with read-only `gh api` calls on 2026-12-04.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/cli/go-gh/commits/0000000000000000000000000000000000000001/check-runs?per_page=100"
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:29:41 GMT",
+          "x-github-api-version-selected": "2026-03-10",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4966",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "34"
+        },
+        "body": {
+          "message": "No commit found for SHA: 0000000000000000000000000000000000000001",
+          "documentation_url": "https://docs.github.com/rest/checks/runs#list-check-runs-for-a-git-reference",
+          "status": "422"
+        }
+      }
+    }
+  ]
+}

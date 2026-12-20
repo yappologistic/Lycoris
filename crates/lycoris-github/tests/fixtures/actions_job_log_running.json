@@ -1,0 +1,37 @@
+{
+  "description": "GET \u2026/actions/jobs/{job_id}/logs while the job runs: the API redirects to a blob that does not exist yet, which answers 404.",
+  "source": "Observed with `gh api` against a running job on 2026-12-04 (`404 The specified blob does not exist.` from blob storage after the 302); docs page https://docs.github.com/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run. Signature fake.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/399444496/logs"
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4986",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "14",
+          "location": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/workflow-job-run-399444496/logs/job/job-logs.txt?rsct=text%2Fplain&se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&st=2026-12-04T06%3A20%3A55Z&sv=2025-11-05"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/workflow-job-run-399444496/logs/job/job-logs.txt?rsct=text%2Fplain&se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&st=2026-12-04T06%3A20%3A55Z&sv=2025-11-05"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/xml"
+        },
+        "body_text": "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>"
+      }
+    }
+  ]
+}

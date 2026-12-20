@@ -1,0 +1,28 @@
+# source: https://github.com/hashicorp/terraform/blob/443ebd734f18bd3a2344e66ed6cadc5de184c6a4/.github/workflows/build.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: build
+
+# If you want to test changes to this file before merging to a main branch,
+# push them up to a branch whose name has the prefix "build-workflow-dev/",
+# which is a special prefix that triggers this workflow even though it's not
+# actually a release branch.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'v[0-9]+.[0-9]+'
+      - releng/**
+      - tsccr-auto-pinning/**
+      - dependabot/**
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+env:
+  PKG_NAME: "terraform"
+
+permissions:
+  contents: read
+  statuses: write
+

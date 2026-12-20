@@ -1,0 +1,189 @@
+{
+  "description": "The open pull requests of ada/widgets for the branch switcher's Pull requests tab (alice's #31 from the branch `fix-login`, bob's draft #30), then the followed branch `fix-login`: its pull request #31 with one passing check. The followed branch `fix-login` has its rules read once (SAFE-01): none, an empty list.",
+  "source": "Hand-written for the team scenarios from the committed `OpenPulls` GraphQL query's response shape (see crates/lycoris-github/tests/fixtures/open_pulls.json) and from `pulls/list`, `checks/list-for-ref` and `repos/get-combined-status-for-ref` in github/rest-api-description `api.github.com.2026-03-10.json` (fetched 2026-12-04); trimmed to the fields Lycoris reads. The accounts are fictitious (ada, alice, bob); no request was sent to GitHub.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "OpenPulls",
+          "variables": {
+            "owner": "ada",
+            "name": "widgets",
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "pageInfo": {
+                  "endCursor": null,
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "number": 31,
+                    "title": "Fix the login redirect",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "url": "https://github.com/ada/widgets/pull/31",
+                    "updatedAt": "2026-12-04T09:00:00Z",
+                    "maintainerCanModify": false,
+                    "author": {
+                      "login": "alice"
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "fix-login",
+                    "headRefOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                    "headRepository": {
+                      "name": "widgets",
+                      "owner": {
+                        "login": "ada"
+                      }
+                    },
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": {
+                              "state": "SUCCESS"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "number": 30,
+                    "title": "Draft: dark mode tokens",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "url": "https://github.com/ada/widgets/pull/30",
+                    "updatedAt": "2026-12-03T17:00:00Z",
+                    "maintainerCanModify": false,
+                    "author": {
+                      "login": "bob"
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "dark-mode",
+                    "headRefOid": "7e2a1c0d3b4f5a6978877665544332211aabbccd",
+                    "headRepository": {
+                      "name": "widgets",
+                      "owner": {
+                        "login": "ada"
+                      }
+                    },
+                    "reviewDecision": null,
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": null
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/ada/widgets/pulls?head=ada%3Afix-login&state=all&sort=updated&direction=desc&per_page=10"
+      },
+      "response": {
+        "status": 200,
+        "body": [
+          {
+            "number": 31,
+            "title": "Fix the login redirect",
+            "state": "open",
+            "draft": false,
+            "html_url": "https://github.com/ada/widgets/pull/31",
+            "user": {
+              "login": "alice"
+            },
+            "base": {
+              "ref": "main"
+            },
+            "head": {
+              "ref": "fix-login",
+              "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+              "repo": {
+                "name": "widgets",
+                "owner": {
+                  "login": "ada"
+                }
+              }
+            },
+            "updated_at": "2026-12-04T09:00:00Z",
+            "merged_at": null
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/ada/widgets/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e/check-runs?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "total_count": 1,
+          "check_runs": [
+            {
+              "name": "build",
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": "2026-12-04T09:01:00Z",
+              "completed_at": "2026-12-04T09:02:00Z",
+              "details_url": "https://github.com/ada/widgets/actions/runs/50/job/1",
+              "html_url": null,
+              "app": {
+                "slug": "github-actions"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/ada/widgets/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e/status?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "state": "pending",
+          "statuses": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/ada/widgets/rules/branches/fix-login?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "etag": "W/\"rules-fix-login\""
+        },
+        "body": []
+      }
+    }
+  ]
+}

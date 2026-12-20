@@ -1,0 +1,39 @@
+{
+  "description": "POST /user/repos with a name the account already uses: 422.",
+  "source": "The documented validation-error schema with GitHub's message for a taken name. Hand-written: write calls are never made against GitHub to record fixtures.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/user/repos",
+        "body": {
+          "name": "Hello-World"
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Repository creation failed.",
+          "errors": [
+            {
+              "resource": "Repository",
+              "code": "custom",
+              "field": "name",
+              "message": "name already exists on this account"
+            }
+          ],
+          "documentation_url": "https://docs.github.com/rest/repos/repos#create-a-repository-for-the-authenticated-user",
+          "status": "422"
+        }
+      }
+    }
+  ]
+}

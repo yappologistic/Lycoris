@@ -1,0 +1,24 @@
+[profile.default]
+# Two test processes at a time, so a run leaves a laptop usable; `--profile ci` uses every core.
+test-threads = 2
+slow-timeout = { period = "30s", terminate-after = 4 }
+retries = 0
+fail-fast = true
+
+[test-groups]
+# Headless GPU renders: one at a time, they share the adapter.
+gpu = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'test(/screens::/)'
+test-group = 'gpu'
+
+# The live media survey (opt-in: LYCORIS_LIVE_MEDIA=1) waits for real downloads: up to 10 s a
+# body on a slow network, ten bodies. It ends a body's wait once downloads are quiet.
+[[profile.default.overrides]]
+filter = 'test(=t3code_media::survey_t3code_media)'
+slow-timeout = { period = "60s", terminate-after = 4 }
+
+[profile.ci]
+test-threads = "num-cpus"
+fail-fast = false

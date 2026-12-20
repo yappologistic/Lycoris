@@ -1,0 +1,21 @@
+diff --git "a/caf\303\251.txt" "b/caf\303\251.txt"
+index 587be6b..975fbec 100644
+--- "a/caf\303\251.txt"
++++ "b/caf\303\251.txt"
+@@ -1 +1 @@
+-x
++y
+diff --git "a/lat\351.txt" "b/lat\351.txt"
+index 7898192..ab3504b 100644
+--- "a/lat\351.txt"
++++ "b/lat\351.txt"
+@@ -1 +1 @@
+-a
++bé
+diff --git "a/tab\tname.txt" "b/tab\tname.txt"
+index bca70f3..4286f42 100644
+--- "a/tab\tname.txt"
++++ "b/tab\tname.txt"
+@@ -1 +1 @@
+-q
++r

@@ -1,0 +1,31 @@
+[package]
+name = "lycoris-store"
+description = "Persistence: paths, settings, SQLite data and cache, secrets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+etcetera.workspace = true
+flate2.workspace = true
+futures = { workspace = true, features = ["executor"] }
+oo7.workspace = true
+parking_lot.workspace = true
+rusqlite.workspace = true
+rustix.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+expect-test.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

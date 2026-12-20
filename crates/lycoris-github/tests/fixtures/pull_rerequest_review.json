@@ -1,0 +1,66 @@
+{
+ "description": "Re-requesting a review from someone who already reviewed (201, the pull request with them requested again), then from someone who is not a collaborator (422).",
+ "source": "The documented request and statuses of \"Rerequest reviewers for a pull request\" (docs.github.com/en/rest/pulls/review-requests?apiVersion=2026-03-10). Hand-written: write calls are never made against GitHub to record fixtures. The 201 body is trimmed to the fields that matter.",
+ "exchanges": [
+  {
+   "request": {
+    "method": "POST",
+    "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers/rerequest",
+    "body": {
+     "reviewers": [
+      "mkovac"
+     ]
+    }
+   },
+   "response": {
+    "status": 201,
+    "headers": {
+     "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+     "x-ratelimit-limit": "5000",
+     "x-ratelimit-remaining": "4990",
+     "x-ratelimit-reset": "1796369248",
+     "x-ratelimit-resource": "core",
+     "x-ratelimit-used": "10"
+    },
+    "body": {
+     "number": 1347,
+     "requested_reviewers": [
+      {
+       "login": "mkovac",
+       "id": 4,
+       "type": "User"
+      }
+     ],
+     "requested_teams": []
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers/rerequest",
+    "body": {
+     "reviewers": [
+      "stranger"
+     ]
+    }
+   },
+   "response": {
+    "status": 422,
+    "headers": {
+     "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+     "x-ratelimit-limit": "5000",
+     "x-ratelimit-remaining": "4990",
+     "x-ratelimit-reset": "1796369248",
+     "x-ratelimit-resource": "core",
+     "x-ratelimit-used": "10"
+    },
+    "body": {
+     "message": "Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the octocat/Hello-World repository.",
+     "documentation_url": "https://docs.github.com/rest/pulls/review-requests#rerequest-reviewers-for-a-pull-request",
+     "status": "422"
+    }
+   }
+  }
+ ]
+}

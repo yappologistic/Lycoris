@@ -1,0 +1,243 @@
+{
+  "description": "A run waiting on three environments (two the account may approve, one with a running wait timer, one it may not), then one review approving two environments, one rejecting one, and one refused.",
+  "source": "Response shape from the `pending-deployment-items` example and the review body (`environment_ids`, `state`, `comment`, all required) from `actions/get-pending-deployments-for-run` and `actions/review-pending-deployments-for-run` in github/rest-api-description `api.github.com.2026-03-10.json` (commit eda9ff5e, read 2026-12-06), docs pages https://docs.github.com/rest/actions/workflow-runs#get-pending-deployments-for-a-workflow-run and #review-pending-deployments-for-a-workflow-run; ids and names adapted. Write calls are never made against GitHub to record fixtures; the 422 is GitHub's usual error object.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/pending_deployments"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "environment": {
+              "id": 161088068,
+              "node_id": "EN_161088068",
+              "name": "staging",
+              "url": "https://api.github.com/repos/octocat/Hello-World/environments/staging",
+              "html_url": "https://github.com/octocat/Hello-World/deployments/activity_log?environments_filter=staging"
+            },
+            "wait_timer": 30,
+            "wait_timer_started_at": "2026-12-04T06:21:00Z",
+            "current_user_can_approve": true,
+            "reviewers": [
+              {
+                "type": "User",
+                "reviewer": {
+                  "login": "octocat",
+                  "id": 1,
+                  "node_id": "MDQ6VXNlcjE=",
+                  "type": "User",
+                  "site_admin": false
+                }
+              },
+              {
+                "type": "Team",
+                "reviewer": {
+                  "id": 1,
+                  "node_id": "MDQ6VGVhbTE=",
+                  "name": "Justice League",
+                  "slug": "justice-league",
+                  "privacy": "closed",
+                  "permission": "admin",
+                  "parent": null
+                }
+              }
+            ]
+          },
+          {
+            "environment": {
+              "id": 161088070,
+              "node_id": "EN_161088070",
+              "name": "production",
+              "url": "https://api.github.com/repos/octocat/Hello-World/environments/production",
+              "html_url": "https://github.com/octocat/Hello-World/deployments/activity_log?environments_filter=production"
+            },
+            "wait_timer": 0,
+            "wait_timer_started_at": null,
+            "current_user_can_approve": true,
+            "reviewers": [
+              {
+                "type": "Team",
+                "reviewer": {
+                  "id": 1,
+                  "node_id": "MDQ6VGVhbTE=",
+                  "name": "Justice League",
+                  "slug": "justice-league",
+                  "privacy": "closed",
+                  "permission": "admin",
+                  "parent": null
+                }
+              }
+            ]
+          },
+          {
+            "environment": {
+              "id": 161088075,
+              "node_id": "EN_161088075",
+              "name": "audit",
+              "url": "https://api.github.com/repos/octocat/Hello-World/environments/audit",
+              "html_url": "https://github.com/octocat/Hello-World/deployments/activity_log?environments_filter=audit"
+            },
+            "wait_timer": 0,
+            "wait_timer_started_at": null,
+            "current_user_can_approve": false,
+            "reviewers": [
+              {
+                "type": "User",
+                "reviewer": {
+                  "login": "hubot",
+                  "id": 3,
+                  "node_id": "MDQ6VXNlcjE=",
+                  "type": "User",
+                  "site_admin": false
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/pending_deployments",
+        "body": {
+          "environment_ids": [
+            161088068,
+            161088070
+          ],
+          "state": "approved",
+          "comment": "Ship it!"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "url": "https://api.github.com/repos/octocat/Hello-World/deployments/1",
+            "id": 1,
+            "node_id": "MDEwOkRlcGxveW1lbnQx",
+            "sha": "a84d88e7554fc1fa21bcbc4efae3c782a70d2b9d",
+            "ref": "topic-branch",
+            "task": "deploy",
+            "payload": {},
+            "original_environment": "staging",
+            "environment": "staging",
+            "description": "Deploy request from hubot",
+            "creator": {
+              "login": "octocat",
+              "id": 1,
+              "node_id": "MDQ6VXNlcjE=",
+              "type": "User",
+              "site_admin": false
+            },
+            "created_at": "2012-07-20T01:19:13Z",
+            "updated_at": "2012-07-20T01:19:13Z",
+            "statuses_url": "https://api.github.com/repos/octocat/Hello-World/deployments/1/statuses",
+            "repository_url": "https://api.github.com/repos/octocat/Hello-World",
+            "transient_environment": false,
+            "production_environment": false
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/pending_deployments",
+        "body": {
+          "environment_ids": [
+            161088068
+          ],
+          "state": "rejected",
+          "comment": ""
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": [
+          {
+            "url": "https://api.github.com/repos/octocat/Hello-World/deployments/1",
+            "id": 1,
+            "node_id": "MDEwOkRlcGxveW1lbnQx",
+            "sha": "a84d88e7554fc1fa21bcbc4efae3c782a70d2b9d",
+            "ref": "topic-branch",
+            "task": "deploy",
+            "payload": {},
+            "original_environment": "staging",
+            "environment": "staging",
+            "description": "Deploy request from hubot",
+            "creator": {
+              "login": "octocat",
+              "id": 1,
+              "node_id": "MDQ6VXNlcjE=",
+              "type": "User",
+              "site_admin": false
+            },
+            "created_at": "2012-07-20T01:19:13Z",
+            "updated_at": "2012-07-20T01:19:13Z",
+            "statuses_url": "https://api.github.com/repos/octocat/Hello-World/deployments/1/statuses",
+            "repository_url": "https://api.github.com/repos/octocat/Hello-World",
+            "transient_environment": false,
+            "production_environment": false
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433660/pending_deployments",
+        "body": {
+          "environment_ids": [
+            161088075
+          ],
+          "state": "approved",
+          "comment": ""
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "There was a problem approving one of the gates",
+          "documentation_url": "https://docs.github.com/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run",
+          "status": "422"
+        }
+      }
+    }
+  ]
+}

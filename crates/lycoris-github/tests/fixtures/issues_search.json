@@ -1,0 +1,84 @@
+{
+  "description": "IssueSearch inside octo-org/hello-world with the user's qualifiers; a pull request node in the results is skipped.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/queries#search (type ISSUE_ADVANCED, issueCount) and https://docs.github.com/en/graphql/reference/objects#issue, API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "IssueSearch",
+          "variables": {
+            "query": "repo:octo-org/hello-world is:issue label:bug author:@me",
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4980,
+              "resetAt": "2026-12-04T17:00:00Z"
+            },
+            "search": {
+              "issueCount": 2,
+              "pageInfo": {
+                "endCursor": "Y3Vyc29yOjI=",
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "number": 198,
+                  "fullDatabaseId": "3500000198",
+                  "title": "Crash when the remote has no HEAD",
+                  "url": "https://github.com/octo-org/hello-world/issues/198",
+                  "state": "CLOSED",
+                  "stateReason": "NOT_PLANNED",
+                  "createdAt": "2026-11-20T09:00:00Z",
+                  "updatedAt": "2026-12-03T10:00:00Z",
+                  "author": {
+                    "login": "mona",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                  },
+                  "labels": {
+                    "nodes": [
+                      {
+                        "name": "bug",
+                        "color": "d73a4a"
+                      }
+                    ]
+                  },
+                  "assignees": {
+                    "nodes": []
+                  },
+                  "comments": {
+                    "totalCount": 0
+                  },
+                  "milestone": null,
+                  "subIssuesSummary": {
+                    "total": 0,
+                    "completed": 0
+                  },
+                  "__typename": "Issue"
+                },
+                {
+                  "__typename": "PullRequest"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

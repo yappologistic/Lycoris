@@ -1,0 +1,16 @@
+diff --git a/old.txt b/new.txt
+similarity index 93%
+rename from old.txt
+rename to new.txt
+index 569fb63..d3e30bf 100644
+--- a/old.txt
++++ b/new.txt
+@@ -7,7 +7,7 @@ row 6
+ row 7
+ row 8
+ row 9
+-row 10
++row ten
+ row 11
+ row 12
+ row 13

@@ -1,0 +1,18 @@
+[package]
+name = "lycoris-theme"
+description = "Design tokens, light and dark themes, typography and the GPUI asset source"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+lycoris-assets.workspace = true
+
+[dev-dependencies]
+expect-test.workspace = true
+
+[lints]
+workspace = true

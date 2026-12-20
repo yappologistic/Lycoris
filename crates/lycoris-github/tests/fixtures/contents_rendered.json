@@ -1,0 +1,50 @@
+{
+  "description": "A Markdown file of octo-org/hello-world as GitHub renders it to HTML at a commit (its badge on another host through the image proxy, with the address as written in data-canonical-src); then a commit GitHub does not have (404).",
+  "source": "Hand-written for Lycoris (no real account data) on the shapes documented at https://docs.github.com/en/rest/repos/contents#get-repository-content (read 2026-12-19): the `application/vnd.github.html+json` media type returns markup files rendered to HTML; the image markup follows a real response of the same endpoint for a public repository's README, read 2026-12-19.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/docs/Getting%20started.md?ref=6dcb09b5b57875f334f61aebed695e2e4193db5e",
+        "headers": {
+          "accept": "application/vnd.github.html+json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "content-type": "application/vnd.github.html+json; charset=utf-8"
+        },
+        "body_text": "<div id=\"file\" class=\"md\" data-path=\"docs/Getting started.md\"><article class=\"markdown-body entry-content container-lg\" itemprop=\"text\"><p dir=\"auto\"><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://camo.githubusercontent.com/2fd0/68747470\"><img src=\"https://camo.githubusercontent.com/2fd0/68747470\" alt=\"License: MIT\" data-canonical-src=\"https://img.shields.io/badge/License-MIT-yellow.svg\" style=\"max-width: 100%;\"></a></p></article></div>"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contents/docs/Getting%20started.md?ref=1111111111111111111111111111111111111111",
+        "headers": {
+          "accept": "application/vnd.github.html+json"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "11",
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body_text": "{\"message\":\"No commit found for the ref 1111111111111111111111111111111111111111\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      }
+    }
+  ]
+}

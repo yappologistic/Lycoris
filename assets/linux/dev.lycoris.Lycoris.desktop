@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Lycoris
+GenericName=Git Client
+Comment=Stage, commit and sync Git repositories and open pull requests
+Exec=lycoris
+TryExec=lycoris
+Icon=dev.lycoris.Lycoris
+Terminal=false
+StartupNotify=true
+StartupWMClass=dev.lycoris.Lycoris
+Categories=Development;RevisionControl;
+Keywords=git;github;version control;vcs;repository;commit;branch;diff;pull request;

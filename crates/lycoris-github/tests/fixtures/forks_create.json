@@ -1,0 +1,329 @@
+{
+  "description": "Forking octocat/Hello-World into the account: 202 with the fork's description, the fork not reachable yet (404), then reachable. Then a fork into an organisation under another name, and one GitHub refuses.",
+  "source": "Request keys (`organization`, `name`, `default_branch_only`, all optional), the 202 status and the `full-repository` response shape from `repos/create-fork` in GitHub's REST reference for API version 2026-03-10 (docs page https://docs.github.com/rest/repos/forks#create-a-fork, read 2026-12-06); the response is cut to the fields the client reads, names adapted. The docs say the fork is created asynchronously and may not be reachable at once; the 404-then-200 pair stands for that wait. Write calls are never made against GitHub to record fixtures; the 403 is GitHub's usual error object.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/forks"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 1296270,
+          "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+          "name": "Hello-World",
+          "full_name": "octofork/Hello-World",
+          "owner": {
+            "login": "octofork",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": true,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/octofork/Hello-World",
+          "clone_url": "https://github.com/octofork/Hello-World.git",
+          "ssh_url": "git@github.com:octofork/Hello-World.git",
+          "permissions": {
+            "admin": true,
+            "maintain": true,
+            "push": true,
+            "triage": true,
+            "pull": true
+          },
+          "parent": {
+            "id": 1296269,
+            "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          },
+          "source": {
+            "id": 1296269,
+            "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octofork/Hello-World"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/repos/repos#get-a-repository"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octofork/Hello-World"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"fork-ready\""
+        },
+        "body": {
+          "id": 1296270,
+          "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+          "name": "Hello-World",
+          "full_name": "octofork/Hello-World",
+          "owner": {
+            "login": "octofork",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": true,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/octofork/Hello-World",
+          "clone_url": "https://github.com/octofork/Hello-World.git",
+          "ssh_url": "git@github.com:octofork/Hello-World.git",
+          "permissions": {
+            "admin": true,
+            "maintain": true,
+            "push": true,
+            "triage": true,
+            "pull": true
+          },
+          "parent": {
+            "id": 1296269,
+            "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          },
+          "source": {
+            "id": 1296269,
+            "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/forks",
+        "body": {
+          "organization": "octo-org",
+          "name": "hello-fork"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "id": 1296271,
+          "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+          "name": "hello-fork",
+          "full_name": "octo-org/hello-fork",
+          "owner": {
+            "login": "octo-org",
+            "id": 1,
+            "type": "User"
+          },
+          "private": false,
+          "fork": true,
+          "archived": false,
+          "default_branch": "main",
+          "html_url": "https://github.com/octo-org/hello-fork",
+          "clone_url": "https://github.com/octo-org/hello-fork.git",
+          "ssh_url": "git@github.com:octo-org/hello-fork.git",
+          "permissions": {
+            "admin": true,
+            "maintain": true,
+            "push": true,
+            "triage": true,
+            "pull": true
+          },
+          "parent": {
+            "id": 1296269,
+            "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          },
+          "source": {
+            "id": 1296269,
+            "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+            "name": "Hello-World",
+            "full_name": "octocat/Hello-World",
+            "owner": {
+              "login": "octocat",
+              "id": 1,
+              "type": "User"
+            },
+            "private": false,
+            "fork": false,
+            "archived": false,
+            "default_branch": "main",
+            "html_url": "https://github.com/octocat/Hello-World",
+            "clone_url": "https://github.com/octocat/Hello-World.git",
+            "ssh_url": "git@github.com:octocat/Hello-World.git",
+            "permissions": {
+              "admin": false,
+              "maintain": false,
+              "push": false,
+              "triage": false,
+              "pull": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Spoon-Knife/forks"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Resource not accessible by integration",
+          "documentation_url": "https://docs.github.com/rest/repos/forks#create-a-fork"
+        }
+      }
+    }
+  ]
+}

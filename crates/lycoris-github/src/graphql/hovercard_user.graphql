@@ -1,0 +1,11 @@
+# What a hover card shows of a user (`@login`, an author's name in a row)
+# (docs.github.com/en/graphql/reference/objects#user).
+query HovercardUser($login: String!) {
+  rateLimit { cost remaining resetAt }
+  user(login: $login) {
+    login
+    name
+    company
+    avatarUrl(size: 64)
+  }
+}

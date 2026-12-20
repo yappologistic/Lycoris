@@ -1,0 +1,40 @@
+{
+  "description": "PullTemplates for ada/widgets: two templates in a PULL_REQUEST_TEMPLATE/ directory, no default, and an empty one.",
+  "source": "Hand-written in the shape of the recorded `pull_template.json` (same query, same headers); repository and template text are invented.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullTemplates",
+          "variables": {
+            "owner": "ada",
+            "name": "widgets"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369307",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "pullRequestTemplates": [
+                { "filename": "bug_fix.md", "body": "## Bug\n\nWhat broke?\n" },
+                { "filename": "empty.md", "body": "  \n" },
+                { "filename": "feature.md", "body": "## Feature\n\nWhat does it add?\n" }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

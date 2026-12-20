@@ -1,0 +1,80 @@
+{
+  "description": "Bringing a fork's main up to date with its parent: fast-forwarded, already up to date, and a conflict (409).",
+  "source": "Request body (`branch`, required), the 200 response keys (`message`, `merge_type`, `base_branch`) and the 409/422 statuses from `repos/merge-upstream` in GitHub's REST reference for API version 2026-03-10 (docs page https://docs.github.com/rest/branches/branches#sync-a-fork-branch-with-the-upstream-repository, read 2026-12-06); the first response is the page's example with names adapted. Write calls are never made against GitHub to record fixtures; the 409 body is GitHub's usual error object with an assumed message.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octofork/Hello-World/merge-upstream",
+        "body": {
+          "branch": "main"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Successfully fetched and fast-forwarded from upstream octocat:main",
+          "merge_type": "fast-forward",
+          "base_branch": "octocat:main"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octofork/Hello-World/merge-upstream",
+        "body": {
+          "branch": "main"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "This branch is not behind the upstream octocat:main.",
+          "merge_type": "none",
+          "base_branch": "octocat:main"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octofork/Hello-World/merge-upstream",
+        "body": {
+          "branch": "main"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "There are merge conflicts",
+          "documentation_url": "https://docs.github.com/rest/branches/branches#sync-a-fork-branch-with-the-upstream-repository"
+        }
+      }
+    }
+  ]
+}

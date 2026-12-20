@@ -1,0 +1,90 @@
+{
+  "description": "The top contributors of octo-org/hello-world: a first read (one anonymous contributor without a login is skipped), then the same request with the stored ETag answered 304; then an empty repository, which GitHub answers with 204 and no body.",
+  "source": "Hand-written for Lycoris (no real account data) on the shapes documented at https://docs.github.com/en/rest/repos/repos#list-repository-contributors (read 2026-12-12): login, avatar_url, contributions per contributor, anonymous contributors carry a name and no login, `204 No Content` when the repository is empty.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contributors?per_page=12"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"contributors-1\""
+        },
+        "body": [
+          {
+            "login": "monalisa",
+            "id": 2,
+            "avatar_url": "https://avatars.githubusercontent.com/u/2?v=4",
+            "type": "User",
+            "contributions": 412
+          },
+          {
+            "login": "hubot",
+            "id": 3,
+            "avatar_url": "https://avatars.githubusercontent.com/u/3?v=4",
+            "type": "Bot",
+            "contributions": 97
+          },
+          {
+                        "name": "Someone",
+            "type": "Anonymous",
+            "contributions": 12
+          },
+          {
+            "login": "octocat",
+            "id": 1,
+            "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            "type": "User",
+            "contributions": 3
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/hello-world/contributors?per_page=12",
+        "headers": {
+          "if-none-match": "W/\"contributors-1\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"contributors-1\""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octo-org/empty/contributors?per_page=12"
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1797100000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        }
+      }
+    }
+  ]
+}

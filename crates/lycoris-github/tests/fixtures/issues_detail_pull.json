@@ -1,0 +1,57 @@
+{
+  "description": "IssueDetail of a number that is a pull request: GitHub answers NOT_FOUND for `issue`.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/guides/forming-calls-with-graphql (errors with type NOT_FOUND), API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "IssueDetail",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world",
+            "number": 240
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4980,
+              "resetAt": "2026-12-04T17:00:00Z"
+            },
+            "repository": {
+              "hasIssuesEnabled": true,
+              "viewerPermission": "WRITE",
+              "defaultBranchRef": {
+                "name": "main"
+              },
+              "issue": null
+            }
+          },
+          "errors": [
+            {
+              "type": "NOT_FOUND",
+              "path": [
+                "repository",
+                "issue"
+              ],
+              "message": "Could not resolve to an Issue with the number of 240."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

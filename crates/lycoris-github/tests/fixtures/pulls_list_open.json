@@ -1,0 +1,474 @@
+{
+  "description": "PullRequestList for octo-org/hello in two pages: a pull request with failing checks, labels beyond the first ten, a re-requested reviewer, a team and a hidden reviewer; a draft by a deleted account with no checks; then one with running checks and statuses, and a null node GraphQL may send.",
+  "source": "Hand-written on the shapes of live responses recorded on 2026-12-04 from api.github.com with read-only `gh api graphql` calls running the committed `src/graphql/pull_list.graphql` (cost 2); repositories, people, numbers and titles are placeholders. Docs: https://docs.github.com/en/graphql/reference/objects#pullrequest and https://docs.github.com/en/graphql/reference/objects#repository (pullRequests).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullRequestList",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello",
+            "states": [
+              "OPEN"
+            ],
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:15 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4993",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "7"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 2,
+              "remaining": 4993,
+              "resetAt": "2026-12-04T19:58:03Z"
+            },
+            "repository": {
+              "pullRequests": {
+                "totalCount": 3,
+                "pageInfo": {
+                  "endCursor": "Y3Vyc29yOnYyOpK0MQ==",
+                  "hasNextPage": true
+                },
+                "nodes": [
+                  {
+                    "id": "PR_kwDOtest0418",
+                    "number": 418,
+                    "title": "Back off fetches when the remote is rate limited",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "url": "https://github.com/octo-org/hello/pull/418",
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "updatedAt": "2026-12-04T09:30:00Z",
+                    "author": {
+                      "login": "monalisa",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                    },
+                    "repository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "fetch-scheduler",
+                    "headRefOid": "0418c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                    "headRepository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "maintainerCanModify": false,
+                    "reviewDecision": "CHANGES_REQUESTED",
+                    "totalCommentsCount": 7,
+                    "labels": {
+                      "totalCount": 12,
+                      "nodes": [
+                        {
+                          "name": "bug",
+                          "color": "d73a4a"
+                        },
+                        {
+                          "name": "sync",
+                          "color": "0e8a16"
+                        },
+                        {
+                          "name": "perf",
+                          "color": "fbca04"
+                        }
+                      ]
+                    },
+                    "reviewRequests": {
+                      "nodes": [
+                        {
+                          "requestedReviewer": {
+                            "__typename": "User",
+                            "login": "hubot",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                          }
+                        },
+                        {
+                          "requestedReviewer": {
+                            "__typename": "Team",
+                            "slug": "core"
+                          }
+                        },
+                        {
+                          "requestedReviewer": null
+                        }
+                      ]
+                    },
+                    "latestOpinionatedReviews": {
+                      "nodes": [
+                        {
+                          "state": "APPROVED",
+                          "author": {
+                            "login": "octocat",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=64&v=4"
+                          }
+                        },
+                        {
+                          "state": "CHANGES_REQUESTED",
+                          "author": {
+                            "login": "hubot",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                          }
+                        },
+                        {
+                          "state": "COMMENTED",
+                          "author": {
+                            "login": "mkovac",
+                            "avatarUrl": "https://avatars.githubusercontent.com/u/4?s=64&v=4"
+                          }
+                        }
+                      ]
+                    },
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": {
+                              "state": "FAILURE",
+                              "contexts": {
+                                "checkRunCount": 5,
+                                "checkRunCountsByState": [
+                                  {
+                                    "state": "ACTION_REQUIRED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "CANCELLED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "COMPLETED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "FAILURE",
+                                    "count": 1
+                                  },
+                                  {
+                                    "state": "IN_PROGRESS",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "NEUTRAL",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "PENDING",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "QUEUED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SKIPPED",
+                                    "count": 1
+                                  },
+                                  {
+                                    "state": "STALE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "STARTUP_FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SUCCESS",
+                                    "count": 3
+                                  },
+                                  {
+                                    "state": "TIMED_OUT",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "WAITING",
+                                    "count": 0
+                                  }
+                                ],
+                                "statusContextCount": 0,
+                                "statusContextCountsByState": [
+                                  {
+                                    "state": "EXPECTED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "ERROR",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "PENDING",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SUCCESS",
+                                    "count": 0
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PR_kwDOtest0417",
+                    "number": 417,
+                    "title": "Draft: redesign the inbox",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "url": "https://github.com/octo-org/hello/pull/417",
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "updatedAt": "2026-12-03T18:00:00Z",
+                    "author": null,
+                    "repository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "inbox-redesign",
+                    "headRefOid": "0417c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                    "headRepository": null,
+                    "maintainerCanModify": false,
+                    "reviewDecision": null,
+                    "totalCommentsCount": 0,
+                    "labels": {
+                      "totalCount": 0,
+                      "nodes": []
+                    },
+                    "reviewRequests": {
+                      "nodes": []
+                    },
+                    "latestOpinionatedReviews": {
+                      "nodes": []
+                    },
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": null
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "PullRequestList",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello",
+            "states": [
+              "OPEN"
+            ],
+            "after": "Y3Vyc29yOnYyOpK0MQ=="
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:15 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4991",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "9"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 2,
+              "remaining": 4991,
+              "resetAt": "2026-12-04T19:58:03Z"
+            },
+            "repository": {
+              "pullRequests": {
+                "totalCount": 3,
+                "pageInfo": {
+                  "endCursor": "Y3Vyc29yOnYyOpK0Mg==",
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "id": "PR_kwDOtest0409",
+                    "number": 409,
+                    "title": "Show the wait in the status bar",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "url": "https://github.com/octo-org/hello/pull/409",
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "updatedAt": "2026-12-02T08:00:00Z",
+                    "author": {
+                      "login": "octocat",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=64&v=4"
+                    },
+                    "repository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octo-org"
+                      }
+                    },
+                    "baseRefName": "main",
+                    "headRefName": "status-wait",
+                    "headRefOid": "0409c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                    "headRepository": {
+                      "name": "hello",
+                      "owner": {
+                        "login": "octocat"
+                      }
+                    },
+                    "maintainerCanModify": true,
+                    "reviewDecision": "APPROVED",
+                    "totalCommentsCount": 2,
+                    "labels": {
+                      "totalCount": 0,
+                      "nodes": []
+                    },
+                    "reviewRequests": {
+                      "nodes": []
+                    },
+                    "latestOpinionatedReviews": {
+                      "nodes": []
+                    },
+                    "commits": {
+                      "nodes": [
+                        {
+                          "commit": {
+                            "statusCheckRollup": {
+                              "state": "PENDING",
+                              "contexts": {
+                                "checkRunCount": 4,
+                                "checkRunCountsByState": [
+                                  {
+                                    "state": "ACTION_REQUIRED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "CANCELLED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "COMPLETED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "IN_PROGRESS",
+                                    "count": 1
+                                  },
+                                  {
+                                    "state": "NEUTRAL",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "PENDING",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "QUEUED",
+                                    "count": 1
+                                  },
+                                  {
+                                    "state": "SKIPPED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "STALE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "STARTUP_FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "SUCCESS",
+                                    "count": 2
+                                  },
+                                  {
+                                    "state": "TIMED_OUT",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "WAITING",
+                                    "count": 0
+                                  }
+                                ],
+                                "statusContextCount": 2,
+                                "statusContextCountsByState": [
+                                  {
+                                    "state": "EXPECTED",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "ERROR",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "FAILURE",
+                                    "count": 0
+                                  },
+                                  {
+                                    "state": "PENDING",
+                                    "count": 1
+                                  },
+                                  {
+                                    "state": "SUCCESS",
+                                    "count": 1
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  null
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

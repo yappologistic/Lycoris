@@ -1,0 +1,65 @@
+# The review threads of one pull request, 50 per page, each with its first 50 comments
+# (a thread's opening comment and its replies, from whichever review each was posted in).
+# Fields per docs.github.com/en/graphql/reference/objects#pullrequestreviewthread and
+# objects#pullrequestreviewcomment. The comment selection extends review_comments.graphql's
+# with what a thread block needs: who may delete, hide and react, and why a comment is hidden.
+query ReviewThreads($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 50, after: $after) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          id
+          path
+          line
+          originalLine
+          startLine
+          originalStartLine
+          diffSide
+          startDiffSide
+          isResolved
+          isOutdated
+          subjectType
+          resolvedBy { login }
+          viewerCanResolve
+          viewerCanUnresolve
+          viewerCanReply
+          comments(first: 50) {
+            totalCount
+            nodes {
+              id
+              fullDatabaseId
+              author { ...ActorFields }
+              body
+              bodyHTML
+              createdAt
+              lastEditedAt
+              diffHunk
+              url
+              pullRequestReview { id }
+              replyTo { id }
+              originalCommit { oid }
+              isMinimized
+              minimizedReason
+              viewerCanUpdate
+              viewerCanDelete
+              viewerCanMinimize
+              viewerCanUnminimize
+              viewerCanReact
+              viewerDidAuthor
+              reactionGroups { content viewerHasReacted reactors { totalCount } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}

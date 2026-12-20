@@ -1,0 +1,226 @@
+# An issue with its conversation's first timeline page: the header, body, sidebar
+# metadata, linked pull requests, sub-issues with their progress, dependencies (blocked by,
+# blocking), issue field values and linked branches, all in one round trip. Later
+# timeline pages come from
+# IssueTimeline. Item fragments are those of pull_timeline.graphql (timeline.rs decodes both).
+# Fields per docs.github.com/en/graphql/reference/objects#issue (checked 2026-12-04).
+query IssueDetail($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    hasIssuesEnabled
+    viewerPermission
+    # The head commit is where "Create branch" starts a linked branch (createLinkedBranch).
+    defaultBranchRef { name target { oid } }
+    issue(number: $number) {
+      id
+      fullDatabaseId
+      number
+      title
+      body
+      bodyHTML
+      url
+      state
+      stateReason(enableDuplicate: true)
+      author { ...ActorFields }
+      createdAt
+      updatedAt
+      lastEditedAt
+      locked
+      activeLockReason
+      labels(first: 50) { nodes { name color description } }
+      assignees(first: 20) { nodes { login avatarUrl(size: 64) } }
+      milestone { number title dueOn }
+      issueType { name color }
+      subIssues(first: 50) { totalCount nodes { ...RelatedIssue } }
+      blockedBy(first: 20) { totalCount nodes { ...RelatedIssue } }
+      blocking(first: 20) { totalCount nodes { ...RelatedIssue } }
+      issueFieldValues(first: 20) {
+        nodes {
+          __typename
+          ... on IssueFieldValueCommon { field { ... on IssueFieldCommon { name } } }
+          # Aliased: the members' `value` fields differ in type and nullability.
+          ... on IssueFieldTextValue { text: value }
+          ... on IssueFieldNumberValue { number: value }
+          ... on IssueFieldDateValue { date: value }
+          ... on IssueFieldSingleSelectValue { option: name }
+          ... on IssueFieldMultiSelectValue { options { name } }
+        }
+      }
+      linkedBranches(first: 10) { nodes { ref { name repository { nameWithOwner } } } }
+      subIssuesSummary { total completed }
+      parent { ...SubjectFields }
+      closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
+        nodes { ...SubjectFields }
+      }
+      viewerCanUpdate
+      viewerCanClose
+      viewerCanReopen
+      viewerCanLabel
+      viewerCanReact
+      ...Reactions
+      timelineItems(
+        first: 100
+        itemTypes: [
+          ISSUE_COMMENT
+          LABELED_EVENT
+          UNLABELED_EVENT
+          ASSIGNED_EVENT
+          UNASSIGNED_EVENT
+          CROSS_REFERENCED_EVENT
+          REFERENCED_EVENT
+          CLOSED_EVENT
+          REOPENED_EVENT
+          RENAMED_TITLE_EVENT
+          MILESTONED_EVENT
+          DEMILESTONED_EVENT
+          LOCKED_EVENT
+          UNLOCKED_EVENT
+          CONNECTED_EVENT
+          DISCONNECTED_EVENT
+          MARKED_AS_DUPLICATE_EVENT
+          TRANSFERRED_EVENT
+          PINNED_EVENT
+          UNPINNED_EVENT
+          ISSUE_TYPE_ADDED_EVENT
+          ISSUE_TYPE_CHANGED_EVENT
+          ISSUE_TYPE_REMOVED_EVENT
+          SUB_ISSUE_ADDED_EVENT
+          SUB_ISSUE_REMOVED_EVENT
+          PARENT_ISSUE_ADDED_EVENT
+          PARENT_ISSUE_REMOVED_EVENT
+          BLOCKED_BY_ADDED_EVENT
+          BLOCKED_BY_REMOVED_EVENT
+          BLOCKING_ADDED_EVENT
+          BLOCKING_REMOVED_EVENT
+        ]
+      ) {
+        totalCount
+        pageInfo { endCursor hasNextPage }
+        nodes {
+          __typename
+          ...Comment
+          ... on LabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on UnlabeledEvent { actor { ...ActorFields } createdAt label { name color } }
+          ... on AssignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on UnassignedEvent { actor { ...ActorFields } createdAt assignee { ...AssigneeFields } }
+          ... on CrossReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            willCloseTarget
+            source { ...SubjectFields }
+          }
+          ... on ReferencedEvent {
+            actor { ...ActorFields }
+            createdAt
+            referencedCommit: commit { oid messageHeadline }
+            commitRepository { nameWithOwner }
+          }
+          ... on ClosedEvent { actor { ...ActorFields } createdAt stateReason }
+          ... on ReopenedEvent { actor { ...ActorFields } createdAt }
+          ... on RenamedTitleEvent { actor { ...ActorFields } createdAt previousTitle currentTitle }
+          ... on MilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on DemilestonedEvent { actor { ...ActorFields } createdAt milestoneTitle }
+          ... on LockedEvent { actor { ...ActorFields } createdAt lockReason }
+          ... on UnlockedEvent { actor { ...ActorFields } createdAt }
+          ... on ConnectedEvent {
+            actor { ...ActorFields }
+            createdAt
+            source { ...SubjectFields }
+            subject { ...SubjectFields }
+          }
+          ... on DisconnectedEvent {
+            actor { ...ActorFields }
+            createdAt
+            source { ...SubjectFields }
+            subject { ...SubjectFields }
+          }
+          ... on MarkedAsDuplicateEvent { actor { ...ActorFields } createdAt canonical { ...SubjectFields } }
+          ... on TransferredEvent { actor { ...ActorFields } createdAt fromRepository { nameWithOwner } }
+          ... on PinnedEvent { actor { ...ActorFields } createdAt }
+          ... on UnpinnedEvent { actor { ...ActorFields } createdAt }
+          ... on IssueTypeAddedEvent { actor { ...ActorFields } createdAt issueType { name } }
+          ... on IssueTypeChangedEvent {
+            actor { ...ActorFields }
+            createdAt
+            issueType { name }
+            prevIssueType { name }
+          }
+          ... on IssueTypeRemovedEvent { actor { ...ActorFields } createdAt issueType { name } }
+          ... on SubIssueAddedEvent { actor { ...ActorFields } createdAt subIssue { ...SubjectFields } }
+          ... on SubIssueRemovedEvent { actor { ...ActorFields } createdAt subIssue { ...SubjectFields } }
+          ... on ParentIssueAddedEvent { actor { ...ActorFields } createdAt parent { ...SubjectFields } }
+          ... on ParentIssueRemovedEvent { actor { ...ActorFields } createdAt parent { ...SubjectFields } }
+          ... on BlockedByAddedEvent { actor { ...ActorFields } createdAt blockingIssue { ...SubjectFields } }
+          ... on BlockedByRemovedEvent { actor { ...ActorFields } createdAt blockingIssue { ...SubjectFields } }
+          ... on BlockingAddedEvent { actor { ...ActorFields } createdAt blockedIssue { ...SubjectFields } }
+          ... on BlockingRemovedEvent { actor { ...ActorFields } createdAt blockedIssue { ...SubjectFields } }
+        }
+      }
+    }
+  }
+}
+
+fragment ActorFields on Actor {
+  __typename
+  login
+  avatarUrl(size: 64)
+}
+
+fragment AssigneeFields on Assignee {
+  ... on Actor { login }
+}
+
+fragment SubjectFields on ReferencedSubject {
+  ... on Issue {
+    number
+    title
+    url
+    issueState: state
+    stateReason
+    repository { nameWithOwner }
+  }
+  ... on PullRequest {
+    number
+    title
+    url
+    pullState: state
+    repository { nameWithOwner }
+  }
+}
+
+# A sub-issue or a dependency: what its sidebar row shows.
+fragment RelatedIssue on Issue {
+  number
+  title
+  url
+  issueState: state
+  stateReason
+  repository { nameWithOwner }
+  subIssuesSummary { total completed }
+}
+
+fragment Reactions on Reactable {
+  reactionGroups {
+    content
+    viewerHasReacted
+    reactors { totalCount }
+  }
+}
+
+fragment Comment on IssueComment {
+  id
+  fullDatabaseId
+  author { ...ActorFields }
+  authorAssociation
+  body
+  bodyHTML
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanReact
+  viewerDidAuthor
+  ...Reactions
+}

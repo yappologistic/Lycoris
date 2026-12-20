@@ -1,0 +1,72 @@
+{
+  "description": "CommentEdits of issue comment IC_kwDO1: three versions, the first as created, sent oldest first, one deleted from the history.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/interfaces#comment (userContentEdits, includesCreatedEdit) and https://docs.github.com/en/graphql/reference/objects#usercontentedit, API version 2026-03-10, read 2026-12-12.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "CommentEdits",
+          "variables": {
+            "id": "IC_kwDO1"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4980,
+              "resetAt": "2026-12-04T17:00:00Z"
+            },
+            "node": {
+              "__typename": "IssueComment",
+              "includesCreatedEdit": true,
+              "userContentEdits": {
+                "totalCount": 3,
+                "nodes": [
+                  {
+                    "editedAt": "2026-11-21T10:00:00Z",
+                    "editor": {
+                      "__typename": "User",
+                      "login": "mona",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                    },
+                    "diff": "I can reproduce this.",
+                    "deletedAt": null
+                  },
+                  {
+                    "editedAt": "2026-11-21T11:00:00Z",
+                    "editor": {
+                      "__typename": "Bot",
+                      "login": "hubot",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=hubot"
+                    },
+                    "diff": "secret",
+                    "deletedAt": "2026-11-22T00:00:00Z"
+                  },
+                  {
+                    "editedAt": "2026-11-21T12:00:00Z",
+                    "editor": null,
+                    "diff": "I can reproduce this on Linux 7.3.",
+                    "deletedAt": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

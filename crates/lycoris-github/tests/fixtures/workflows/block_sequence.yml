@@ -1,0 +1,9 @@
+# source: https://github.com/watir/watir/blob/5902cd5d0f6a26f6bdc06237559d991b4c261c17/.github/workflows/unit.yml
+# A public workflow file, read 2026-12-06 and cut before its `jobs:`.
+name: Unit Tests
+
+on:
+  - workflow_dispatch
+  - push
+  - pull_request
+

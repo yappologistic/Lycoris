@@ -1,0 +1,21 @@
+# What a repository's list filters offer to choose from (the Label, Milestone, Author and
+# Assignee menus of the pull request and issue lists): its labels by name, its open
+# milestones by due date, and the people who can be assigned. One round trip, 100 of each;
+# `totalCount` says when there are more, which the menus then say too.
+query RepoFilterOptions($owner: String!, $name: String!) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    labels(first: 100, orderBy: { field: NAME, direction: ASC }) {
+      totalCount
+      nodes { name color description }
+    }
+    milestones(first: 100, states: [OPEN], orderBy: { field: DUE_DATE, direction: ASC }) {
+      totalCount
+      nodes { number title dueOn description }
+    }
+    assignableUsers(first: 100) {
+      totalCount
+      nodes { login databaseId name avatarUrl(size: 64) }
+    }
+  }
+}

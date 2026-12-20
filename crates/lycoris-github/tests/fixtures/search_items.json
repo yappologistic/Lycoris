@@ -1,0 +1,129 @@
+{
+  "description": "SearchItems for `is:open assignee:@me`: a page mixing a draft pull request, an issue closed as not planned (kept by GitHub's index a moment longer), a merged pull request and a result the account cannot see any more, with a next page; then that next page, the last.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/queries#search (type ISSUE_ADVANCED), https://docs.github.com/en/graphql/reference/objects#searchresultitemconnection (issueCount, pageInfo, nodes), https://docs.github.com/en/graphql/reference/unions#searchresultitem, https://docs.github.com/en/graphql/reference/objects#issue and https://docs.github.com/en/graphql/reference/objects#pullrequest, API version 2026-03-10, read 2026-12-05. Query syntax: https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "SearchItems",
+          "variables": { "query": "is:open assignee:@me", "after": null }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4980, "resetAt": "2026-12-05T23:00:00Z" },
+            "search": {
+              "issueCount": 5,
+              "pageInfo": { "endCursor": "Y3Vyc29yOjQ=", "hasNextPage": true },
+              "nodes": [
+                {
+                  "__typename": "PullRequest",
+                  "number": 77,
+                  "title": "Read the remote HEAD before fetching",
+                  "url": "https://github.com/octo-org/hello-world/pull/77",
+                  "updatedAt": "2026-12-05T10:15:00Z",
+                  "pullState": "OPEN",
+                  "isDraft": true,
+                  "author": {
+                    "__typename": "User",
+                    "login": "mona",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                  },
+                  "repository": { "name": "hello-world", "owner": { "login": "octo-org" } },
+                  "comments": { "totalCount": 3 }
+                },
+                {
+                  "__typename": "Issue",
+                  "number": 198,
+                  "title": "Crash when the remote has no HEAD",
+                  "url": "https://github.com/octo-org/hello-world/issues/198",
+                  "updatedAt": "2026-12-04T08:00:00Z",
+                  "issueState": "CLOSED",
+                  "stateReason": "NOT_PLANNED",
+                  "author": null,
+                  "repository": { "name": "hello-world", "owner": { "login": "octo-org" } },
+                  "comments": { "totalCount": 0 }
+                },
+                null,
+                {
+                  "__typename": "PullRequest",
+                  "number": 12,
+                  "title": "Spin the widget both ways",
+                  "url": "https://github.com/ada/widgets/pull/12",
+                  "updatedAt": "2026-12-01T17:30:00Z",
+                  "pullState": "MERGED",
+                  "isDraft": false,
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "dependabot",
+                    "avatarUrl": "https://avatars.githubusercontent.com/in/0?s=64&v=4&login=dependabot"
+                  },
+                  "repository": { "name": "widgets", "owner": { "login": "ada" } },
+                  "comments": { "totalCount": 14 }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "SearchItems",
+          "variables": { "query": "is:open assignee:@me", "after": "Y3Vyc29yOjQ=" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4979",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "21"
+        },
+        "body": {
+          "data": {
+            "rateLimit": { "cost": 1, "remaining": 4979, "resetAt": "2026-12-05T23:00:00Z" },
+            "search": {
+              "issueCount": 5,
+              "pageInfo": { "endCursor": "Y3Vyc29yOjU=", "hasNextPage": false },
+              "nodes": [
+                {
+                  "__typename": "Issue",
+                  "number": 3,
+                  "title": "Document the spin rate",
+                  "url": "https://github.com/ada/widgets/issues/3",
+                  "updatedAt": "2026-11-20T12:00:00Z",
+                  "issueState": "OPEN",
+                  "stateReason": null,
+                  "author": {
+                    "__typename": "User",
+                    "login": "grace",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=grace"
+                  },
+                  "repository": { "name": "widgets", "owner": { "login": "ada" } },
+                  "comments": { "totalCount": 2 }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

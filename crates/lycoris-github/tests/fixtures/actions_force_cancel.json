@@ -1,0 +1,46 @@
+{
+  "description": "POST …/actions/runs/{run_id}/force-cancel: 202 for a run that ignores a cancel, then 409 once it ended.",
+  "source": "Status codes (202, 409) from `actions/force-cancel-workflow-run` in github/rest-api-description `api.github.com.2026-03-10.json` (commit eda9ff5e, read 2026-12-06), docs page https://docs.github.com/rest/actions/workflow-runs#force-cancel-a-workflow-run; write calls are never made against GitHub to record fixtures. The 409 body is GitHub's usual error object.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/force-cancel"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/runs/30433650/force-cancel"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Cannot cancel a workflow run that is completed.",
+          "documentation_url": "https://docs.github.com/rest/actions/workflow-runs#force-cancel-a-workflow-run",
+          "status": "409"
+        }
+      }
+    }
+  ]
+}

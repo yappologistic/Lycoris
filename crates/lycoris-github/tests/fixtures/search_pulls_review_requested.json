@@ -1,0 +1,255 @@
+{
+  "description": "SearchPullRequests for the dashboard's \"Needs your review\" section: pull requests of two repositories, and a non-pull-request node a search can return, which is skipped.",
+  "source": "Hand-written on the shapes of live responses recorded on 2026-12-04 from api.github.com with read-only `gh api graphql` calls running the committed `src/graphql/search_pulls.graphql` (cost 2); repositories, people, numbers and titles are placeholders. Docs: https://docs.github.com/en/graphql/reference/queries#search and https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests; advanced search applies to `type: ISSUE` since 2025-09-04 (https://github.blog/changelog/2025-03-06-github-issues-projects-api-support-for-issues-advanced-search-and-more/).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "SearchPullRequests",
+          "variables": {
+            "search": "is:pr is:open review-requested:@me archived:false sort:updated-desc",
+            "after": null
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 19:07:15 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4996",
+          "x-ratelimit-reset": "1796414283",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "4"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 2,
+              "remaining": 4996,
+              "resetAt": "2026-12-04T19:58:03Z"
+            },
+            "search": {
+              "issueCount": 2,
+              "pageInfo": {
+                "endCursor": "Y3Vyc29yOjI=",
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "__typename": "PullRequest",
+                  "id": "PR_kwDOtest0077",
+                  "number": 77,
+                  "title": "Parse SGR colours in logs",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "url": "https://github.com/octo-org/runner/pull/77",
+                  "createdAt": "2026-12-01T09:00:00Z",
+                  "updatedAt": "2026-12-04T08:00:00Z",
+                  "author": {
+                    "login": "hubot",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/3?s=64&v=4"
+                  },
+                  "repository": {
+                    "name": "runner",
+                    "owner": {
+                      "login": "octo-org"
+                    }
+                  },
+                  "baseRefName": "main",
+                  "headRefName": "sgr",
+                  "headRefOid": "0077c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                  "headRepository": {
+                    "name": "runner",
+                    "owner": {
+                      "login": "octo-org"
+                    }
+                  },
+                  "maintainerCanModify": false,
+                  "reviewDecision": "REVIEW_REQUIRED",
+                  "totalCommentsCount": 0,
+                  "labels": {
+                    "totalCount": 0,
+                    "nodes": []
+                  },
+                  "reviewRequests": {
+                    "nodes": [
+                      {
+                        "requestedReviewer": {
+                          "__typename": "User",
+                          "login": "monalisa",
+                          "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=64&v=4"
+                        }
+                      }
+                    ]
+                  },
+                  "latestOpinionatedReviews": {
+                    "nodes": []
+                  },
+                  "commits": {
+                    "nodes": [
+                      {
+                        "commit": {
+                          "statusCheckRollup": {
+                            "state": "SUCCESS",
+                            "contexts": {
+                              "checkRunCount": 6,
+                              "checkRunCountsByState": [
+                                {
+                                  "state": "ACTION_REQUIRED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "CANCELLED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "COMPLETED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "FAILURE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "IN_PROGRESS",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "NEUTRAL",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "PENDING",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "QUEUED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "SKIPPED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "STALE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "STARTUP_FAILURE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "SUCCESS",
+                                  "count": 6
+                                },
+                                {
+                                  "state": "TIMED_OUT",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "WAITING",
+                                  "count": 0
+                                }
+                              ],
+                              "statusContextCount": 0,
+                              "statusContextCountsByState": [
+                                {
+                                  "state": "EXPECTED",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "ERROR",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "FAILURE",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "PENDING",
+                                  "count": 0
+                                },
+                                {
+                                  "state": "SUCCESS",
+                                  "count": 0
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "__typename": "Issue"
+                },
+                {
+                  "__typename": "PullRequest",
+                  "id": "PR_kwDOtest0005",
+                  "number": 5,
+                  "title": "Add a light theme",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "url": "https://github.com/monalisa/dotfiles/pull/5",
+                  "createdAt": "2026-12-01T09:00:00Z",
+                  "updatedAt": "2026-12-01T08:00:00Z",
+                  "author": {
+                    "login": "octocat",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=64&v=4"
+                  },
+                  "repository": {
+                    "name": "dotfiles",
+                    "owner": {
+                      "login": "monalisa"
+                    }
+                  },
+                  "baseRefName": "main",
+                  "headRefName": "light",
+                  "headRefOid": "0005c0ffeec0ffeec0ffeec0ffeec0ffeec0ffee",
+                  "headRepository": {
+                    "name": "dotfiles",
+                    "owner": {
+                      "login": "monalisa"
+                    }
+                  },
+                  "maintainerCanModify": false,
+                  "reviewDecision": null,
+                  "totalCommentsCount": 0,
+                  "labels": {
+                    "totalCount": 1,
+                    "nodes": [
+                      {
+                        "name": "enhancement",
+                        "color": "a2eeef"
+                      }
+                    ]
+                  },
+                  "reviewRequests": {
+                    "nodes": []
+                  },
+                  "latestOpinionatedReviews": {
+                    "nodes": []
+                  },
+                  "commits": {
+                    "nodes": [
+                      {
+                        "commit": {
+                          "statusCheckRollup": null
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

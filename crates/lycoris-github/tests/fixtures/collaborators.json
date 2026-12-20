@@ -1,0 +1,54 @@
+{
+  "description": "AssignableUsers for cli/go-gh matching \"mona\": two users, one without a display name.",
+  "source": "Headers recorded with the committed `src/graphql/assignable_users.graphql` on 2026-12-04; the recorded user is replaced with GitHub's placeholder accounts `octocat` and `monalisa` (with their public ids, written by hand for the `databaseId` field added later).",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "AssignableUsers",
+          "variables": {
+            "owner": "cli",
+            "name": "go-gh",
+            "search": "mona"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:49:06 GMT",
+          "x-oauth-scopes": "gist, read:org, repo, workflow",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4989",
+          "x-ratelimit-reset": "1796369307",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "11"
+        },
+        "body": {
+          "data": {
+            "repository": {
+              "assignableUsers": {
+                "nodes": [
+                  {
+                    "login": "monalisa",
+                    "databaseId": 2,
+                    "name": "Mona Lisa Octocat",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/2?v=4"
+                  },
+                  {
+                    "login": "octocat",
+                    "databaseId": 583231,
+                    "name": "",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/583231?v=4"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

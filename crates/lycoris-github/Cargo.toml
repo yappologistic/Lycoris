@@ -1,0 +1,32 @@
+[package]
+name = "lycoris-github"
+description = "GitHub API client: auth, REST and GraphQL, conditional requests, rate limits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+chrono.workspace = true
+futures.workspace = true
+http.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+apollo-compiler.workspace = true
+# `block_on` to drive the client's futures in tests (futures-executor is already in GPUI's tree).
+futures = { workspace = true, features = ["executor"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,30 @@
+# The state of the subjects of the inbox's visible threads. The client repeats the `subject0`
+# selection once per subject (subject0, subject1, …), each with its own three variables; this
+# file is the one-subject form, which the schema test validates and a unit test compares with
+# the document the client builds. The two `state` fields have different types, so each
+# union member's is aliased (GraphQL forbids one response name with two types).
+query NotificationSubjects($owner0: String!, $name0: String!, $number0: Int!) {
+  rateLimit {
+    cost
+    remaining
+    resetAt
+  }
+  subject0: repository(owner: $owner0, name: $name0) {
+    issueOrPullRequest(number: $number0) {
+      ...SubjectState
+    }
+  }
+}
+
+fragment SubjectState on IssueOrPullRequest {
+  __typename
+  ... on Issue {
+    issueState: state
+    stateReason
+  }
+  ... on PullRequest {
+    pullState: state
+    isDraft
+    reviewDecision
+  }
+}

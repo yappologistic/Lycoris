@@ -1,0 +1,209 @@
+{
+  "description": "The rules for main (pull requests only, no force pushes, a status check), revalidated with its ETag (304); the name rules a new branch meets; a branch without rules; a repository whose rules the token may not read (404) and one that refuses (403).",
+  "source": "Response shape (an array of rule objects with `type`, `parameters` for some types, and `ruleset_source_type`, `ruleset_source`, `ruleset_id`) and the `branch_name_pattern` parameters (`name`, `negate`, `operator`, `pattern`) from `repos/get-branch-rules` in GitHub's REST reference for API version 2026-03-10 (docs page https://docs.github.com/rest/repos/rules#get-rules-for-a-branch, read 2026-12-06); values written by hand after the page's example. The 404 and 403 are GitHub's usual error objects.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/rules/branches/main?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"rules-main-1\""
+        },
+        "body": [
+          {
+            "type": "deletion",
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          },
+          {
+            "type": "non_fast_forward",
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          },
+          {
+            "type": "pull_request",
+            "parameters": {
+              "dismiss_stale_reviews_on_push": false,
+              "require_code_owner_review": false,
+              "require_last_push_approval": false,
+              "required_approving_review_count": 1,
+              "required_review_thread_resolution": false
+            },
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          },
+          {
+            "type": "required_status_checks",
+            "parameters": {
+              "required_status_checks": [
+                {
+                  "context": "build"
+                }
+              ],
+              "strict_required_status_checks_policy": false
+            },
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/rules/branches/main?per_page=100",
+        "headers": {
+          "if-none-match": "W/\"rules-main-1\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"rules-main-1\""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/rules/branches/feature%2Flogin?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"rules-feature-1\""
+        },
+        "body": [
+          {
+            "type": "branch_name_pattern",
+            "parameters": {
+              "name": "Topic prefixes",
+              "negate": false,
+              "operator": "starts_with",
+              "pattern": "feature/"
+            },
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          },
+          {
+            "type": "branch_name_pattern",
+            "parameters": {
+              "name": "",
+              "negate": true,
+              "operator": "contains",
+              "pattern": "wip"
+            },
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          },
+          {
+            "type": "branch_name_pattern",
+            "parameters": {
+              "name": "",
+              "negate": false,
+              "operator": "regex",
+              "pattern": "^[a-z0-9/-]+$"
+            },
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          },
+          {
+            "type": "creation",
+            "ruleset_source_type": "Repository",
+            "ruleset_source": "octocat/Hello-World",
+            "ruleset_id": 42
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/rules/branches/scratch?per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "etag": "W/\"rules-none\""
+        },
+        "body": []
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Private/rules/branches/main?per_page=100"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Not Found",
+          "documentation_url": "https://docs.github.com/rest/repos/rules#get-rules-for-a-branch"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Locked/rules/branches/main?per_page=100"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "date": "Sun, 06 Dec 2026 04:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796535000",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10"
+        },
+        "body": {
+          "message": "Resource not accessible by personal access token",
+          "documentation_url": "https://docs.github.com/rest/repos/rules#get-rules-for-a-branch"
+        }
+      }
+    }
+  ]
+}

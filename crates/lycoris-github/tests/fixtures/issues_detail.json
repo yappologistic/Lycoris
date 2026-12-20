@@ -1,0 +1,315 @@
+{
+  "description": "IssueDetail of octo-org/hello-world#231 (a sub-issue with a linked pull request) with a second IssueTimeline page.",
+  "source": "Hand-written for Lycoris (no real account data) in the shape documented at https://docs.github.com/en/graphql/reference/objects#issue, https://docs.github.com/en/graphql/reference/unions#issuetimelineitems and https://docs.github.com/en/graphql/reference/objects#subissuessummary, API version 2026-03-10.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "IssueDetail",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world",
+            "number": 231
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4980,
+              "resetAt": "2026-12-04T17:00:00Z"
+            },
+            "repository": {
+              "hasIssuesEnabled": true,
+              "viewerPermission": "WRITE",
+              "defaultBranchRef": {
+                "name": "main"
+              },
+              "issue": {
+                "id": "I_kwDOHello231",
+                "fullDatabaseId": "3500000231",
+                "number": 231,
+                "title": "Fetch scheduler stalls after sleep",
+                "body": "After resuming from suspend, background fetches never run again.\n\n- [ ] reproduce\n- [x] collect logs\n",
+                "url": "https://github.com/octo-org/hello-world/issues/231",
+                "state": "OPEN",
+                "stateReason": "REOPENED",
+                "author": {
+                  "login": "hubot",
+                  "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=hubot"
+                },
+                "createdAt": "2026-11-20T09:00:00Z",
+                "updatedAt": "2026-12-04T08:00:00Z",
+                "lastEditedAt": "2026-11-20T09:05:00Z",
+                "locked": false,
+                "activeLockReason": null,
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "bug",
+                      "color": "d73a4a",
+                      "description": "Something isn't working"
+                    },
+                    {
+                      "name": "networking",
+                      "color": "0e8a16",
+                      "description": null
+                    }
+                  ]
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "mona",
+                      "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                    }
+                  ]
+                },
+                "milestone": {
+                  "number": 2,
+                  "title": "0.2",
+                  "dueOn": "2026-12-31T08:00:00Z"
+                },
+                "issueType": {
+                  "name": "Bug"
+                },
+                "subIssuesSummary": {
+                  "total": 5,
+                  "completed": 2
+                },
+                "parent": {
+                  "number": 200,
+                  "title": "Background sync",
+                  "url": "https://github.com/octo-org/hello-world/issues/200",
+                  "issueState": "OPEN",
+                  "stateReason": null,
+                  "repository": {
+                    "nameWithOwner": "octo-org/hello-world"
+                  }
+                },
+                "closedByPullRequestsReferences": {
+                  "nodes": [
+                    {
+                      "number": 240,
+                      "title": "Resume the fetch scheduler after sleep",
+                      "url": "https://github.com/octo-org/hello-world/pull/240",
+                      "pullState": "OPEN",
+                      "repository": {
+                        "nameWithOwner": "octo-org/hello-world"
+                      }
+                    },
+                    null
+                  ]
+                },
+                "viewerCanUpdate": true,
+                "viewerCanClose": true,
+                "viewerCanReopen": true,
+                "viewerCanLabel": true,
+                "viewerCanAssign": true,
+                "viewerCanReact": true,
+                "reactionGroups": [
+                  {
+                    "content": "THUMBS_UP",
+                    "viewerHasReacted": true,
+                    "reactors": {
+                      "totalCount": 3
+                    }
+                  },
+                  {
+                    "content": "EYES",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 1
+                    }
+                  },
+                  {
+                    "content": "HEART",
+                    "viewerHasReacted": false,
+                    "reactors": {
+                      "totalCount": 0
+                    }
+                  }
+                ],
+                "timelineItems": {
+                  "totalCount": 5,
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpPOAAAAAQ==",
+                    "hasNextPage": true
+                  },
+                  "nodes": [
+                    {
+                      "__typename": "LabeledEvent",
+                      "actor": {
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-20T09:10:00Z",
+                      "label": {
+                        "name": "bug",
+                        "color": "d73a4a"
+                      }
+                    },
+                    {
+                      "__typename": "IssueComment",
+                      "id": "IC_kwDO1",
+                      "fullDatabaseId": "2900000001",
+                      "author": {
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "authorAssociation": "MEMBER",
+                      "body": "I can reproduce this on Linux 7.3.",
+                      "createdAt": "2026-11-21T10:00:00Z",
+                      "lastEditedAt": null,
+                      "url": "https://github.com/octo-org/hello-world/issues/231#issuecomment-2900000001",
+                      "isMinimized": false,
+                      "minimizedReason": null,
+                      "viewerCanUpdate": true,
+                      "viewerCanReact": true,
+                      "viewerDidAuthor": true,
+                      "reactionGroups": [
+                        {
+                          "content": "THUMBS_UP",
+                          "viewerHasReacted": false,
+                          "reactors": {
+                            "totalCount": 0
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "__typename": "ClosedEvent",
+                      "actor": {
+                        "login": "mona",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=mona"
+                      },
+                      "createdAt": "2026-11-22T10:00:00Z",
+                      "stateReason": "COMPLETED"
+                    },
+                    {
+                      "__typename": "ReopenedEvent",
+                      "actor": {
+                        "login": "hubot",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=hubot"
+                      },
+                      "createdAt": "2026-11-23T10:00:00Z"
+                    },
+                    {
+                      "__typename": "SubscribedEvent",
+                      "createdAt": "2026-11-23T11:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.github.com/graphql",
+        "body": {
+          "operationName": "IssueTimeline",
+          "variables": {
+            "owner": "octo-org",
+            "name": "hello-world",
+            "number": 231,
+            "after": "Y3Vyc29yOnYyOpPOAAAAAQ=="
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4980",
+          "x-ratelimit-reset": "1796400000",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-used": "20"
+        },
+        "body": {
+          "data": {
+            "rateLimit": {
+              "cost": 1,
+              "remaining": 4980,
+              "resetAt": "2026-12-04T17:00:00Z"
+            },
+            "repository": {
+              "issue": {
+                "timelineItems": {
+                  "totalCount": 5,
+                  "pageInfo": {
+                    "endCursor": "Y3Vyc29yOnYyOpPOAAAAAg==",
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "__typename": "CrossReferencedEvent",
+                      "actor": {
+                        "login": "hubot",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=hubot"
+                      },
+                      "createdAt": "2026-12-01T10:00:00Z",
+                      "willCloseTarget": true,
+                      "source": {
+                        "number": 240,
+                        "title": "Resume the fetch scheduler after sleep",
+                        "url": "https://github.com/octo-org/hello-world/pull/240",
+                        "pullState": "OPEN",
+                        "repository": {
+                          "nameWithOwner": "octo-org/hello-world"
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "IssueComment",
+                      "id": "IC_kwDO2",
+                      "fullDatabaseId": "2900000002",
+                      "author": {
+                        "login": "hubot",
+                        "avatarUrl": "https://avatars.githubusercontent.com/u/0?s=64&v=4&login=hubot"
+                      },
+                      "authorAssociation": "MEMBER",
+                      "body": "Fixed in #240, please verify.",
+                      "createdAt": "2026-12-04T08:00:00Z",
+                      "lastEditedAt": null,
+                      "url": "https://github.com/octo-org/hello-world/issues/231#issuecomment-2900000002",
+                      "isMinimized": false,
+                      "minimizedReason": null,
+                      "viewerCanUpdate": false,
+                      "viewerCanReact": true,
+                      "viewerDidAuthor": false,
+                      "reactionGroups": [
+                        {
+                          "content": "THUMBS_UP",
+                          "viewerHasReacted": false,
+                          "reactors": {
+                            "totalCount": 0
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+[package]
+name = "lycoris-app"
+description = "The Lycoris desktop application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lycoris"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+ashpd.workspace = true
+bstr.workspace = true
+# Already built for lycoris-state and lycoris-github: a dropped file's bytes for the upload queue.
+bytes.workspace = true
+chrono.workspace = true
+futures.workspace = true
+gif.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+# Decodes the first frame of an animation too large to keep whole (markdown/images.rs);
+# already built for GPUI, which enables these codecs too.
+image = { workspace = true, features = ["gif", "webp"] }
+image-webp.workspace = true
+lycoris-assets.workspace = true
+lycoris-diff.workspace = true
+lycoris-git.workspace = true
+lycoris-github.workspace = true
+lycoris-markdown.workspace = true
+lycoris-state.workspace = true
+lycoris-store.workspace = true
+lycoris-syntax.workspace = true
+lycoris-theme.workspace = true
+lycoris-ui.workspace = true
+parking_lot.workspace = true
+resvg.workspace = true
+rustix = { workspace = true, features = ["net"] }
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+usvg.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+bstr.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+gpui_wgpu = { workspace = true, features = ["test-support", "font-kit"] }
+image.workspace = true
+lycoris-testkit.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+proptest.workspace = true
+
+[features]
+# Frame-time and input-latency histograms for `--measure-frames` (GPUI's profiler).
+profiler = ["gpui/profiler"]
+
+[lints]
+workspace = true

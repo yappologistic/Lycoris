@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc dcfdfadf2afb17597894e4b61e1cee65196ecba2dfcf703da990d041b1461a94 # shrinks to steps = [Commit { branch: 1, root: false, changes: [] }], tied = true, skew = [0], mode = Full
+cc c46cf6f31e2de5a14b83fd5b05ad42bffd8c8bf5ac26df3198abb381e0c8948e # shrinks to messages = [([0], 0, 0), ([0], 0, 0), ([0], 0, 0)], groups = [[Term { negated: false, kind: Author, word: 13 }]], pick = 0, latin1 = true
+cc 4af9c0aec70b149fd661d6eea5323eb2d8a5881779c5c74bbbd950414b49dae0 # shrinks to steps = [Commit { branch: 1, root: false, changes: [] }], tied = true, skew = [0], mode = Stale
+cc 7b925526acd1adbb8d8a28c9f36209bb91da30bb5ec9e282adb2822201ffceb2 # shrinks to steps = [Commit { branch: 1, root: false, changes: [] }, Commit { branch: 0, root: false, changes: [] }, Merge { into: 1, from: [0], changes: [(4, Edit)] }, Commit { branch: 1, root: false, changes: [(4, Theirs)] }, Commit { branch: 3, root: false, changes: [] }, Merge { into: 1, from: [3], changes: [] }], tied = false, skew = [0], mode = Stale
+cc 90cd5582157cd05a64b7b26bf3555d28837c8b555a1223042beda2c7d1d929f7 # shrinks to steps = [Commit { branch: 1, root: false, changes: [(0, Edit)] }, Commit { branch: 1, root: false, changes: [] }], tied = false, skew = [0], mode = Full

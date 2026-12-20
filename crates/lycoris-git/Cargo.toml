@@ -1,0 +1,32 @@
+[package]
+name = "lycoris-git"
+description = "Git engine: gix reads, the single git CLI runner, credentials, oplog, blame"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bstr.workspace = true
+lycoris-diff.workspace = true
+gix.workspace = true
+parking_lot.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+lycoris-testkit.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+# Criterion micro benchmark: `cargo bench --profile profiling -p lycoris-git --bench classify`.
+[[bench]]
+name = "classify"
+harness = false
+
+[lints]
+workspace = true

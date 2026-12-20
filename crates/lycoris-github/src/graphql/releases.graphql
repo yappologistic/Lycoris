@@ -1,0 +1,30 @@
+# A page of a repository's releases, newest first, each with its notes and its uploaded
+# assets, as github.com lists them under "Releases". Drafts come only for tokens that may
+# see them. One round trip per page of 20.
+query Releases($owner: String!, $name: String!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    releases(first: 20, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        databaseId
+        name
+        tagName
+        isLatest
+        isPrerelease
+        isDraft
+        createdAt
+        publishedAt
+        url
+        description
+        author { login }
+        tagCommit { oid }
+        releaseAssets(first: 50) {
+          totalCount
+          nodes { name size downloadCount downloadUrl contentType }
+        }
+      }
+    }
+  }
+}

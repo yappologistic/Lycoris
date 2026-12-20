@@ -1,0 +1,40 @@
+{
+  "description": "A 64 MB artifact: 302, then a blob of one repeated byte, for the streaming guards (the body must reach the sink in chunks and never be held whole).",
+  "source": "302 with `Location` (valid one minute) and 410 Gone from `actions/download-artifact` in github/rest-api-description `api.github.com.2026-03-10.json` (commit eda9ff5e, read 2026-12-06), docs page https://docs.github.com/rest/actions/artifacts#download-an-artifact; blob storage behaviour as for job logs (observed with `gh api` on 2026-12-04). The signature is fake and the zip is an empty archive (its end-of-central-directory record). The body is `body_fill`, 67,108,864 copies of one byte.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/octocat/Hello-World/actions/artifacts/503/zip"
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "date": "Fri, 04 Dec 2026 06:30:00 GMT",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4990",
+          "x-ratelimit-reset": "1796369248",
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-used": "10",
+          "location": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/artifacts/release-build.zip?se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&sv=2025-11-05"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://productionresultssa3.blob.core.windows.net/actions-results/7c5e/artifacts/release-build.zip?se=2026-12-04T06%3A31%3A00Z&sig=FAKEsignature&sp=r&spr=https&sr=b&sv=2025-11-05"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/zip"
+        },
+        "body_fill": {
+          "byte": 7,
+          "len": 67108864
+        }
+      }
+    }
+  ]
+}

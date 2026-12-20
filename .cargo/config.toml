@@ -1,0 +1,10 @@
+[alias]
+xtask = "run --package xtask --"
+
+# Build AWS-LC from the vendored source. aws-lc-sys 0.47 otherwise links a system-installed
+# AWS-LC whenever pkg-config finds one, as a bare `-lcrypto`; any other system library
+# directory on the link line (freetype adds `/usr/lib`) then resolves that name to OpenSSL
+# and the link fails with undefined `aws_lc_*` symbols. A vendored build is also the only
+# one a release can ship: the binary must not depend on a distribution's AWS-LC package.
+[env]
+AWS_LC_SYS_USE_SYSTEM = "0"

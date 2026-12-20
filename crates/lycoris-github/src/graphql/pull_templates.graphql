@@ -1,0 +1,9 @@
+# Pull request templates on the default branch (they prefill the body).
+query PullTemplates($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequestTemplates {
+      filename
+      body
+    }
+  }
+}
