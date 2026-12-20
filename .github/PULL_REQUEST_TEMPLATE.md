@@ -64,7 +64,7 @@ The title becomes the commit summary: imperative mood, at most 72 characters.
 
 **Gate**
 
-<!-- The result line of each command, or why it does not apply. -->
+<!-- The result line of each command, or why it does not apply. CI runs these too; it does not replace your own runs. -->
 
 - [ ] `cargo fmt --all --check`:
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`:

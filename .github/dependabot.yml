@@ -1,0 +1,19 @@
+# Keeps the pinned GitHub Actions (full commit SHAs in .github/workflows/) current.
+# Cargo dependencies are not updated here: the maintainer bumps them by hand, and some are
+# pinned on purpose (gpui-pre, notify-rust; see Cargo.toml).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after a release before proposing it, so a bad or compromised release has
+    # time to be noticed and pulled.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+    open-pull-requests-limit: 5

@@ -1,0 +1,62 @@
+# Labels each pull request by the number of changed lines (additions plus deletions):
+# size:XS 0-9, size:S 10-29, size:M 30-99, size:L 100-499, size:XL 500-999, size:XXL 1000+.
+#
+# Why `pull_request_target` is safe here:
+# - It is needed because a `pull_request` run from a fork gets a read-only token and could not
+#   label the pull request.
+# - `pull_request_target` runs this file as it is on `main`, never the pull request's version.
+# - Nothing from the pull request is checked out, built or run: there is no checkout step.
+#   The only input is two numbers from GitHub's API, and no pull request text (title, body,
+#   branch name) is read or put into a command.
+# - The token can only write pull request metadata (`pull-requests: write`), on this job only.
+#   No secrets are used.
+# Keep it that way: never add a checkout, a cache or any step that runs pull request code here.
+
+name: PR size
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: label
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            // The API's counts, not the event's, which can lag behind a push.
+            const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            const changed = pull.additions + pull.deletions;
+            const sizes = [
+              [1000, 'size:XXL'],
+              [500, 'size:XL'],
+              [100, 'size:L'],
+              [30, 'size:M'],
+              [10, 'size:S'],
+              [0, 'size:XS'],
+            ];
+            const wanted = sizes.find(([min]) => changed >= min)[1];
+            core.info(`${changed} changed lines: ${wanted}`);
+
+            const current = pull.labels.map((label) => label.name);
+            for (const name of current) {
+              if (name.startsWith('size:') && name !== wanted) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name });
+              }
+            }
+            if (!current.includes(wanted)) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [wanted] });
+            }

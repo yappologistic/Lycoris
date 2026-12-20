@@ -15,7 +15,7 @@ Contents:
 - [Build and run](#build-and-run)
 - [The checks](#the-checks)
 - [Screenshot tests and goldens](#screenshot-tests-and-goldens)
-- [Testing is local only](#testing-is-local-only)
+- [CI and test isolation](#ci-and-test-isolation)
 - [Project layout](#project-layout)
 - [xtask commands](#xtask-commands)
 - [Notes](#notes)
@@ -102,10 +102,22 @@ Representative renders are compared with golden images in `crates/lycoris-app/te
 
 If you changed anything visible, look at the renders in both themes, including the width surveys (the minimum window, 1280, 1920 and 2560 wide).
 
-## Testing is local only
+## CI and test isolation
 
-The project has no hosted CI.
-Nothing checks a change after it is pushed, so the checks above are run on your own machine, every time.
+CI runs on GitHub Actions (`.github/workflows/ci.yml`) for every pull request to `main` and every push to it, on Ubuntu 24.04:
+
+| Job | Runs |
+| --- | --- |
+| `fmt` | `cargo fmt --all -- --check` |
+| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings`, and the lint of the profiler feature |
+| `docs` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
+| `test` | `cargo nextest run --workspace --profile ci` and `cargo test --workspace --doc` |
+| `tidy` | `cargo xtask tidy` and `cargo xtask licenses --check` |
+| `ci-ok` | passes only when every job above passed |
+
+CI has no GPU, so the screenshot tests skip there and prove nothing: for a visible change, run them on your own GPU.
+CI is a second check, not the first one.
+Run the checks above on your own machine before you push, and keep the evidence a pull request carries: a green CI run is not a reproduction, and not a test failing on the base commit and passing with the change.
 
 Tests never touch the network, your git configuration or your home folder: git runs in a hermetic environment on temporary repositories, GitHub is replayed from recorded responses, and app tests use a temporary data folder.
 
