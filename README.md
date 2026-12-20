@@ -6,7 +6,7 @@
 
 A fast, native git and GitHub client for Linux.
 
-![The History screen: the commit graph, a merge commit and its diff](docs/images/history.png)
+![Lycoris browsing the code of a repository, with the file tree and a TypeScript file open](docs/images/hero.webp)
 
 Lycoris covers the daily loop of a developer who works on GitHub, in one keyboard-friendly window: review and stage changes down to single lines, commit, branch, sync, rewrite local history, undo mistakes, and work with pull requests, code review, issues, Actions runs and notifications.
 It is written in Rust with GPUI, a GPU-accelerated UI framework, and the interface never waits for git or the network.
