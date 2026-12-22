@@ -118,6 +118,7 @@ fn a_refused_pull_request_detail_is_remembered_for_the_host() {
     for other in [
         DocumentKind::IssueRows,
         DocumentKind::IssueDetail,
+        DocumentKind::PullRows,
         DocumentKind::ReviewThreads,
     ] {
         assert!(!schemas.reads_basic(SERVER, other), "{other:?}");
@@ -241,10 +242,10 @@ fn an_auth_or_network_error_does_not_fall_back_for_a_pull_request() {
     }
 }
 
-/// A basic document is its full document without the one field older servers lack: nothing
+/// A basic document is its full document without the fields older servers lack: nothing
 /// else may drift apart, or an older server would silently read a different pull request.
 #[test]
-fn each_basic_pull_document_is_the_full_one_without_the_field_older_servers_lack() {
+fn each_basic_pull_document_is_the_full_one_without_the_fields_older_servers_lack() {
     /// The document without its comment lines.
     fn query(name: &str) -> Vec<String> {
         document(name)
@@ -253,15 +254,38 @@ fn each_basic_pull_document_is_the_full_one_without_the_field_older_servers_lack
             .map(str::to_owned)
             .collect()
     }
-    for (name, operation, field) in [
-        ("pull_detail", "PullDetail", "viewerCanAssign"),
-        ("review_threads", "ReviewThreads", "viewerCanUnminimize"),
+    /// `lines` without the selection that starts with the line `field`, up to its closing
+    /// brace when it opens one.
+    fn without(lines: &[String], field: &str) -> Vec<String> {
+        let start = lines
+            .iter()
+            .position(|line| line.trim() == field)
+            .unwrap_or_else(|| panic!("no `{field}`"));
+        let mut depth = 0;
+        let last = lines[start..]
+            .iter()
+            .position(|line| {
+                depth += line.matches('{').count();
+                depth -= line.matches('}').count();
+                depth == 0
+            })
+            .expect("the selection ends");
+        [&lines[..start], &lines[start + last + 1..]].concat()
+    }
+    let detail = [
+        "defaultBranchRef { name }",
+        "viewerCanAssign",
+        "stackEntry { position }",
+        "stack {",
+    ];
+    for (name, operation, fields) in [
+        ("pull_detail", "PullDetail", &detail[..]),
+        ("review_threads", "ReviewThreads", &["viewerCanUnminimize"]),
     ] {
-        let full = query(name);
-        assert!(full.iter().any(|line| line.trim() == field), "{name}");
-        let expected: Vec<String> = full
+        let expected: Vec<String> = fields
+            .iter()
+            .fold(query(name), |lines, field| without(&lines, field))
             .into_iter()
-            .filter(|line| line.trim() != field)
             .map(|line| {
                 line.replace(
                     &format!("query {operation}("),

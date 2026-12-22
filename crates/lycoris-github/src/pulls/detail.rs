@@ -29,9 +29,10 @@
 //! and `updateSubscription` (REST has no per-issue subscription; GitHub requires the
 //! `notifications` scope for it, which the `gh` CLI's token lacks, and refuses with 403).
 //!
-//! Older servers: `PullRequest.viewerCanAssign` exists only from GitHub Enterprise
-//! Server 3.23 on, and an earlier release refuses the whole `PullDetail` document for it. Such
-//! a host is read with `pull_detail_basic.graphql`, the same query without that field, after
+//! Older servers: `PullRequest.viewerCanAssign`, `stack` and `stackEntry` exist only from
+//! GitHub Enterprise Server 3.23 on, and an earlier release refuses the whole `PullDetail`
+//! document for them. Such a host is read with `pull_detail_basic.graphql`, the same query
+//! without those fields (so no pull request there has a stack), after
 //! one refusal remembered for the run ([`Client::graphql_or_basic`](crate::Client), whose
 //! module has the rules). [`PullPermissions::assign`] then follows `viewerCanLabel`: GitHub
 //! gives both to the same people (the triage role and above). The timeline, commits and review
@@ -51,6 +52,7 @@ use crate::merge::{MergeFacts, WireMergePull, WireMergeRepository, merge_facts};
 use crate::older_servers::DocumentKind;
 use crate::pulls::{PullHead, PullState, ReviewDecision};
 use crate::repos::{RepoRef, WireRepoName};
+use crate::stacks::{PullStack, WirePullStack};
 use crate::timeline::{
     Actor, LockReason, PushedCommit, Reaction, Reference, RequestedReviewer, ReviewState,
     TimelineItem, WireCommit, WirePageInfo, WirePullState, WireReactionGroup, WireReviewComments,
@@ -109,6 +111,9 @@ pub struct PullDetail {
     /// changed" is the head against their merge base. Empty in bodies cached before it was
     /// read.
     pub base_oid: String,
+    /// The repository's default branch; `None` from a server without stacks, in bodies cached
+    /// before it was read and for an empty repository.
+    pub default_branch: Option<String>,
     /// Where it comes from; `head.repo` is `None` when the fork was deleted.
     pub head: PullHead,
     /// Whether the head lives in another repository (a fork).
@@ -152,6 +157,9 @@ pub struct PullDetail {
     pub viewer: PullPermissions,
     /// Whether and how it can merge, for the merge box and the merge-status strip.
     pub merge: MergeFacts,
+    /// The stack it belongs to, `None` for one that is in none (and from a server without
+    /// stacks).
+    pub stack: Option<PullStack>,
 }
 
 impl PullDetail {
@@ -556,6 +564,7 @@ fn conversation(body: ConversationBody) -> Result<Conversation, ApiError> {
     Ok(Conversation {
         pull: PullDetail {
             merge,
+            default_branch: repository.default_branch_ref.map(|branch| branch.name),
             ..pull.into()
         },
         timeline,
@@ -573,9 +582,15 @@ struct DetailData {
 #[serde(rename_all = "camelCase")]
 struct DetailRepository {
     pull_request: Option<WireDetail>,
+    default_branch_ref: Option<WireBranchRef>,
     /// The repository's merge settings and the viewer's permission there.
     #[serde(flatten)]
     merge: WireMergeRepository,
+}
+
+#[derive(Deserialize)]
+struct WireBranchRef {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -714,6 +729,10 @@ struct WireDetail {
     /// The merge fields, decoded by `merge.rs`.
     #[serde(flatten)]
     merge: WireMergePull,
+    /// The stack fields, decoded by `stacks.rs`; absent from the basic document and from
+    /// bodies cached before they were read.
+    #[serde(flatten)]
+    stack: WirePullStack,
 }
 
 #[derive(Deserialize)]
@@ -831,6 +850,7 @@ fn reviewers(
 
 impl From<WireDetail> for PullDetail {
     fn from(wire: WireDetail) -> PullDetail {
+        let stack = wire.stack.stack(&wire.base_ref_name);
         PullDetail {
             id: wire.id,
             number: wire.number,
@@ -918,6 +938,8 @@ impl From<WireDetail> for PullDetail {
             // The repository's half comes from outside the pull request: `conversation`
             // builds the facts and sets them.
             merge: MergeFacts::default(),
+            default_branch: None,
+            stack,
         }
     }
 }

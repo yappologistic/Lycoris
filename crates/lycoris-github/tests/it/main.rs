@@ -123,3 +123,6 @@ mod release_writes;
 // The files of a release: upload, download, delete.
 #[cfg(test)]
 mod release_assets;
+// Stacked pull requests.
+#[cfg(test)]
+mod stacks;

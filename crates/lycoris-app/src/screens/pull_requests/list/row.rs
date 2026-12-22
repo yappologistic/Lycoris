@@ -263,6 +263,13 @@ impl RenderOnce for PullRequestRow {
                 )
                 .child(row.comments.to_string())
         });
+        // Quiet, like the rest of the line: the base branch beside it says what it is on.
+        let stack = row.stack.map(|stack| {
+            div()
+                .debug_selector(move || format!("pull-stack-{pull_number}"))
+                .flex_none()
+                .child(format!("Stack {}/{}", stack.position, stack.size))
+        });
         let meta_line = div()
             .flex()
             .items_center()
@@ -289,7 +296,8 @@ impl RenderOnce for PullRequestRow {
             )
             .children(checks)
             .children(review)
-            .children(comments);
+            .children(comments)
+            .children(stack);
 
         let number = row.number;
         let diffstat = row.diffstat.map(|stat| {

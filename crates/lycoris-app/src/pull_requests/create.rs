@@ -21,6 +21,8 @@
 //!   [`DraftStore`](lycoris_state::DraftStore) and comes back when the dialog reopens for that
 //!   branch, also after a restart, in its first frame; prefilled text is not kept. Creating
 //!   the pull request clears it.
+//! - **Stacking** ([`stacking`]): on the branch of another open pull request, the new one goes
+//!   on top of it in a stack unless the user turns that off.
 //! - **Allow edits from maintainers** (on by default, as on GitHub) shows only for a head in
 //!   another repository than the base (a fork's branch): the base's maintainers may push to
 //!   it.
@@ -30,6 +32,7 @@ mod load;
 mod metadata;
 pub(crate) mod prefill;
 mod reviewers;
+mod stacking;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
@@ -167,6 +170,8 @@ pub struct CreatePullRequestDialog {
     draft: bool,
     /// "Allow edits from maintainers", sent for a head in another repository.
     maintainer_edits: bool,
+    /// Whether it goes on top of the pull request its base belongs to.
+    stacking: stacking::Stacking,
     error: Option<FormError>,
     submitting: Option<Task<()>>,
     compare_task: Option<Task<()>>,
@@ -295,6 +300,7 @@ impl CreatePullRequestDialog {
             metadata,
             draft: false,
             maintainer_edits: true,
+            stacking: stacking::Stacking::default(),
             error: None,
             submitting: None,
             compare_task: None,
@@ -489,6 +495,7 @@ impl CreatePullRequestDialog {
         self.base_branch = Some(branch);
         self.base_chosen = true;
         self.error = None;
+        self.look_below(cx);
         self.compare(window, cx);
         cx.notify();
     }
@@ -761,6 +768,7 @@ impl CreatePullRequestDialog {
         let reviewers = self.reviewers.read(cx).logins();
         let labels = self.metadata.read(cx).labels();
         let assignees = self.metadata.read(cx).assignees();
+        let below = self.settle_below(cx);
         let push = self.push_task(cx);
         if self.head.needs_push() && push.is_none() {
             self.error = Some(FormError::Other(
@@ -792,6 +800,7 @@ impl CreatePullRequestDialog {
                     }
                 }
             }
+            let below = below.await;
             let created = client.create_pull(&base_repo, &new).await;
             let pull = match created {
                 Ok(pull) => {
@@ -838,6 +847,11 @@ impl CreatePullRequestDialog {
                     .await
             {
                 refused.push(("assignees", error));
+            }
+            if let Some(below) = below
+                && let Err(error) = stacking::link(&client, &base_repo, below, pull.number).await
+            {
+                refused.push(("its stack", error));
             }
             cx.update_window(window_handle, |_, window, cx| {
                 finish(pull, &refused, repo_id, window, cx);
@@ -927,14 +941,13 @@ fn finish(
     let notice = match refused.first() {
         None => NewNotice::success(created_text(number, &what)),
         Some((first, error)) => {
-            let what_failed = if *first == "reviewers" {
-                "review request"
-            } else {
-                first
+            let what_failed = match *first {
+                "reviewers" => "the review request".to_owned(),
+                "its stack" => "the stack".to_owned(),
+                other => format!("the {other}"),
             };
-            NewNotice::warning(created_text(number, &what)).detail(
-                crate::github_status::failure_note(&format!("the {what_failed}"), error),
-            )
+            NewNotice::warning(created_text(number, &what))
+                .detail(crate::github_status::failure_note(&what_failed, error))
         }
     };
     notices::post(
@@ -1192,6 +1205,7 @@ impl Render for CreatePullRequestDialog {
             Tab::Changes => self.render_changes(cx),
         };
         let bases = self.render_bases(cx);
+        let stacking = self.render_stacking(cx);
         let error = self.render_error(cx);
         let can_submit = self.can_submit(cx);
         let draft = self.draft;
@@ -1206,6 +1220,7 @@ impl Render for CreatePullRequestDialog {
                     .flex_col()
                     .gap_3()
                     .child(bases)
+                    .children(stacking)
                     .child(tabs)
                     .child(div().h(metrics::CREATE_PULL_BODY_HEIGHT).child(body))
                     .child(self.reviewers.clone())

@@ -84,6 +84,7 @@ pub use github::{
     MIN_POLL_INTERVAL, NotificationsScope, ReadHold, ReasonGroup, RepoKey, ThreadKey, arrivals,
     merge_listing, poll_delay, wants_next_page,
 };
+pub use github::{Blocker, StackLink, link_to_stack, stack_numbers};
 pub use github::{
     CACHED_PULLS, DASHBOARD_INTERVAL, DashboardScope, MyPullGroup, PULL_LIST_INTERVAL,
     PULL_SEARCH_INTERVAL, PullList, PullListScope, PullQuery, PullTab, SEARCH_FRESH_FOR, is_unread,

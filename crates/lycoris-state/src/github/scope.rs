@@ -541,6 +541,13 @@ pub trait GitHubScope: Clone + Send + Sync + 'static {
         None
     }
 
+    /// Whether an unchanged probe vouches for all of `value`. `false` for a value that also
+    /// holds things of other resources (the layers of a stack below a pull request): it is
+    /// then read every time, as after a write.
+    fn probe_covers(&self, _value: &Self::Value) -> bool {
+        true
+    }
+
     /// Fetches the value with `client` (the background clone for polls).
     fn fetch(
         &self,
@@ -1180,6 +1187,10 @@ impl<S: GitHubScope> ScopeSync<S> {
         // the screen blank at every poll (an evicted or unreadable cache row keeps its sync
         // state).
         let has_value = self.server.is_some();
+        let covered = self
+            .server
+            .as_ref()
+            .is_none_or(|value| self.scope.probe_covers(value));
         let cache = self.context.cache.clone();
         let key = self.sync_key.clone();
         let stored = cx.background_spawn(async move { cache.sync_state(&key) });
@@ -1191,14 +1202,15 @@ impl<S: GitHubScope> ScopeSync<S> {
                 Ok(Some(_)) | Err(_) if has_value => validators,
                 _ => Validators::default(),
             };
-            // After a write the probe cannot vouch for the value: without its ETag it goes out
-            // beside the fetch, which reads the value as written.
-            let validators = match asked {
-                Asked::AfterWrite => Validators {
+            // After a write the probe cannot vouch for the value, nor for one it does not
+            // cover: without its ETag it goes out beside the fetch, which reads the value anew.
+            let validators = if asked == Asked::AfterWrite || !covered {
+                Validators {
                     probe_etag: None,
                     ..validators
-                },
-                Asked::User | Asked::Background => validators,
+                }
+            } else {
+                validators
             };
             // Requests and decoding run on the background executor; partial values come back
             // here, latest first, while the fetch runs. Dropping this task (a newer

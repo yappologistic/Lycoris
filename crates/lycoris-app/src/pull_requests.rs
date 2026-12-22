@@ -20,6 +20,7 @@ mod indicator;
 mod list;
 mod pages;
 pub(crate) mod resolve;
+pub(crate) mod stack;
 pub(crate) mod urls;
 /// The pull request dashboard, the Inbox's "Pull requests" segment; declared here so
 /// its files stay under `dashboard/`.
@@ -35,8 +36,9 @@ use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 use lycoris_state::RepositoryModel;
 
 pub use actions::{
-    Back, ChangeBase, Close, Comment, CopyLink, Create, EditTitle, OpenOnGitHub, OpenPullRequest,
-    Preview, Reopen, ResolveConflicts, ShowChecks, ShowCommits, ShowConversation,
+    Back, ChangeBase, Close, Comment, CopyLink, Create, EditTitle, LinkToStack, OpenOnGitHub,
+    OpenPullRequest, Preview, Reopen, ResolveConflicts, ShowChecks, ShowCommits, ShowConversation,
+    StackDown, StackUp, Unstack,
 };
 pub use collaborators::collaborators;
 pub(crate) use create::remote_branches;
@@ -209,6 +211,30 @@ pub(crate) fn init(cx: &mut App) {
         )
         .synonyms(&["merge base", "fix conflicts", "resolve conflicts"])
         .available(Availability::InFocus),
+        Command::new(
+            StackUp,
+            "Pull request above in the stack",
+            Category::PullRequests,
+        )
+        .synonyms(&["stack up", "next in stack", "upstack"])
+        .available(Availability::InFocus),
+        Command::new(
+            StackDown,
+            "Pull request below in the stack",
+            Category::PullRequests,
+        )
+        .synonyms(&["stack down", "previous in stack", "downstack"])
+        .available(Availability::InFocus),
+        Command::new(
+            LinkToStack,
+            "Stack on the pull request below",
+            Category::PullRequests,
+        )
+        .synonyms(&["add to stack", "create stack", "stacked pull requests"])
+        .available(Availability::InFocus),
+        Command::new(Unstack, "Dissolve stack…", Category::PullRequests)
+            .synonyms(&["unstack", "remove stack"])
+            .available(Availability::InFocus),
         Command::new(CopyLink, "Copy pull request link", Category::PullRequests)
             .synonyms(&["url", "share", "copy pr link"])
             .available(Availability::InFocus),

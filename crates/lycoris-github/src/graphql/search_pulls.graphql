@@ -26,6 +26,7 @@ fragment PullRowFields on PullRequest {
   additions
   deletions
   changedFiles
+  stackEntry { position stack { size } }
   labels(first: 10, orderBy: { field: NAME, direction: ASC }) { totalCount nodes { name color } }
   reviewRequests(first: 10) {
     nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 64) } ... on Team { slug } } }

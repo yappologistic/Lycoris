@@ -164,6 +164,7 @@ mod tests {
                 counts: CheckCounts::default(),
             }),
             diffstat: None,
+            stack: None,
         }
     }
 

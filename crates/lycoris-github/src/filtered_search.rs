@@ -134,6 +134,17 @@ impl GraphQlOperation for FilteredPulls {
     type Data = Data;
 }
 
+/// [`FilteredPulls`] for a server whose schema refuses it.
+struct FilteredPullsBasic;
+
+impl GraphQlOperation for FilteredPullsBasic {
+    const NAME: &'static str = "FilteredPullRequestsBasic";
+    const DOCUMENT: &'static str = include_str!("graphql/filtered_pulls_basic.graphql");
+    const KIND: OperationKind = OperationKind::Query;
+    type Variables = PullVariables;
+    type Data = Data;
+}
+
 impl GraphQlOperation for FilteredIssues {
     const NAME: &'static str = "FilteredIssues";
     const DOCUMENT: &'static str = include_str!("graphql/filtered_issues.graphql");
@@ -159,12 +170,15 @@ impl Client {
         &self,
         queries: &FilteredQueries,
     ) -> Result<(PullPage, StateCounts), ApiError> {
-        let mut data = self
-            .graphql::<FilteredPulls>(&PullVariables {
-                search: queries.rows.clone(),
-                open: queries.open.clone(),
-                closed: queries.closed.clone(),
-            })
+        let (mut data, _) = self
+            .graphql_or_basic::<FilteredPulls, FilteredPullsBasic>(
+                DocumentKind::PullRows,
+                &PullVariables {
+                    search: queries.rows.clone(),
+                    open: queries.open.clone(),
+                    closed: queries.closed.clone(),
+                },
+            )
             .await?;
         let counts = data.counts();
         let mut rows = Vec::new();

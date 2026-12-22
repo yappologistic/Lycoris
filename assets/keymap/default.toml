@@ -954,6 +954,17 @@ keys = "alt-3"
 action = "pull_requests::ShowChecks"
 context = "PullRequestDetail"
 
+# Up and down a stack of pull requests.
+[[binding]]
+keys = "alt-shift-up"
+action = "pull_requests::StackUp"
+context = "PullRequestDetail"
+
+[[binding]]
+keys = "alt-shift-down"
+action = "pull_requests::StackDown"
+context = "PullRequestDetail"
+
 # Find in the conversation (the Files tab's diff keeps its own Ctrl+F, in `Diff`).
 [[binding]]
 keys = "ctrl-f"

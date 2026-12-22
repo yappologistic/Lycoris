@@ -31,6 +31,17 @@ actions!(
         /// Checks out the pull request the detail shows, merges its base in and opens the
         /// conflicts; offered while GitHub says it conflicts.
         ResolveConflicts,
+        /// Opens the pull request above the one the detail shows in its stack
+        /// (Alt+Shift+Up).
+        StackUp,
+        /// Opens the pull request below the one the detail shows in its stack
+        /// (Alt+Shift+Down).
+        StackDown,
+        /// Puts the pull request the detail shows on the stack of the open one whose branch it
+        /// is based on.
+        LinkToStack,
+        /// Takes the stack of the pull request the detail shows apart, after a confirmation.
+        Unstack,
         /// Copies the link of the pull request the detail shows, or the one selected in the
         /// list.
         CopyLink,

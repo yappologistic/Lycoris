@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::graphql::{GraphQlOperation, OperationKind};
+use crate::older_servers::DocumentKind;
 use crate::pulls_list::{Connection, PullPage};
 use crate::repos::RepoRef;
 use crate::{ApiError, Client};
@@ -157,6 +158,18 @@ impl GraphQlOperation for SearchPulls {
     type Data = SearchData;
 }
 
+/// `SearchPullRequestsBasic` (`graphql/search_pulls_basic.graphql`): [`SearchPulls`] for a
+/// server whose schema refuses it.
+struct SearchPullsBasic;
+
+impl GraphQlOperation for SearchPullsBasic {
+    const NAME: &'static str = "SearchPullRequestsBasic";
+    const DOCUMENT: &'static str = include_str!("graphql/search_pulls_basic.graphql");
+    const KIND: OperationKind = OperationKind::Query;
+    type Variables = SearchVariables;
+    type Data = SearchData;
+}
+
 impl Client {
     /// One page (50) of the pull requests matching `search`, starting after `cursor` (the
     /// previous page's [`PullPage::next`]). Issues a query without `is:pr` would match are
@@ -171,7 +184,9 @@ impl Client {
             search: search.query(),
             after: cursor.map(str::to_owned),
         };
-        let data = self.graphql::<SearchPulls>(&variables).await?;
+        let (data, _) = self
+            .graphql_or_basic::<SearchPulls, SearchPullsBasic>(DocumentKind::PullRows, &variables)
+            .await?;
         data.search.into_page(SearchPulls::NAME)
     }
 }

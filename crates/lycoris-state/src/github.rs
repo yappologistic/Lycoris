@@ -27,6 +27,7 @@ mod pull_list;
 mod review;
 mod runs;
 mod scope;
+mod stack;
 mod task_toggle;
 mod warm;
 mod writes;
@@ -88,6 +89,7 @@ pub use scope::{
     ActivityEvent, Capabilities, FAILED_MAX_RETRY, FetchContext, GitHubContext, GitHubScope,
     Partial, ProbeRequest, ScopeAnswer, ScopeEvent, ScopeProblem, ScopeSync, WindowActivity,
 };
+pub use stack::{Blocker, StackLink, link_to_stack, numbers as stack_numbers};
 pub use task_toggle::{TaskToggle, current_toggle};
 pub use warm::{WARM_SCOPES, warm_list_scopes, warm_scope};
 pub use writes::{

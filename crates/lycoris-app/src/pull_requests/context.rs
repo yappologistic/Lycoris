@@ -6,10 +6,10 @@
 //! thread.
 
 use bstr::ByteSlice as _;
-use gpui::App;
+use gpui::{App, Entity};
 use lycoris_git::{BranchKind, Oid, Remote, RemoteRepo, UpstreamState, parse_remote_url};
 use lycoris_github::RepoRef;
-use lycoris_state::{BranchTarget, RepoSnapshot, github_remote};
+use lycoris_state::{BranchTarget, RepoSnapshot, RepositoryModel, github_remote};
 
 use crate::AppState;
 use crate::sync::verb::{current_branch, default_remote, name_on_remote, remote_of};
@@ -60,6 +60,19 @@ pub(crate) fn github_repo(snapshot: &RepoSnapshot) -> Option<GitHubRepo> {
         repo: RepoRef::new(hosted.owner, hosted.name),
         remote: remote.name.to_str_lossy().into_owned(),
     })
+}
+
+/// The active repository and its GitHub remote, when they are `repo`.
+pub(crate) fn clone_of(
+    repo: &RemoteRepo,
+    cx: &App,
+) -> Option<(Entity<RepositoryModel>, GitHubRepo)> {
+    let model = AppState::global(cx).workspace.read(cx).active(cx)?.clone();
+    let github = github_repo(model.read(cx).snapshot()?)?;
+    let same = github.host.eq_ignore_ascii_case(&repo.host)
+        && github.repo.owner.eq_ignore_ascii_case(&repo.owner)
+        && github.repo.name.eq_ignore_ascii_case(&repo.name);
+    same.then_some((model, github))
 }
 
 /// The current branch, as a pull request sees it.
