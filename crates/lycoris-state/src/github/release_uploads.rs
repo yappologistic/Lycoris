@@ -664,7 +664,7 @@ impl ReleaseUploads {
 
     /// Stops every file that is not uploaded yet. A write already on its way is not taken
     /// back, so a job whose publishing was sent finishes; before that, a cancel in the task
-    /// centre keeps the draft ([`ReleaseUploads::advance`]).
+    /// centre keeps the draft (`ReleaseUploads::advance`).
     pub fn cancel(&mut self, id: ReleaseJobId, cx: &mut Context<'_, Self>) {
         let Some(job) = self.job_mut(id) else {
             return;
