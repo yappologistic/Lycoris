@@ -1,7 +1,8 @@
 # A pull request's header, description, sidebar and merge box, without its timeline
 # (PullTimeline pages it). Fields per docs.github.com/en/graphql/reference/objects#pullrequest
 # and #repository (merge fields read 2026-12-05). `headDeployments` is the last commit's newest
-# 20 deployments (Commit.deployments), enough for the latest per environment.
+# 20 deployments (Commit.deployments), enough for the latest per environment. `stack` is the
+# whole stack of a stacked pull request, for its map and what merging it lands.
 query PullDetail($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost remaining resetAt }
   repository(owner: $owner, name: $name) {
@@ -100,6 +101,32 @@ query PullDetail($owner: String!, $name: String!, $number: Int!) {
       mergeBody: viewerMergeBodyText(mergeType: MERGE)
       squashHeadline: viewerMergeHeadlineText(mergeType: SQUASH)
       squashBody: viewerMergeBodyText(mergeType: SQUASH)
+      stackEntry { position }
+      stack {
+        number
+        size
+        baseRefName
+        entries(first: 100) {
+          nodes {
+            position
+            pullRequest {
+              number
+              title
+              state
+              isDraft
+              headRefName
+              headRefOid
+              baseRefName
+              reviewDecision
+              mergeable
+              mergeStateStatus
+              isInMergeQueue
+              isMergeQueueEnabled
+              statusCheckRollup { state }
+            }
+          }
+        }
+      }
       headDeployments: commits(last: 1) {
         nodes {
           commit {

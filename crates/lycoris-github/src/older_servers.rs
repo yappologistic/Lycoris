@@ -13,7 +13,8 @@
 //! |---|---|---|
 //! | issue detail | 3.22 | issue fields (3.21, 3.22), dependencies (3.19), issue type events (3.18) |
 //! | issue timeline pages | 3.19 | the dependency and issue type events |
-//! | pull request detail | 3.23 | `PullRequest.viewerCanAssign` |
+//! | pull request detail | 3.23 | `PullRequest.viewerCanAssign`, `stack` and `stackEntry` |
+//! | pull request rows (list, search, filtered list) | 3.23 | `PullRequest.stackEntry` |
 //! | review threads | 3.19 | `PullRequestReviewComment.viewerCanUnminimize` |
 //!
 //! Each of them has a second, basic document (`graphql/*_basic.graphql`): the same query
@@ -65,6 +66,9 @@ pub enum DocumentKind {
     IssueRows,
     /// An issue's detail and its later timeline pages.
     IssueDetail,
+    /// The pull request documents built on the `PullRowFields` fragment: list, search and
+    /// filtered list.
+    PullRows,
     /// A pull request's detail (header, sidebar and merge box).
     PullDetail,
     /// A pull request's review threads.

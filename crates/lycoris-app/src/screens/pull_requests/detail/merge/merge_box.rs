@@ -11,6 +11,10 @@
 //!   them under the old confirmation. A merge GitHub runs in the background is followed by a
 //!   [`MergeJob`] while the box is shown. A base branch with a merge queue gets "Merge when
 //!   ready" instead, which queues it.
+//! - A **stacked** pull request lands with the open ones below it, so its confirmation names
+//!   them instead of asking for a message (GitHub writes each one's own), and reads the stack
+//!   again first: Confirm waits for that answer, and a layer that changed meanwhile closes the
+//!   confirmation as a push does ([`STACK_MOVED`]).
 //! - **Auto-merge** on (with a method and message) while requirements are pending, and off.
 //! - **Merge without waiting** past the requirements, for admins (`bypass_rules`).
 //! - **Update branch** (merge commit, or rebase when GitHub can) when the base requires an
@@ -21,7 +25,8 @@
 //!   (`revertPullRequest`), and that pull request opens here.
 //! - **Resolve conflicts** when the branch conflicts with its base: checked out and merged
 //!   here, into the conflict editor ([`crate::pull_requests::resolve`]), then **Push to pull
-//!   request** once the merge is concluded.
+//!   request** once the merge is concluded. Not in a stack with other open layers: GitHub lands
+//!   only branches that contain each other in a line, so those are rebased (`stack.rs`).
 //!
 //! Opening a confirmation asks the timeline to bring the box into view
 //! ([`RevealMergeBox`]) once it has been laid out with the confirmation, so on a short window
@@ -42,11 +47,11 @@ use gpui::{
 use lycoris_git::RemoteRepo;
 use lycoris_github::{
     MergeAction, MergeAsync, MergeFacts, MergeMessage, MergeMethod, MergeProgress, MergeRequest,
-    PullDetail,
+    PullDetail, PullStack,
 };
 use lycoris_state::{
     MergeJob, MergeJobEvent, MergeLine, MergeRoute, MergeStatus, PullChange, PullDetailScope,
-    ScopeSync, WriteError, method_label, submit_pull_change,
+    ScopeSync, WriteError, method_label, stack_numbers, submit_pull_change,
 };
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{Button, CheckState, Checkbox, Icon, Select, StyledExt as _, TextArea, TextInput};
@@ -62,6 +67,15 @@ use crate::screens::pull_requests::detail::{changes, viewer_account};
 /// and merging needs a new confirmation of the new head.
 const HEAD_MOVED: &str =
     "This changed on GitHub: new commits were pushed. Review them, then confirm again.";
+
+/// Under the buttons when what a stacked pull request lands with changed while the
+/// confirmation was open.
+const STACK_MOVED: &str =
+    "The stack changed on GitHub. Look at what lands now, then confirm again.";
+
+/// Under a stacked confirmation when the stack could not be read again.
+const STACK_UNREAD: &str =
+    "The stack couldn't be read again, so what would land isn't certain. Try again later.";
 
 /// The revert confirmation's body: what GitHub makes, and that nothing changes until the new
 /// pull request is merged.
@@ -94,6 +108,52 @@ enum Phase {
     Sending(Intent),
 }
 
+/// Putting the pull request on a stack: until it was read again, merging may land more than
+/// the value shown says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Join {
+    /// Not since the value shown was read.
+    None,
+    /// On its way to GitHub.
+    Sent,
+    /// Answered; the value shown may be from before.
+    Unread,
+}
+
+/// The pull requests below in the stack that land with this one, bottom first, each with its
+/// head commit, and the branch they land on; empty outside a stack.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Group {
+    below: Vec<(u64, String)>,
+    base: String,
+}
+
+impl Group {
+    fn of(pull: &PullDetail) -> Group {
+        pull.stack
+            .as_ref()
+            .map_or_else(Group::default, |stack| Group {
+                below: stack
+                    .landing()
+                    .map(|layer| (layer.number, layer.head_sha.clone()))
+                    .collect(),
+                base: stack.base.clone(),
+            })
+    }
+
+    /// What merging `number` does to it and the group below.
+    fn words(&self, number: u64, queued: bool) -> String {
+        let mut pulls: Vec<u64> = self.below.iter().map(|(number, _)| *number).collect();
+        pulls.push(number);
+        let (pulls, base) = (stack_numbers(&pulls), &self.base);
+        if queued {
+            format!("{pulls} go into the merge queue of {base} together.")
+        } else {
+            format!("{pulls} land together on {base}, the lowest first.")
+        }
+    }
+}
+
 /// Asks the timeline to bring the box into view: its bounds in the frame that first drew a
 /// confirmation, in window coordinates.
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +173,11 @@ pub(crate) struct MergeBox {
     /// The head of that value. While the confirmation is open it is the head the viewer
     /// confirms: a value with another head closes the confirmation ([`HEAD_MOVED`]).
     head_sha: String,
+    /// What lands with that value. Confirmed like the head: a value with another group closes
+    /// the confirmation ([`STACK_MOVED`]).
+    group: Group,
+    /// Whether the pull request was just put on a stack from here.
+    join: Join,
     /// The method the merge button uses.
     method: Option<MergeMethod>,
     phase: Phase,
@@ -135,6 +200,8 @@ pub(crate) struct MergeBox {
     conflicts: Option<ConflictedPull>,
     /// Redraws the button as a resolution goes on.
     _resolutions: Option<Subscription>,
+    /// Redraws a stacked confirmation once the stack is read again.
+    _reads: Subscription,
     /// A confirmation was opened and the box waits to be laid out with it before
     /// [`RevealMergeBox`] goes out. Shared with the element that measures the box.
     reveal: Rc<Cell<bool>>,
@@ -160,13 +227,23 @@ impl MergeBox {
     ) -> MergeBox {
         // The tick of the last merge sent in this GitHub repository (`crate::ui_state`).
         let delete_after = crate::ui_state::merge_deletes_branch(&repo, cx);
+        let reads = cx.observe(&sync, |this, _, cx| {
+            if matches!(this.phase, Phase::Confirm(_))
+                && (this.is_group() || this.join != Join::None)
+            {
+                cx.notify();
+            }
+        });
         MergeBox {
             repo,
             number,
             sync,
+            _reads: reads,
             status: None,
             facts: MergeFacts::default(),
             head_sha: String::new(),
+            group: Group::default(),
+            join: Join::None,
             method: None,
             phase: Phase::Idle,
             title: cx.new(|cx| TextInput::new(window, cx)),
@@ -195,6 +272,7 @@ impl MergeBox {
         status: MergeStatus,
         cx: &mut Context<'_, Self>,
     ) {
+        let group = Group::of(pull);
         let offer = &status.offer;
         if self
             .method
@@ -210,13 +288,25 @@ impl MergeBox {
             if pull.head.sha != self.head_sha {
                 self.phase = Phase::Idle;
                 self.error = Some(HEAD_MOVED.into());
+            } else if group != self.group {
+                self.phase = Phase::Idle;
+                self.error = Some(STACK_MOVED.into());
             } else if !available(intent, &status) {
                 self.phase = Phase::Idle;
             }
         }
         self.facts = pull.merge.clone();
         self.head_sha.clone_from(&pull.head.sha);
-        self.conflicts = ConflictedPull::of(&self.repo, pull, changes::summary(pull));
+        self.group = group;
+        if self.is_read(cx) {
+            self.join = Join::None;
+        }
+        self.conflicts = pull
+            .stack
+            .as_ref()
+            .is_none_or(PullStack::is_last_open)
+            .then(|| ConflictedPull::of(&self.repo, pull, changes::summary(pull)))
+            .flatten();
         self.status = Some(status);
         cx.notify();
     }
@@ -240,6 +330,41 @@ impl MergeBox {
         self.error.as_ref()
     }
 
+    /// Whether others in the stack land with the pull request.
+    fn is_group(&self) -> bool {
+        !self.group.below.is_empty()
+    }
+
+    /// Whether what a stacked confirmation names was read since it opened: the head sent with
+    /// the merge covers this pull request only, not the ones below it. The same goes for one
+    /// that was just put on a stack.
+    fn is_group_read(&self, cx: &App) -> bool {
+        !(self.is_group() || self.join != Join::None) || self.is_read(cx)
+    }
+
+    /// Whether the value shown is GitHub's answer to the last read.
+    fn is_read(&self, cx: &App) -> bool {
+        let sync = self.sync.read(cx);
+        !(self.join == Join::Sent
+            || sync.is_fetching()
+            || sync.is_retrying_quietly()
+            || sync.problem().is_some())
+    }
+
+    /// The pull request is being put on a stack: nothing merges until that has ended and the
+    /// pull request was read again.
+    pub(crate) fn joining_stack(&mut self, cx: &mut Context<'_, Self>) {
+        self.join = Join::Sent;
+        cx.notify();
+    }
+
+    /// GitHub answered; `changed` when the pull request may be on a stack now, and the caller
+    /// has asked for it again.
+    pub(crate) fn joined_stack(&mut self, changed: bool, cx: &mut Context<'_, Self>) {
+        self.join = if changed { Join::Unread } else { Join::None };
+        cx.notify();
+    }
+
     /// Picks the merge button's method.
     fn choose_method(&mut self, method: MergeMethod, cx: &mut Context<'_, Self>) {
         self.method = Some(method);
@@ -261,6 +386,9 @@ impl MergeBox {
         self.phase = Phase::Confirm(intent);
         self.reveal.set(true);
         self.fill_message(cx);
+        if self.is_group() {
+            self.sync.update(cx, ScopeSync::refresh_after_write);
+        }
         if self.edits_message(intent) {
             self.title.focus_handle(cx).focus(window, cx);
         }
@@ -277,12 +405,14 @@ impl MergeBox {
     }
 
     /// Whether the confirmation for `intent` shows a title and message: a direct merge or an
-    /// auto-merge whose method has one (a rebase has none; the queue writes its own).
+    /// auto-merge whose method has one (a rebase has none; the queue writes its own, and so
+    /// does GitHub for each pull request of a stack).
     fn edits_message(&self, intent: Intent) -> bool {
         let queued = intent == Intent::Merge
             && self.status.as_ref().and_then(|status| status.offer.route)
                 == Some(MergeRoute::Queue);
         !queued
+            && !self.is_group()
             && self
                 .method
                 .is_some_and(|method| method != MergeMethod::Rebase)
@@ -290,7 +420,8 @@ impl MergeBox {
 
     /// Whether the confirmation for `intent` offers "Delete the branch after merging": a
     /// merge that lands now (not auto-merge, not the queue), in a repository that keeps
-    /// merged branches, of a head branch the viewer may delete. Sending honours the tick only
+    /// merged branches, of a head branch the viewer may delete and no open pull request of the
+    /// stack targets. Sending honours the tick only
     /// where this holds.
     fn offers_delete_after(&self, intent: Intent) -> bool {
         let Some(status) = &self.status else {
@@ -299,6 +430,7 @@ impl MergeBox {
         intent != Intent::AutoMerge
             && status.offer.route != Some(MergeRoute::Queue)
             && !status.offer.deletes_branch_on_merge
+            && !status.offer.branch_in_use
             && self.facts.viewer.delete_head_ref
     }
 
@@ -327,7 +459,7 @@ impl MergeBox {
         let Phase::Confirm(intent) = self.phase else {
             return;
         };
-        let Some(method) = self.method else {
+        let Some(method) = self.method.filter(|_| self.is_group_read(cx)) else {
             return;
         };
         let Some((account, actor)) = viewer_account(&self.repo, cx) else {
@@ -886,10 +1018,34 @@ impl MergeBox {
         let cancel = entity.clone();
         let toggle = entity;
         let deletes = self.offers_delete_after(intent);
+        let read = self.is_group_read(cx);
+        let unread = !read && self.sync.read(cx).problem().is_some();
+        let queued = intent == Intent::Merge && status.offer.route == Some(MergeRoute::Queue);
         div()
             .flex()
             .flex_col()
             .gap_2()
+            .when(self.is_group(), |form| {
+                form.child(
+                    div()
+                        .debug_selector(|| "pull-merge-group".into())
+                        .type_style(typography.sm())
+                        .text_color(colors.text_primary)
+                        .child(self.group.words(self.number, queued)),
+                )
+                .when(!queued && method != MergeMethod::Rebase, |form| {
+                    form.child(label("GitHub writes the commit message of each one."))
+                })
+            })
+            .when(unread, |form| {
+                form.child(
+                    div()
+                        .debug_selector(|| "pull-merge-group-unread".into())
+                        .type_style(typography.sm())
+                        .text_color(colors.danger)
+                        .child(STACK_UNREAD),
+                )
+            })
             .when(self.edits_message(intent), |form| {
                 form.child(label("Commit title"))
                     .child(
@@ -937,6 +1093,8 @@ impl MergeBox {
                         Button::new("pull-merge-confirm", confirm_label)
                             .primary()
                             .when(intent == Intent::Bypass, Button::danger)
+                            .loading(!read && !unread)
+                            .disabled(!read)
                             .on_click(move |_, _, cx| {
                                 send.update(cx, MergeBox::send).ok();
                             }),

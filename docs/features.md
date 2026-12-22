@@ -239,6 +239,14 @@ A local branch that has diverged from the pull request is checked out but not me
 When the repository is not in Lycoris, the conflicts open on GitHub and you can clone it.
 On a merged pull request, "Revert" asks first, then opens GitHub's revert pull request and shows it.
 
+**Stacked pull requests** are pull requests that build on each other, on github.com and on servers that have them.
+A list row says "Stack 2/3", and the pull request shows every layer with its state above the merge box; `Alt+Shift+Up` and `Alt+Shift+Down` open the one above or below.
+GitHub merges a stacked pull request together with every open one below it: the merge box names them, and names the one that blocks the others.
+Auto-merge is offered only for one with no open pull request below it.
+A new pull request whose base is the branch of another open one goes on top of it unless you turn that off, and an existing one can be stacked the same way from its page.
+"Dissolve stack…" takes a stack apart; its pull requests stay open.
+When a branch of the stack lacks commits of the one below, Lycoris says so and opens the rebase dialog from the top branch; it never pushes the result by itself.
+
 **Conversations** have find (`Ctrl+F`), saved replies (`Ctrl+.`) and each comment's edit history.
 Unsent comments survive a restart.
 A line comment refused by GitHub comes back under its lines with its text and the reason.

@@ -741,8 +741,8 @@ fn a_refusal_for_an_enum_value_the_server_lacks_falls_back_too() {
 /// GitHub published for 3.17 (`tests/fixtures/issues_ghes_3_17_schema.graphql`, verbatim
 /// from `src/graphql/data/ghes-3.17/schema.docs-enterprise.graphql` at commit `3b0973dc` of
 /// github.com/github/docs, the last before that release was retired; read 2026-12-13): every
-/// basic document and every full row document validates, and the full issue detail and
-/// timeline, pull request detail and review threads do not, which is why the fallback exists.
+/// basic document and every full issue row document validates, and the full issue detail and
+/// timeline, pull request rows and detail and review threads do not, which is why the fallback exists.
 /// A field that server lacks, added to a basic document, fails here.
 #[test]
 fn the_basic_documents_validate_against_the_oldest_server_they_are_for() {
@@ -770,11 +770,18 @@ fn the_basic_documents_validate_against_the_oldest_server_they_are_for() {
         "pull_detail_basic",
         "review_threads_basic",
         "pull_timeline",
+        "pull_list_basic",
+        "search_pulls_basic",
+        "filtered_pulls_basic",
     ] {
         assert_eq!(refusal(accepted), None, "{accepted} on 3.17");
     }
     for (refused, missing) in [
         ("pull_detail", "viewerCanAssign"),
+        ("pull_detail", "stackEntry"),
+        ("pull_list", "stackEntry"),
+        ("search_pulls", "stackEntry"),
+        ("filtered_pulls", "stackEntry"),
         ("review_threads", "viewerCanUnminimize"),
     ] {
         let errors = refusal(refused).unwrap_or_else(|| panic!("3.17 refuses {refused}"));

@@ -2,7 +2,8 @@
 //! review", "Check out", Copy link and Open on GitHub at the right; then the state pill,
 //! "author wants to merge N commits into base from head" with branch chips, what it changes
 //! ("12 files +46 −15" and the diffstat bar, as History's commit detail shows a commit) and
-//! the checks summary. While the pull request is open and the viewer may edit it, the base
+//! the checks summary; a stacked pull request also says its place in the stack, with a step
+//! down and up (`stack.rs`). While the pull request is open and the viewer may edit it, the base
 //! chip is a button that opens the base branch picker below it. Offline, "Check out"
 //! is disabled with "Offline" beside it and the reason in its tooltip.
 
@@ -27,7 +28,7 @@ use lycoris_ui::{
 use super::{DetailEvent, PullRequestDetail, Tab, changes};
 use crate::inline_text::TitleText;
 use crate::pull_requests::checkout::{checkout, checkout_in_worktree};
-use crate::pull_requests::context::{GitHubRepo, github_repo};
+use crate::pull_requests::context::{GitHubRepo, clone_of};
 use crate::{AppState, conversation};
 
 /// Beside a disabled "Check out" while GitHub cannot be reached.
@@ -171,12 +172,7 @@ impl PullRequestDetail {
     /// The active repository and its GitHub remote when they are this pull request's
     /// repository: then "Check out" works.
     pub(super) fn local_clone(&self, cx: &App) -> Option<(Entity<RepositoryModel>, GitHubRepo)> {
-        let model = AppState::global(cx).workspace.read(cx).active(cx)?.clone();
-        let github = github_repo(model.read(cx).snapshot()?)?;
-        let same = github.host.eq_ignore_ascii_case(&self.repo.host)
-            && github.repo.owner.eq_ignore_ascii_case(&self.repo.owner)
-            && github.repo.name.eq_ignore_ascii_case(&self.repo.name);
-        same.then_some((model, github))
+        clone_of(&self.repo, cx)
     }
 
     fn check_out(&mut self, cx: &mut Context<'_, Self>) {
@@ -604,6 +600,11 @@ impl PullRequestDetail {
                                         }),
                                 )
                             }),
+                    )
+                    .children(
+                        pull.stack
+                            .as_ref()
+                            .map(|stack| Self::render_stack_step(stack, cx)),
                     )
                     .child(
                         byline_unit("pull-detail-diffstat").child(

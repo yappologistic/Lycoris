@@ -101,6 +101,10 @@ mod pull_request_detail;
 // `repositories`, marked as test code like `screens`.
 #[cfg(test)]
 mod pull_merge;
+// Uses the fixtures and helpers of `pull_merge`, `pull_request_list` and `pull_requests`, marked
+// as test code like `screens`.
+#[cfg(test)]
+mod pull_stacks;
 // "Resolve conflicts" in the merge box: from GitHub's word to a merge in the clone, against git.
 #[cfg(test)]
 mod resolve_pull_conflicts;

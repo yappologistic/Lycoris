@@ -94,6 +94,7 @@ mod review_threads;
 mod schedule;
 mod search;
 mod secret;
+mod stacks;
 mod templates;
 mod timeline;
 mod transport;
@@ -163,6 +164,7 @@ pub use schedule::{
 };
 pub use search::{DashboardSection, PullSearch};
 pub use secret::Secret;
+pub use stacks::{PullStack, RowStack, StackLayer, StackLookup, StackRecord};
 pub use templates::{License, LicenseSummary};
 pub use timeline::DeploymentState;
 pub use timeline::{

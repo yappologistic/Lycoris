@@ -31,6 +31,7 @@ mod commits;
 pub mod files;
 mod header;
 mod merge;
+mod stack;
 
 use std::sync::Arc;
 
@@ -46,7 +47,8 @@ use lycoris_github::{Actor, BodyOf, Conversation, PullRow, PullStateChange};
 use lycoris_state::{
     Draft, DraftItem, DraftKey, DraftSlot, GitHubDraftKey, GitHubScope, MergeStatus, PendingReview,
     PendingReviewEvent, PullChange, PullConversation, PullDetailScope, RECHECK_DELAYS, ScopeEvent,
-    ScopeProblem, ScopeSync, TaskToggle, base_refusal, submit_pull_change, toggle_pull_task,
+    ScopeProblem, ScopeSync, SyncEvent, TaskToggle, base_refusal, submit_pull_change,
+    toggle_pull_task,
 };
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{StyledExt as _, Tabs, TextInput};
@@ -69,6 +71,7 @@ use crate::review::{NextThread, PreviousThread, PullHead, ReviewThreads, reply_c
 
 use commits::CommitsTab;
 use merge::{MergeBox, PullFooter, RevealMergeBox};
+use stack::{StackEvent, StackMap};
 
 /// What the detail asks its screen to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,6 +164,8 @@ pub struct PullRequestDetail {
     /// The merge box at the end of the conversation, in the timeline's footer above the
     /// composer.
     merge_box: Entity<MergeBox>,
+    /// The stack it belongs to, over the merge box.
+    stack_map: Entity<StackMap>,
     /// While GitHub is still computing whether the pull request can merge: the next read
     /// ([`RECHECK_DELAYS`]), and how many were made.
     recheck: Recheck,
@@ -234,7 +239,9 @@ impl PullRequestDetail {
             files.set_pending_review(pending.clone(), window, cx);
         });
         let merge_box = cx.new(|cx| MergeBox::new(repo.clone(), number, sync.clone(), window, cx));
-        let footer = cx.new(|_| PullFooter::new(merge_box.clone(), composer.clone()));
+        let stack_map = cx.new(|_| StackMap::new(repo.clone(), number));
+        let footer =
+            cx.new(|_| PullFooter::new(stack_map.clone(), merge_box.clone(), composer.clone()));
         timeline.update(cx, |timeline, cx| {
             timeline.set_footer(Some(footer.into()), cx);
             // The footer holds the merge box too: Quote reply writes into the composer.
@@ -243,6 +250,28 @@ impl PullRequestDetail {
         let threads = Self::review_threads(&repo, number, &timeline, &pending, window, cx);
         let subscriptions = vec![
             cx.subscribe_in(&sync, window, Self::on_scope_event),
+            cx.subscribe_in(
+                &stack_map,
+                window,
+                |this, _, event, window, cx| match *event {
+                    StackEvent::Linking => this.merge_box.update(cx, MergeBox::joining_stack),
+                    StackEvent::Linked { changed } => {
+                        // The answer is on GitHub, not in the value shown.
+                        if changed {
+                            this.sync.update(cx, ScopeSync::refresh_after_write);
+                        }
+                        this.merge_box
+                            .update(cx, |merge_box, cx| merge_box.joined_stack(changed, cx));
+                    }
+                    StackEvent::Dissolve => this.confirm_unstack(window, cx),
+                },
+            ),
+            // Which pull request it could be stacked on comes from the list of open ones.
+            cx.subscribe(&AppState::global(cx).sync.clone(), |this, _, event, cx| {
+                if matches!(event, SyncEvent::OpenPullsChanged) {
+                    this.feed_stack_map(cx);
+                }
+            }),
             // A confirmation opened in the merge box: bring the box into view.
             cx.subscribe_in(
                 &merge_box,
@@ -339,6 +368,7 @@ impl PullRequestDetail {
             state_actions: Vec::new(),
             merge_status: None,
             merge_box,
+            stack_map,
             recheck: Recheck::default(),
             title_editor: None,
             base_picker: None,
@@ -685,6 +715,7 @@ impl PullRequestDetail {
             merge_box.set_pull(pull, merge_status.clone(), cx);
         });
         self.merge_status = Some(merge_status);
+        self.feed_stack_map(cx);
         let items = TimelineItems::of(value.clone(), |value| &value.conversation.timeline);
         self.timeline.update(cx, |timeline, cx| {
             timeline.set_content(description, items, cx);
@@ -713,6 +744,16 @@ impl PullRequestDetail {
         self.update_tab_visibility(cx);
         self.schedule_recheck(cx);
         cx.notify();
+    }
+
+    /// Hands the value shown to the stack map.
+    fn feed_stack_map(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(value) = self.value.clone() else {
+            return;
+        };
+        self.stack_map.update(cx, |map, cx| {
+            map.set_pull(&value.conversation.pull, cx);
+        });
     }
 
     /// While GitHub is still computing whether the pull request can merge (`UNKNOWN`) and
@@ -1637,6 +1678,7 @@ impl Render for PullRequestDetail {
                     }
                 }))
             })
+            .map(|detail| self.stack_actions(detail, cx))
             .when(self.base_editable(cx), |detail| {
                 detail.on_action(cx.listener(|this, _: &ChangeBase, window, cx| {
                     if this.base_picker.is_none() {

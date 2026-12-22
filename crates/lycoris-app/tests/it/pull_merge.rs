@@ -226,7 +226,12 @@ pub(crate) struct Gate {
 type Held = (Request, oneshot::Sender<Result<Response, TransportError>>);
 
 impl Gate {
-    fn release(&self) {
+    /// Holds every `GET` from now on.
+    pub(crate) fn hold_gets(&self) {
+        *self.holding_gets.lock() = true;
+    }
+
+    pub(crate) fn release(&self) {
         *self.holding.lock() = false;
         *self.holding_deletes.lock() = false;
         *self.holding_gets.lock() = false;
@@ -274,7 +279,7 @@ pub(crate) fn open_merge_box(
 
 /// The app over ada/widgets, signed in, serving the list and `rest`, with `repo`'s #1347
 /// open.
-fn open_pull<'a>(
+pub(crate) fn open_pull<'a>(
     repo: &RemoteRepo,
     rest: Vec<String>,
     cx: &'a mut TestAppContext,

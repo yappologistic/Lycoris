@@ -13,6 +13,9 @@
 //! - what the box **offers** ([`MergeOffer`]): merge with which methods, through the queue,
 //!   auto-merge, a bypass for admins, update, delete and restore the head branch.
 //!
+//! A stacked pull request lands with those below it: `stack.rs` turns its status into the
+//! group's.
+//!
 //! [`MergeStatus::computing`] is set while GitHub has not computed `mergeStateStatus` yet
 //! (`UNKNOWN`, right after a push); the detail then reads again at [`RECHECK_DELAYS`].
 //!
@@ -70,7 +73,7 @@ pub struct MergeLine {
 }
 
 impl MergeLine {
-    fn new(tone: MergeTone, title: impl Into<String>) -> MergeLine {
+    pub(super) fn new(tone: MergeTone, title: impl Into<String>) -> MergeLine {
         MergeLine {
             tone,
             title: title.into(),
@@ -78,7 +81,7 @@ impl MergeLine {
         }
     }
 
-    fn detail(mut self, detail: impl Into<String>) -> MergeLine {
+    pub(super) fn detail(mut self, detail: impl Into<String>) -> MergeLine {
         self.detail = Some(detail.into());
         self
     }
@@ -125,6 +128,10 @@ pub struct MergeOffer {
     pub revert: bool,
     /// The repository deletes the head branch itself after a merge.
     pub deletes_branch_on_merge: bool,
+    /// The pull requests below it in its stack that land with it, bottom first.
+    pub lands_with: Vec<u64>,
+    /// An open pull request above it in its stack targets the head branch, which must stay.
+    pub branch_in_use: bool,
 }
 
 /// The merge box's view of one pull request.
@@ -141,8 +148,16 @@ pub struct MergeStatus {
 }
 
 impl MergeStatus {
-    /// The view of `pull`, from its cached detail.
+    /// The view of `pull`, from its cached detail: for a stacked pull request, of everything
+    /// that lands with it (`stack.rs`).
     pub fn of(pull: &PullDetail) -> MergeStatus {
+        let mut status = MergeStatus::alone(pull);
+        super::stack::apply(pull, &mut status);
+        status
+    }
+
+    /// The view of `pull` as if it were in no stack.
+    fn alone(pull: &PullDetail) -> MergeStatus {
         let facts = &pull.merge;
         match pull.state {
             PullState::Merged => {
@@ -150,8 +165,10 @@ impl MergeStatus {
                     .merged_by
                     .as_deref()
                     .map_or_else(String::new, |login| format!(" by {login}"));
-                let headline =
-                    MergeLine::new(MergeTone::Merged, format!("Merged into {}{by}", pull.base));
+                let headline = MergeLine::new(
+                    MergeTone::Merged,
+                    format!("Merged into {}{by}", landed_on(pull)),
+                );
                 return MergeStatus {
                     headline,
                     sections: Vec::new(),
@@ -182,6 +199,12 @@ impl MergeStatus {
             computing,
         }
     }
+}
+
+/// The branch a merged pull request landed on: a layer of a stack lands on the stack's base,
+/// whichever branch it targeted.
+fn landed_on(pull: &PullDetail) -> &str {
+    pull.stack.as_ref().map_or(&pull.base, |stack| &stack.base)
 }
 
 /// The headline of an open pull request, most pressing first.
@@ -623,7 +646,7 @@ fn minutes(seconds: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use lycoris_github::{
         AllowedMethods, AutoMerge, CheckTally, Conversation, FromBody as _, MergePermissions,
         QueueEntry,
@@ -633,7 +656,7 @@ mod tests {
 
     /// The fixture's open pull request, made ready to merge by a writer: every method allowed,
     /// squash preferred, no conflicts, approved.
-    fn pull() -> PullDetail {
+    pub(crate) fn pull() -> PullDetail {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../lycoris-github/tests/fixtures/pull_conversation.json"
         ))

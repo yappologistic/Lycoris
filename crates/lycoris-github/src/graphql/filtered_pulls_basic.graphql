@@ -1,0 +1,65 @@
+# FilteredPullRequests for a server whose schema refused a full row document (an older GitHub
+# Enterprise Server; `older_servers.rs`): the same query without the stack fields. A test in
+# `pulls_list.rs` compares the two.
+fragment PullRowFields on PullRequest {
+  id
+  number
+  title
+  state
+  isDraft
+  url
+  createdAt
+  updatedAt
+  author { __typename login avatarUrl(size: 64) }
+  repository { name owner { login } }
+  baseRefName
+  headRefName
+  headRefOid
+  headRepository {
+    name
+    owner {
+      login
+    }
+  }
+  maintainerCanModify
+  reviewDecision
+  totalCommentsCount
+  additions
+  deletions
+  changedFiles
+  labels(first: 10, orderBy: { field: NAME, direction: ASC }) { totalCount nodes { name color } }
+  reviewRequests(first: 10) {
+    nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 64) } ... on Team { slug } } }
+  }
+  latestOpinionatedReviews(first: 10) { nodes { state author { login avatarUrl(size: 64) } } }
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          state
+          contexts {
+            checkRunCount
+            checkRunCountsByState { state count }
+            statusContextCount
+            statusContextCountsByState { state count }
+          }
+        }
+      }
+    }
+  }
+}
+
+# The first page of a filtered pull request list and, in the same round trip, how many pull
+# requests match the same filter open and closed (github.com's "Open 12 / Closed 340" over a
+# filtered list). `$search` carries the list's own state and `sort:`; `$open` and `$closed`
+# are the same filter with the state replaced. `first: 0` asks for the count alone.
+query FilteredPullRequestsBasic($search: String!, $open: String!, $closed: String!) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE, query: $search, first: 50) {
+    issueCount
+    pageInfo { endCursor hasNextPage }
+    nodes { __typename ...PullRowFields }
+  }
+  open: search(type: ISSUE, query: $open, first: 0) { issueCount }
+  closed: search(type: ISSUE, query: $closed, first: 0) { issueCount }
+}

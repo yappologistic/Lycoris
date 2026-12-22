@@ -29,9 +29,10 @@
 //! and `updateSubscription` (REST has no per-issue subscription; GitHub requires the
 //! `notifications` scope for it, which the `gh` CLI's token lacks, and refuses with 403).
 //!
-//! Older servers: `PullRequest.viewerCanAssign` exists only from GitHub Enterprise
-//! Server 3.23 on, and an earlier release refuses the whole `PullDetail` document for it. Such
-//! a host is read with `pull_detail_basic.graphql`, the same query without that field, after
+//! Older servers: `PullRequest.viewerCanAssign`, `stack` and `stackEntry` exist only from
+//! GitHub Enterprise Server 3.23 on, and an earlier release refuses the whole `PullDetail`
+//! document for them. Such a host is read with `pull_detail_basic.graphql`, the same query
+//! without those fields (so no pull request there has a stack), after
 //! one refusal remembered for the run ([`Client::graphql_or_basic`](crate::Client), whose
 //! module has the rules). [`PullPermissions::assign`] then follows `viewerCanLabel`: GitHub
 //! gives both to the same people (the triage role and above). The timeline, commits and review
@@ -51,6 +52,7 @@ use crate::merge::{MergeFacts, WireMergePull, WireMergeRepository, merge_facts};
 use crate::older_servers::DocumentKind;
 use crate::pulls::{PullHead, PullState, ReviewDecision};
 use crate::repos::{RepoRef, WireRepoName};
+use crate::stacks::{PullStack, WirePullStack};
 use crate::timeline::{
     Actor, LockReason, PushedCommit, Reaction, Reference, RequestedReviewer, ReviewState,
     TimelineItem, WireCommit, WirePageInfo, WirePullState, WireReactionGroup, WireReviewComments,
@@ -152,6 +154,9 @@ pub struct PullDetail {
     pub viewer: PullPermissions,
     /// Whether and how it can merge, for the merge box and the merge-status strip.
     pub merge: MergeFacts,
+    /// The stack it belongs to, `None` for one that is in none (and from a server without
+    /// stacks).
+    pub stack: Option<PullStack>,
 }
 
 impl PullDetail {
@@ -714,6 +719,10 @@ struct WireDetail {
     /// The merge fields, decoded by `merge.rs`.
     #[serde(flatten)]
     merge: WireMergePull,
+    /// The stack fields, decoded by `stacks.rs`; absent from the basic document and from
+    /// bodies cached before they were read.
+    #[serde(flatten)]
+    stack: WirePullStack,
 }
 
 #[derive(Deserialize)]
@@ -831,6 +840,7 @@ fn reviewers(
 
 impl From<WireDetail> for PullDetail {
     fn from(wire: WireDetail) -> PullDetail {
+        let stack = wire.stack.stack(&wire.base_ref_name);
         PullDetail {
             id: wire.id,
             number: wire.number,
@@ -918,6 +928,7 @@ impl From<WireDetail> for PullDetail {
             // The repository's half comes from outside the pull request: `conversation`
             // builds the facts and sets them.
             merge: MergeFacts::default(),
+            stack,
         }
     }
 }

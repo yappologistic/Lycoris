@@ -37,10 +37,10 @@ use gpui::{App, Context, Entity, Task};
 use lycoris_git::RemoteRepo;
 use lycoris_github::{
     Actor, ApiError, AutoMerge, BodyOf, Client, Comment, CommentNodeId, Conversation, Fetched,
-    FromBody, HideReason, Label, MergeMessage, MergeMethod, MergeRequest, Milestone, PullDetail,
-    PullNodeId, PullState, PullStateChange, PullUpdate, PushedCommit, Reaction, ReactionContent,
-    RepoRef, RequestedReviewer, ReviewNodeId, ReviewState, Reviewer, ReviewerState, Subscription,
-    TimelineItem, WriteRequest,
+    FromBody, HideReason, Label, MergeMessage, MergeMethod, MergeRequest, MergeStateStatus,
+    Milestone, PullDetail, PullNodeId, PullStack, PullState, PullStateChange, PullUpdate,
+    PushedCommit, Reaction, ReactionContent, RepoRef, RequestedReviewer, ReviewNodeId, ReviewState,
+    Reviewer, ReviewerState, Subscription, TimelineItem, WriteRequest,
 };
 use lycoris_store::{AccountKey, CacheDb, CachedDetail, StoreError};
 
@@ -159,6 +159,14 @@ impl GitHubScope for PullDetailScope {
             &["repos", &self.repo.owner, &self.repo.name, "pulls", &number],
             &[],
         ))
+    }
+
+    /// The probe is the pull request's own resource, which a change to another layer of its
+    /// stack leaves as it was. The merge box says what lands with it, so while other layers
+    /// are open the detail is read every time.
+    fn probe_covers(&self, value: &PullConversation) -> bool {
+        let pull = value.pull();
+        pull.state != PullState::Open || pull.stack.as_ref().is_none_or(PullStack::is_last_open)
     }
 
     fn fetch(
@@ -382,6 +390,12 @@ pub enum PullChange {
     /// (`revertPullRequest`). Nothing changes on this value; the answer names the new pull
     /// request ([`reverted_pull_number`](lycoris_github::reverted_pull_number)).
     Revert,
+    /// Take the pull requests that have not landed out of stack `stack`, this one among them.
+    /// They stay open on their branches; queued ones stay in the stack.
+    Unstack {
+        /// The stack's number in the repository.
+        stack: u64,
+    },
 }
 
 impl PullChange {
@@ -494,6 +508,7 @@ impl PullChange {
                 &pull.head.sha,
             ),
             PullChange::Revert => WriteRequest::revert_pull_request(&pull.id),
+            PullChange::Unstack { stack } => WriteRequest::unstack(repo, *stack),
             PullChange::MaintainerEdits(allowed) => update(PullUpdate {
                 maintainer_can_modify: Some(*allowed),
                 ..PullUpdate::default()
@@ -536,6 +551,7 @@ impl PullChange {
             PullChange::DeleteBranch => "Delete the branch of",
             PullChange::RestoreBranch => "Restore the branch of",
             PullChange::Revert => "Revert",
+            PullChange::Unstack { .. } => "Dissolve the stack of",
             PullChange::MaintainerEdits(true) => "Allow edits from maintainers on",
             PullChange::MaintainerEdits(false) => "Stop edits from maintainers on",
         };
@@ -691,6 +707,13 @@ impl PullChange {
             PullChange::DisableAutoMerge => pull.merge.auto_merge = None,
             PullChange::DeleteBranch => pull.merge.head_branch_exists = false,
             PullChange::RestoreBranch => pull.merge.head_branch_exists = true,
+            // Until GitHub has answered and the pull request is read again, it may still be in
+            // the stack (refused, or queued) and a merge would land the ones below: nothing is
+            // offered meanwhile.
+            PullChange::Unstack { .. } => {
+                pull.stack = None;
+                pull.merge.state = MergeStateStatus::Unknown;
+            }
         }
     }
 }
@@ -878,6 +901,30 @@ mod tests {
             avatar_url: "https://avatars.githubusercontent.com/u/2?v=4".to_owned(),
             is_bot: false,
         }
+    }
+
+    /// Until GitHub has dissolved the stack, a merge would still land the ones below, which
+    /// the box no longer names: it offers none.
+    #[test]
+    fn nothing_merges_while_the_stack_is_being_dissolved() {
+        use crate::github::merge::{MergeStatus, tests::pull};
+
+        let mut value = conversation();
+        value.pull = pull();
+        value.pull.merge.viewer.merge_as_admin = true;
+        value.pull.stack = Some(PullStack {
+            number: 4,
+            base: "main".to_owned(),
+            size: 1,
+            position: 1,
+            layers: Vec::new(),
+        });
+        assert!(MergeStatus::of(&value.pull).offer.route.is_some());
+        apply_twice(&mut value, &PullChange::Unstack { stack: 4 });
+        assert_eq!(value.pull.stack, None);
+        let offer = MergeStatus::of(&value.pull).offer;
+        assert_eq!(offer.route, None);
+        assert!(!offer.bypass && !offer.enable_auto_merge);
     }
 
     /// Applies `change` twice: the second time must change nothing.

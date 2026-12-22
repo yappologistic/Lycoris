@@ -886,6 +886,7 @@ mod tests {
             reviewers: Vec::new(),
             checks: None,
             diffstat: None,
+            stack: None,
         }
     }
 

@@ -457,6 +457,8 @@ The single letters never apply while a field, the composer or a menu has focus.
 | `Alt+3` | Show the checks | `pull_requests::ShowChecks` | `PullRequestDetail` |
 | `Ctrl+F` | Find in conversation | `conversation::Find` | `PullRequestDetail` |
 | `Alt+4` | Show files changed | `pull_requests::ShowFiles` | `PullRequestDetail` |
+| `Alt+Shift+Up` | Pull request above in the stack | `pull_requests::StackUp` | `PullRequestDetail` |
+| `Alt+Shift+Down` | Pull request below in the stack | `pull_requests::StackDown` | `PullRequestDetail` |
 | `V` | Mark file as viewed | `pull_requests::ToggleViewed` | `PullFiles && !TextArea && !TextInput && !Menu` |
 | `Down` | Next item | `menu::SelectNext` | `PullCommits` |
 | `Up` | Previous item | `menu::SelectPrevious` | `PullCommits` |

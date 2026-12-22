@@ -26,8 +26,10 @@ use crate::client::{FromBody, decode};
 use crate::diffstat::DiffStat;
 use crate::graphql::{GraphQlOperation, OperationKind};
 use crate::labels::Label;
+use crate::older_servers::DocumentKind;
 use crate::pulls::{PullHead, PullState, PullSummary, ReviewDecision};
 use crate::repos::RepoRef;
+use crate::stacks::{RowStack, WireRowStack};
 use crate::timeline::Actor;
 use crate::{ApiError, Client, Fetched};
 
@@ -86,6 +88,8 @@ pub struct PullRow {
     /// Lines added and removed and files changed; `None` for a row cached before rows
     /// carried it.
     pub diffstat: Option<DiffStat>,
+    /// Its place in a stack; `None` for one that is in none.
+    pub stack: Option<RowStack>,
 }
 
 impl PullRow {
@@ -257,6 +261,18 @@ impl GraphQlOperation for PullList {
     type Data = PullListData;
 }
 
+/// `PullRequestListBasic` (`graphql/pull_list_basic.graphql`): [`PullList`] for a server
+/// whose schema refuses it.
+pub(crate) struct PullListBasic;
+
+impl GraphQlOperation for PullListBasic {
+    const NAME: &'static str = "PullRequestListBasic";
+    const DOCUMENT: &'static str = include_str!("graphql/pull_list_basic.graphql");
+    const KIND: OperationKind = OperationKind::Query;
+    type Variables = PullListVariables;
+    type Data = PullListData;
+}
+
 /// A connection of row nodes: `pullRequests` or `search`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -322,7 +338,9 @@ impl Client {
             states: state.states(),
             after: cursor.map(str::to_owned),
         };
-        let data = self.graphql::<PullList>(&variables).await?;
+        let (data, _) = self
+            .graphql_or_basic::<PullList, PullListBasic>(DocumentKind::PullRows, &variables)
+            .await?;
         data.repository
             .ok_or(ApiError::NotFound)?
             .pull_requests
@@ -374,6 +392,8 @@ struct WireRow {
     additions: Option<u64>,
     deletions: Option<u64>,
     changed_files: Option<u64>,
+    /// Absent from the basic documents and from rows cached before it was read.
+    stack_entry: Option<WireRowStack>,
     labels: Option<WireLabels>,
     review_requests: Option<Nodes<WireReviewRequest>>,
     latest_opinionated_reviews: Option<Nodes<WireReview>>,
@@ -631,6 +651,7 @@ impl From<WireRow> for PullRow {
             reviewers: reviewers(wire.latest_opinionated_reviews, wire.review_requests),
             checks,
             diffstat: DiffStat::from_wire(wire.additions, wire.deletions, wire.changed_files),
+            stack: wire.stack_entry.and_then(WireRowStack::place),
         }
     }
 }

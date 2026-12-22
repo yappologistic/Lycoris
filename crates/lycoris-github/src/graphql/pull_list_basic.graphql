@@ -1,0 +1,62 @@
+# PullRequestList for a server whose schema refused a full row document (an older GitHub
+# Enterprise Server; `older_servers.rs`): the same query without the stack fields. A test in
+# `pulls_list.rs` compares the two.
+fragment PullRowFields on PullRequest {
+  id
+  number
+  title
+  state
+  isDraft
+  url
+  createdAt
+  updatedAt
+  author { __typename login avatarUrl(size: 64) }
+  repository { name owner { login } }
+  baseRefName
+  headRefName
+  headRefOid
+  headRepository {
+    name
+    owner {
+      login
+    }
+  }
+  maintainerCanModify
+  reviewDecision
+  totalCommentsCount
+  additions
+  deletions
+  changedFiles
+  labels(first: 10, orderBy: { field: NAME, direction: ASC }) { totalCount nodes { name color } }
+  reviewRequests(first: 10) {
+    nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 64) } ... on Team { slug } } }
+  }
+  latestOpinionatedReviews(first: 10) { nodes { state author { login avatarUrl(size: 64) } } }
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          state
+          contexts {
+            checkRunCount
+            checkRunCountsByState { state count }
+            statusContextCount
+            statusContextCountsByState { state count }
+          }
+        }
+      }
+    }
+  }
+}
+
+# A repository's pull requests in one state group, most recently updated first, 50 a page.
+query PullRequestListBasic($owner: String!, $name: String!, $states: [PullRequestState!]!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 50, after: $after, states: $states, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      pageInfo { endCursor hasNextPage }
+      nodes { ...PullRowFields }
+    }
+  }
+}
