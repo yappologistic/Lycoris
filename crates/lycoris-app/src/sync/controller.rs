@@ -56,7 +56,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bstr::{BString, ByteSlice as _};
+use bstr::{BStr, BString, ByteSlice as _};
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Subscription, Task,
     WeakEntity,
@@ -170,8 +170,9 @@ pub struct SyncController {
     attempted: HashMap<RepoId, Instant>,
     /// The repositories whose last fetch failed, with the reason (a dot on the button).
     failed: HashMap<RepoId, SharedString>,
-    /// The repository whose pull stopped because its branches diverged, waiting for a choice.
-    diverged: Option<RepoId>,
+    /// Per repository, the branch whose pull stopped because it and its upstream diverged,
+    /// waiting for a choice. It waits while another repository is on screen.
+    diverged: HashMap<RepoId, String>,
     /// Per repository, the remote-tracking ref (`refs/remotes/origin/topic`) whose lease a
     /// force push found stale. Its refusal banner asks for a fetch, so a fetch that moves
     /// this ref answers it and clears the banner.
@@ -230,7 +231,6 @@ impl SyncController {
         let subscriptions = vec![
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceEvent::ActiveChanged => {
-                    this.diverged = None;
                     this.seed_last_fetch(cx);
                     cx.notify();
                 }
@@ -246,7 +246,7 @@ impl SyncController {
             fetched: HashMap::new(),
             attempted: HashMap::new(),
             failed: HashMap::new(),
-            diverged: None,
+            diverged: HashMap::new(),
             stale_leases: HashMap::new(),
             auto_fetch: None,
             window_open: true,
@@ -298,10 +298,26 @@ impl SyncController {
         self.fetched.get(&repo).copied()
     }
 
-    /// Whether the active repository's pull is waiting for "merge or rebase".
+    /// Whether the active repository's pull is waiting for "merge or rebase". Only while the
+    /// branch it was about is checked out and still diverged: the answer pulls that branch.
     pub fn is_asking_how_to_pull(&self, cx: &App) -> bool {
-        let repo = self.active_model(cx).map(|model| model.read(cx).id);
-        repo.is_some() && self.diverged == repo
+        let Some(model) = self.active_model(cx) else {
+            return false;
+        };
+        let model = model.read(cx);
+        self.diverged.get(&model.id).is_some_and(|asked| {
+            model
+                .snapshot()
+                .and_then(|snapshot| diverged_branch(snapshot))
+                .is_some_and(|branch| branch == asked.as_str())
+        })
+    }
+
+    /// Drops the active repository's "merge or rebase" question.
+    fn forget_divergence(&mut self, cx: &App) {
+        if let Some(model) = self.active_model(cx) {
+            self.diverged.remove(&model.read(cx).id);
+        }
     }
 
     // ---------------------------------------------------------------------------------
@@ -432,7 +448,7 @@ impl SyncController {
             return;
         }
         self.stop_background_fetch(target.repo, cx);
-        self.diverged = None;
+        self.diverged.remove(&target.repo);
         let op = SyncOp::Pull;
         let label = op.job_label(&branch, "");
         let request = PullRequest { mode };
@@ -482,7 +498,7 @@ impl SyncController {
                 // fast-forward shows in place, in the counts.
                 let (integration, label) = match &outcome.value {
                     PullOutcome::Diverged => {
-                        this.diverged = Some(repo);
+                        this.diverged.insert(repo, branch);
                         return;
                     }
                     PullOutcome::Conflicts => {
@@ -558,7 +574,7 @@ impl SyncController {
         remember: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        self.diverged = None;
+        self.forget_divergence(cx);
         if remember && let Some(model) = self.active_model(cx) {
             let value = if mode == PullMode::Rebase {
                 "true"
@@ -583,7 +599,7 @@ impl SyncController {
 
     /// Dismisses the diverged-pull question without pulling.
     pub(crate) fn dismiss_divergence(&mut self, cx: &mut Context<'_, Self>) {
-        self.diverged = None;
+        self.forget_divergence(cx);
         cx.notify();
     }
 
@@ -1328,6 +1344,18 @@ fn tracked_branch(snapshot: &RepoSnapshot) -> Option<(String, Option<String>)> {
         .and_then(|upstream| remote_of(upstream.name.as_bstr(), &snapshot.remotes))
         .map(|remote| remote.name.to_string());
     Some((name.to_string(), remote))
+}
+
+/// The current branch, when it and its upstream both have commits the other lacks.
+fn diverged_branch(snapshot: &RepoSnapshot) -> Option<&BStr> {
+    let name = snapshot.head.branch_name()?;
+    let upstream = current_branch(&snapshot.branches, name)?
+        .upstream
+        .as_ref()?;
+    match upstream.state {
+        UpstreamState::Tracking(counts) if counts.ahead > 0 && counts.behind > 0 => Some(name),
+        UpstreamState::Tracking(_) | UpstreamState::Gone => None,
+    }
 }
 
 /// A network job that pushes `request` with the session's credentials.

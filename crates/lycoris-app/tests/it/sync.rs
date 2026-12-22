@@ -663,6 +663,35 @@ fn a_diverged_pull_asks_and_rebases_when_told_and_remembers(cx: &mut TestAppCont
     );
 }
 
+/// The question waits while another repository is on screen, whatever is pulled there, and is
+/// not asked about another branch.
+#[gpui::test]
+fn a_diverged_pull_still_asks_after_a_visit_to_another_repository(cx: &mut TestAppContext) {
+    let (_origin, _seed, repo) = diverged();
+    repo.run("git branch topic");
+    let (_other_origin, _other_seed, other) = remote_and_clones();
+    let (app, cx) = TestApp::with(repo, cx);
+    let controller = controller(cx);
+    let asks =
+        |cx: &mut VisualTestContext| cx.read(|cx| controller.read(cx).is_asking_how_to_pull(cx));
+    let open = |path: &std::path::Path, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| lycoris_app::repositories::add_folder(path.to_owned(), cx));
+        cx.run_until_parked();
+    };
+    press(cx, "ctrl-shift-down");
+    assert!(asks(cx));
+
+    open(other.path(), cx);
+    assert!(!asks(cx), "it is about the first repository");
+    press(cx, "ctrl-shift-down");
+    open(app.repo().path(), cx);
+    assert!(asks(cx));
+
+    app.repo().git(&["switch", "-q", "topic"]);
+    refresh(cx);
+    assert!(!asks(cx), "topic has no upstream to pull");
+}
+
 #[gpui::test]
 fn a_diverged_pull_merges_without_remembering(cx: &mut TestAppContext) {
     let (origin, _seed, repo) = diverged();
