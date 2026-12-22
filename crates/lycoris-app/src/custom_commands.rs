@@ -9,9 +9,9 @@
 //! A command runs with `/bin/sh` in the active repository's folder, with the environment git's
 //! hooks get. It has a thread to itself and never enters the repository's write queue, so
 //! it holds up neither git work nor other background work, however long it runs. The task list
-//! shows its last lines while it runs and stops it, with everything it started, on Cancel; so
-//! does quitting. When it ends the repository is read again, as after any change made
-//! outside the app.
+//! shows its last lines while it runs and stops it, with everything it started, on Cancel. Quitting
+//! only sends it the signal of Ctrl+C. When it ends the repository is read again, as after any
+//! change made outside the app.
 //!
 //! # Safety
 //!
