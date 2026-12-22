@@ -713,6 +713,29 @@ impl SyncController {
         );
     }
 
+    /// Pushes the local branch `branch` to `destination` on `remote`, wherever a plain push of
+    /// it would go: to the pull request it belongs to. Its push settings are neither read nor
+    /// changed.
+    pub(crate) fn push_branch_to(
+        &mut self,
+        model: &Entity<RepositoryModel>,
+        branch: &str,
+        remote: &str,
+        destination: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(target) = target_of(model.clone(), cx) else {
+            return;
+        };
+        let request = PushRequest {
+            remote: remote.to_owned(),
+            branch: Some(branch.to_owned()),
+            destination: Some(destination.to_owned()),
+            ..PushRequest::default()
+        };
+        self.run_push(&target, SyncOp::Push, branch, request, None, cx);
+    }
+
     /// The guard's "Push as new branch": publishes the branch under its own name on the same
     /// remote and makes that its upstream.
     pub(crate) fn push_as_new_branch(

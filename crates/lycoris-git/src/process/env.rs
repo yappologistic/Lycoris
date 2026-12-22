@@ -72,6 +72,10 @@ const GIT_VARS: &[(&str, Option<&str>)] = &[
 /// Configuration injected into every git run through `GIT_CONFIG_COUNT` (never `-c`, which is
 /// world-readable in `/proc/<pid>/cmdline`). Hooks, signing and credential helpers are left
 /// exactly as the user configured them.
+///
+/// Hooks inherit this, so nothing here may break a git command in a hook. `diff.external` cannot
+/// be switched off here for that reason (empty, it makes `git diff` fail): every `git diff` of
+/// ours takes `--no-ext-diff` instead.
 const GIT_CONFIG: &[(&str, &str)] = &[
     ("color.ui", "false"),
     ("core.quotePath", "false"),
@@ -79,7 +83,6 @@ const GIT_CONFIG: &[(&str, &str)] = &[
     ("diff.noprefix", "false"),
     ("diff.mnemonicPrefix", "false"),
     ("diff.relative", "false"),
-    ("diff.external", ""),
     ("advice.detachedHead", "false"),
     ("advice.statusHints", "false"),
     ("advice.pushNonFFCurrent", "false"),

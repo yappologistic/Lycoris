@@ -50,3 +50,5 @@ mod repo_settings;
 mod invariants;
 #[cfg(test)]
 mod ui_state;
+#[cfg(test)]
+mod user_commands;

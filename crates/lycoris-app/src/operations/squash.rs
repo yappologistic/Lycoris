@@ -104,7 +104,7 @@ pub(super) fn start_squash(
 ) {
     let repo = model.read(cx).id;
     let request = MergeRequest {
-        theirs: theirs.name.as_bytes().into(),
+        theirs: theirs.full_name.clone(),
         no_ff: false,
         squash: true,
     };

@@ -19,9 +19,9 @@
 //! - **Revert** a merged pull request, for a viewer who may write to the base repository:
 //!   after a confirmation GitHub opens a pull request that undoes it, on a new branch
 //!   (`revertPullRequest`), and that pull request opens here.
-//! - **Resolve conflicts** when the branch conflicts with its base: in the conflict editor
-//!   when the pull request is checked out here with its conflicts in the working tree, else
-//!   on github.com ([`resolve`]).
+//! - **Resolve conflicts** when the branch conflicts with its base: checked out and merged
+//!   here, into the conflict editor ([`crate::pull_requests::resolve`]), then **Push to pull
+//!   request** once the merge is concluded.
 //!
 //! Opening a confirmation asks the timeline to bring the box into view
 //! ([`RevealMergeBox`]) once it has been laid out with the confirmation, so on a short window
@@ -30,8 +30,6 @@
 //! Everything draws from the detail's cached value ([`MergeBox::set_pull`]); a write's
 //! failure shows under the buttons in the queue's words (a 409, a merge already pending, reads
 //! "This changed on GitHub; refresh and try again.").
-
-mod resolve;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -56,7 +54,9 @@ use lycoris_ui::{Button, CheckState, Checkbox, Icon, Select, StyledExt as _, Tex
 use super::{tone_color, tone_icon};
 use crate::operations::dialog::ConfirmDialog;
 use crate::pull_requests::OpenPullRequest;
-use crate::screens::pull_requests::detail::viewer_account;
+use crate::pull_requests::resolve::track::{PUSH_ACTION, Resolutions};
+use crate::pull_requests::resolve::{self, ConflictedPull};
+use crate::screens::pull_requests::detail::{changes, viewer_account};
 
 /// Under the buttons when new commits were pushed while the confirmation was open: it closed,
 /// and merging needs a new confirmation of the new head.
@@ -132,7 +132,9 @@ pub(crate) struct MergeBox {
     /// The revert that was sent, until GitHub answers.
     reverting: Option<Task<()>>,
     /// What "Resolve conflicts" needs, while the open pull request conflicts with its base.
-    conflicts: Option<resolve::Conflicts>,
+    conflicts: Option<ConflictedPull>,
+    /// Redraws the button as a resolution goes on.
+    _resolutions: Option<Subscription>,
     /// A confirmation was opened and the box waits to be laid out with it before
     /// [`RevealMergeBox`] goes out. Shared with the element that measures the box.
     reveal: Rc<Cell<bool>>,
@@ -177,6 +179,8 @@ impl MergeBox {
             sending: None,
             reverting: None,
             conflicts: None,
+            _resolutions: Resolutions::global(cx)
+                .map(|resolutions| cx.observe(&resolutions, |_, _, cx| cx.notify())),
             reveal: Rc::default(),
         }
     }
@@ -212,9 +216,14 @@ impl MergeBox {
         }
         self.facts = pull.merge.clone();
         self.head_sha.clone_from(&pull.head.sha);
-        self.conflicts = resolve::Conflicts::of(pull);
+        self.conflicts = ConflictedPull::of(&self.repo, pull, changes::summary(pull));
         self.status = Some(status);
         cx.notify();
+    }
+
+    /// The conflicts with the base, while the open pull request has some.
+    pub(crate) fn conflicts(&self) -> Option<&ConflictedPull> {
+        self.conflicts.as_ref()
     }
 
     /// The box started or stopped being shown: a background merge is followed only while it
@@ -722,11 +731,8 @@ impl MergeBox {
             _ => None,
         };
         let mut row = div().flex().flex_wrap().items_center().gap_2();
-        if let Some(conflicts) = self.conflicts.clone() {
-            row = row.child(
-                Button::new("pull-merge-resolve-conflicts", "Resolve conflicts")
-                    .on_click(move |_, _, cx| resolve::resolve(&conflicts, cx)),
-            );
+        if let Some(conflicts) = &self.conflicts {
+            row = row.child(resolve_button(conflicts, cx));
         }
         let method_select = |row: gpui::Div| {
             if offer.methods.len() < 2 || offer.route == Some(MergeRoute::Queue) {
@@ -943,4 +949,20 @@ impl MergeBox {
             )
             .into_any_element()
     }
+}
+
+/// "Resolve conflicts" while the pull request conflicts with its base: busy while the merge
+/// is prepared, and the push once the resolution is concluded here.
+fn resolve_button(conflicts: &ConflictedPull, cx: &App) -> Button {
+    if Resolutions::is_ready_to_push(conflicts.url(), cx) {
+        let url = conflicts.url().to_owned();
+        return Button::new("pull-merge-push-resolution", PUSH_ACTION)
+            .on_click(move |_, _, cx| Resolutions::push(&url, cx));
+    }
+    let preparing = Resolutions::is_preparing(conflicts.url(), cx);
+    let conflicts = conflicts.clone();
+    Button::new("pull-merge-resolve-conflicts", "Resolve conflicts")
+        .loading(preparing)
+        .disabled(preparing)
+        .on_click(move |_, _, cx| resolve::resolve(&conflicts, cx))
 }

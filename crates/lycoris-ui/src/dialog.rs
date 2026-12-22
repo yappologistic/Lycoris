@@ -77,14 +77,19 @@ pub enum DialogWidth {
     Md,
     /// 720 px: larger forms.
     Lg,
+    /// The whole window inside the scrim's padding, in height too: an editor whose panes
+    /// scroll on their own. The body fills the sheet, so a `flex_1` child takes what is left.
+    Window,
 }
 
 impl DialogWidth {
-    fn pixels(self) -> Pixels {
+    /// The fixed width; `None` fills the window.
+    fn pixels(self) -> Option<Pixels> {
         match self {
-            Self::Sm => metrics::DIALOG_WIDTH_SM,
-            Self::Md => metrics::DIALOG_WIDTH_MD,
-            Self::Lg => metrics::DIALOG_WIDTH_LG,
+            Self::Sm => Some(metrics::DIALOG_WIDTH_SM),
+            Self::Md => Some(metrics::DIALOG_WIDTH_MD),
+            Self::Lg => Some(metrics::DIALOG_WIDTH_LG),
+            Self::Window => None,
         }
     }
 }
@@ -194,11 +199,14 @@ impl RenderOnce for Dialog {
         // inside with `flex_shrink` + `min_h_0` still shrinks to fit), the title and footer
         // keep their place. It spans the sheet's padding, so focus rings are not clipped and
         // the scrollbar sits in the right padding.
+        let width = self.width.pixels();
+        let fills = width.is_none();
         let body = div()
             .relative()
             .flex()
             .flex_col()
             .flex_shrink_1()
+            .when(fills, gpui::Styled::flex_1)
             .min_h_0()
             .mx_neg_5()
             .my_neg_1()
@@ -208,6 +216,7 @@ impl RenderOnce for Dialog {
                     .flex()
                     .flex_col()
                     .flex_shrink_1()
+                    .when(fills, gpui::Styled::flex_1)
                     .min_h_0()
                     .gap_4()
                     .px_5()
@@ -222,7 +231,10 @@ impl RenderOnce for Dialog {
             .id((self.id.clone(), "sheet"))
             .flex()
             .flex_col()
-            .w(self.width.pixels())
+            .map(|sheet| match width {
+                Some(width) => sheet.w(width),
+                None => sheet.size_full(),
+            })
             .max_w_full()
             // Never taller than the window (inside the overlay's padding): a body with a
             // scrolling list lets it shrink (`flex_shrink` + `min_h_0`) to fit.

@@ -34,12 +34,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
     let binary = build_release(root)?;
     let entries = crate::install::entries(root, &binary)?;
     let out_dir = target_dir(root).join("dist");
-    let archive = pack(
-        &entries,
-        &out_dir,
-        &format!("lycoris-{version}-{PLATFORM}"),
-        root,
-    )?;
+    let archive = pack(&entries, &out_dir, &archive_name(&version), root)?;
     let size = std::fs::metadata(&binary)?.len();
     println!(
         "dist: {} (binary {}.{:02} MB)",
@@ -48,6 +43,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
         size % 1_000_000 / 10_000
     );
     Ok(())
+}
+
+/// The archive's name without its extension, and the name of the directory in it.
+pub(crate) fn archive_name(version: &str) -> String {
+    format!("lycoris-{version}-{PLATFORM}")
 }
 
 /// Builds `lycoris` with the release profile from the locked dependencies and returns the

@@ -261,25 +261,26 @@ impl MergePicker {
             return;
         }
         let request = MergeRequest {
-            theirs: candidate.name.as_bytes().into(),
+            theirs: candidate.full_name.clone(),
             no_ff: self.no_ff,
             squash: false,
         };
         close_dialog(window, cx);
-        start_merge(&self.model, request, self.current.clone(), window, cx);
+        let names = (candidate.name, self.current.clone());
+        start_merge(&self.model, request, names, window, cx);
     }
 }
 
-/// Queues the merge of `request` into `current` and reports its outcome; "Stash and retry"
-/// queues it again.
+/// Queues the merge of `request` and reports its outcome with `names`, the short names of the
+/// merged and the current branch; "Stash and retry" queues it again.
 fn start_merge(
     model: &Entity<RepositoryModel>,
     request: MergeRequest,
-    current: SharedString,
+    names: (SharedString, SharedString),
     window: &mut Window,
     cx: &mut App,
 ) {
-    let theirs = request.theirs.to_str_lossy().into_owned();
+    let (theirs, current) = names.clone();
     let job_request = request.clone();
     let job = Job::local(format!("Merging {theirs} into {current}"), move |job| {
         job.repository().merge(&job_request)
@@ -287,8 +288,8 @@ fn start_merge(
     .destructive(OpKind::Merge, CaptureScope::new());
     let task = model.update(cx, |model, cx| model.enqueue(job, cx));
     let rerun: Rerun = {
-        let (model, current) = (model.clone(), current.clone());
-        Rc::new(move |window, cx| start_merge(&model, request.clone(), current.clone(), window, cx))
+        let model = model.clone();
+        Rc::new(move |window, cx| start_merge(&model, request.clone(), names.clone(), window, cx))
     };
     let (model, window_handle) = (model.clone(), window.window_handle());
     // The job runs in the queue whatever happens to this task; the task only reports.

@@ -67,6 +67,49 @@ pub trait Transport: Send + Sync + 'static {
             Ok(response)
         })
     }
+
+    /// Sends one request whose body is too large to hold in memory (a release file reaches
+    /// 2 GiB). The body is what `source` gives, `length` bytes in all (sent as
+    /// `Content-Length`); the request's own body is ignored. `progress` hears how many bytes
+    /// were handed to the connection after each chunk. The answer is returned whole whatever
+    /// its status, and a redirect is returned, never followed: neither the file nor the token
+    /// goes to an address an answer names.
+    ///
+    /// A source that fails ends the upload with [`SourceFailed`]
+    /// ([`TransportError::source_failure`]) before the body is complete, so the server never
+    /// takes what it received for the whole file. Dropping the future stops the upload.
+    ///
+    /// The default reads the source into memory and sends it as [`send`](Transport::send)
+    /// does, which suits transports that answer from memory. A transport that writes to the
+    /// network overrides it to stream.
+    fn upload(
+        &self,
+        request: Request,
+        mut source: Box<dyn UploadSource>,
+        length: u64,
+        mut progress: UploadProgressFn,
+    ) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let mut body = Vec::new();
+        loop {
+            match source.next_chunk() {
+                Ok(Some(chunk)) => {
+                    body.extend_from_slice(&chunk);
+                    progress(body.len() as u64);
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let failed = TransportError::Other(Box::new(SourceFailed(error)));
+                    return Box::pin(std::future::ready(Err(failed)));
+                }
+            }
+        }
+        debug_assert_eq!(
+            body.len() as u64,
+            length,
+            "a source gives what it announced"
+        );
+        self.send(request.with_body(body))
+    }
 }
 
 /// Where a [`Transport::download`] puts the body: a file, a hasher, a counter in a test.
@@ -100,6 +143,26 @@ pub struct DownloadProgress {
 /// Hears a download's progress after every chunk. Called on the thread that writes the sink,
 /// so it must be cheap: record the numbers, and let the UI read them at its own pace.
 pub type DownloadProgressFn = Box<dyn FnMut(DownloadProgress) + Send>;
+
+/// Where a [`Transport::upload`] takes the body from: an open file, or pieces in a test.
+///
+/// `next_chunk` is called for each piece in order, on the transport's I/O thread or the
+/// caller's executor, never on the UI thread. One piece is held at a time.
+pub trait UploadSource: Send + 'static {
+    /// The next piece of the body, `None` once it is complete. An error ends the upload.
+    fn next_chunk(&mut self) -> std::io::Result<Option<Bytes>>;
+}
+
+/// Hears how many body bytes an upload has handed to the connection. Called on the thread
+/// that sends, so it must be cheap, as [`DownloadProgressFn`].
+pub type UploadProgressFn = Box<dyn FnMut(u64) + Send>;
+
+/// An [`UploadSource`] failed (the file changed, the disk is gone). Transports report it as
+/// [`TransportError::Other`] holding this error (find it with
+/// [`TransportError::source_failure`]).
+#[derive(Debug, thiserror::Error)]
+#[error("the file could not be read")]
+pub struct SourceFailed(#[source] pub std::io::Error);
 
 /// A [`DownloadSink`] refused a chunk (the disk is full, the file is gone). Transports report
 /// it as [`TransportError::Other`] holding this error (find it with
@@ -257,6 +320,13 @@ impl Request {
         self
     }
 
+    /// The same request with `body`, keeping its headers.
+    #[must_use]
+    fn with_body(mut self, body: impl Into<Bytes>) -> Request {
+        self.body = body.into();
+        self
+    }
+
     /// The HTTP method.
     pub fn method(&self) -> &Method {
         &self.method
@@ -401,6 +471,17 @@ impl TransportError {
     /// ([`BodyTooLarge`]).
     pub fn is_body_too_large(&self) -> bool {
         matches!(self, TransportError::Other(error) if error.is::<BodyTooLarge>())
+    }
+
+    /// The source's own error, when an upload ended because its [`UploadSource`] failed
+    /// ([`SourceFailed`]).
+    pub fn source_failure(&self) -> Option<&std::io::Error> {
+        match self {
+            TransportError::Other(error) => {
+                error.downcast_ref::<SourceFailed>().map(|failed| &failed.0)
+            }
+            _ => None,
+        }
     }
 
     /// The sink's own error, when a download ended because its [`DownloadSink`] refused a

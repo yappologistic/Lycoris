@@ -87,6 +87,9 @@ pub struct PullFile {
 pub struct PullFiles {
     /// The files.
     pub files: Vec<PullFile>,
+    /// The head commit GitHub listed them at, which numbers the lines of their patches; `None`
+    /// when no file names it (every one was removed).
+    pub head: Option<String>,
 }
 
 impl PullFiles {
@@ -102,11 +105,35 @@ impl PullFiles {
     }
 }
 
+/// A file as GitHub lists it: with the address of its content at the head.
+#[derive(Deserialize)]
+struct ListedFile {
+    #[serde(flatten)]
+    file: PullFile,
+    #[serde(default)]
+    contents_url: Option<String>,
+}
+
+impl ListedFile {
+    /// The head commit, from `…/contents/<path>?ref=<commit>`. A removed file is not at the
+    /// head, so its address is no answer.
+    fn head(&self) -> Option<String> {
+        if self.file.status == FileChange::Removed {
+            return None;
+        }
+        let (_, commit) = self.contents_url.as_deref()?.rsplit_once("?ref=")?;
+        let is_id = commit.len() >= 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+        is_id.then(|| commit.to_owned())
+    }
+}
+
 impl FromBody for PullFiles {
     fn from_body(body: &[u8]) -> Result<PullFiles, ApiError> {
-        let pages: Vec<Vec<PullFile>> = decode(FILES_ROUTE, body)?;
+        let pages: Vec<Vec<ListedFile>> = decode(FILES_ROUTE, body)?;
+        let listed: Vec<ListedFile> = pages.into_iter().flatten().collect();
         Ok(PullFiles {
-            files: pages.into_iter().flatten().collect(),
+            head: listed.iter().find_map(ListedFile::head),
+            files: listed.into_iter().map(|listed| listed.file).collect(),
         })
     }
 }
@@ -149,6 +176,7 @@ mod tests {
         };
         let mut files = PullFiles {
             files: vec![file; MAX_PULL_FILES - 1],
+            head: None,
         };
         assert!(!files.is_capped());
         files.files.push(files.files[0].clone());

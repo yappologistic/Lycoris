@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::TestAppContext;
-use lycoris_git::{GitError, Progress};
+use lycoris_git::{CaptureScope, CommitOutcome, CommitRequest, GitError, OpKind, Progress};
 use lycoris_state::{FINISHED_KEPT, Job, JobError, TaskState};
 use lycoris_testkit::TestRepo;
 use parking_lot::Mutex;
@@ -183,4 +183,90 @@ async fn the_centre_keeps_the_newest_finished_tasks(cx: &mut TestAppContext) {
             .tasks
             .read_with(cx, |tasks, _| tasks.running().count() == 0)
     );
+}
+
+/// A commit of the index that is cancelled as the hook prints "waiting".
+fn commit_cancelled_while_waiting() -> Job<CommitOutcome> {
+    Job::local("Committing", |job| {
+        let request = CommitRequest {
+            message: "second".to_owned(),
+            ..CommitRequest::default()
+        };
+        // The flag is the one the task centre's Cancel sets.
+        job.repository()
+            .create_commit_reporting(&request, job.interrupt(), |line| {
+                if line == "waiting" {
+                    job.interrupt().interrupt();
+                }
+            })
+    })
+    .destructive(OpKind::Commit, CaptureScope::new())
+    .cancellable()
+}
+
+fn with_hook(name: &str) -> TestRepo {
+    TestRepo::script(&format!(
+        "write a.txt one\ncommit first\nwrite a.txt two\nadd a.txt\nwrite a.txt three\n\
+         write .git/hooks/{name} #!/bin/sh\\necho waiting >&2\\nsleep 600\\n\n\
+         chmod +x .git/hooks/{name}"
+    ))
+}
+
+/// A local job that says it can be stopped gets Cancel like a network one. A cancelled commit
+/// is no failure, leaves the repository as it was and nothing to undo.
+#[gpui::test]
+async fn a_cancelled_commit_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let repo = with_hook("pre-commit");
+    let state = || {
+        (
+            repo.rev_parse("HEAD"),
+            repo.git(&["ls-files", "--stage"]),
+            repo.git(&["status", "--porcelain"]),
+        )
+    };
+    let before = state();
+    let fixture = RepoServices::new(repo.home(), cx);
+    let model = fixture.open(repo.path(), cx);
+    let repo_id = model.read_with(cx, |model, _| model.id);
+    let commit = model.update(cx, |model, cx| {
+        model.enqueue(commit_cancelled_while_waiting(), cx)
+    });
+    let task = fixture.tasks(cx)[0].id;
+    let centre = fixture.services.tasks.clone();
+    assert!(centre.read_with(cx, |tasks, _| tasks.can_cancel(task)));
+
+    let result = commit.await;
+    cx.run_until_parked();
+
+    assert!(matches!(result, Err(JobError::Cancelled)), "{result:?}");
+    let state_of = |cx: &mut TestAppContext| {
+        centre.read_with(cx, |tasks, _| tasks.get(task).unwrap().state.clone())
+    };
+    assert_eq!(state_of(cx), TaskState::Cancelled);
+    assert_eq!(fixture.notice_titles(cx), Vec::<String>::new());
+    assert_eq!(state(), before);
+    assert_eq!(fixture.services.db.oplog(repo_id, 10).unwrap().len(), 0);
+    assert_eq!(repo.git(&["for-each-ref", "refs/lycoris"]), "");
+}
+
+/// The cancel that comes after git made the commit changes nothing about it: it is reported
+/// as made, and can be undone.
+#[gpui::test]
+async fn a_commit_cancelled_too_late_is_made_and_can_be_undone(cx: &mut TestAppContext) {
+    let repo = with_hook("post-commit");
+    let first = repo.rev_parse("HEAD");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let model = fixture.open(repo.path(), cx);
+    let commit = model.update(cx, |model, cx| {
+        model.enqueue(commit_cancelled_while_waiting(), cx)
+    });
+    let outcome = commit.await.unwrap();
+    cx.run_until_parked();
+
+    assert!(matches!(outcome.value, CommitOutcome::Committed { .. }));
+    assert!(outcome.oplog.is_some());
+    assert_eq!(repo.rev_parse("HEAD~1"), first);
+    let undone = model.update(cx, lycoris_state::RepositoryModel::undo);
+    undone.await.unwrap();
+    assert_eq!(repo.rev_parse("HEAD"), first);
 }

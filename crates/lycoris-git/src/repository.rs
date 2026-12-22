@@ -292,9 +292,10 @@ impl Repository {
         })
     }
 
-    /// A boolean configuration value as git reads it (so `GIT_CONFIG_COUNT` entries count);
-    /// false when unset.
-    pub(crate) fn config_flag(&self, key: &str) -> Result<bool, GitError> {
+    /// A boolean configuration value as git reads it: `yes`, `on`, any number but 0 and a key
+    /// without a value are true, and `GIT_CONFIG_COUNT` entries count. False when unset; an
+    /// error for a value git does not take as a boolean. Blocks.
+    pub fn config_flag(&self, key: &str) -> Result<bool, GitError> {
         let output = self
             .git()
             .args(["config", "--type=bool", "--get", key])

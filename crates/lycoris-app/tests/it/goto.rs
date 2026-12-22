@@ -372,3 +372,53 @@ fn a_newer_query_replaces_the_older(cx: &mut TestAppContext) {
         ["src/module_099/component_099999.rs"]
     );
 }
+
+/// Go to anything lists the active repository's branches. When another repository becomes
+/// active while it is open (an `open` from the command line), the list closes: Enter must not
+/// run the first repository's row in the second one.
+#[gpui::test]
+fn a_row_listed_for_one_repository_never_runs_in_another(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(SCRIPT, cx);
+    let active = |cx: &mut VisualTestContext| {
+        crate::support::active_model(cx)
+            .expect("a repository is open")
+            .read_with(cx, |model, _| model.id)
+    };
+    let first = active(cx);
+    let other =
+        lycoris_testkit::TestRepo::script("write c.txt three\ncommit first\nbranch feature-login");
+    let workspace = crate::support::app_state(cx, |state, _| state.workspace.clone());
+    workspace
+        .update(cx, |workspace, cx| {
+            workspace.add(other.path().to_owned(), cx)
+        })
+        .detach();
+    cx.run_until_parked();
+    let second = active(cx);
+    assert_ne!(first, second);
+    workspace.update(cx, |workspace, cx| workspace.activate(first, cx));
+    cx.run_until_parked();
+
+    open_goto(&app.shell, cx);
+    cx.simulate_input("login");
+    cx.run_until_parked();
+    assert!(
+        titles(&app.shell, cx)
+            .iter()
+            .any(|title| title.as_ref() == "feature-login")
+    );
+    workspace.update(cx, |workspace, cx| workspace.activate(second, cx));
+    cx.run_until_parked();
+    assert!(
+        app.shell
+            .read_with(cx, |shell, _| shell.palette().is_none())
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    for repo in [&other, app.repo()] {
+        assert_ne!(
+            repo.git(&["branch", "--show-current"]).trim(),
+            "feature-login"
+        );
+    }
+}

@@ -13,7 +13,8 @@
 //!   to an explicit lease): every commit the push replaces must have been on the local branch
 //!   at some point (its tip or its reflog). A teammate's commit that only arrived by a fetch
 //!   was not, so the dialog says "The remote has commits you haven't integrated", lists them
-//!   and offers Pull. Replacing them anyway is a separate, explicit step that names them.
+//!   and offers Pull, or a merge when the branch pulls from elsewhere (a fork). Replacing them
+//!   anyway is a separate, explicit step that names them.
 //! - **Lease**: a push someone made after the last fetch is refused by git, and the refusal
 //!   banner offers a fetch.
 //!
@@ -39,6 +40,7 @@ use lycoris_ui::{Button, Dialog, StyledExt as _};
 
 use super::controller::SyncController;
 use super::verb::current_branch;
+use crate::operations::MergeIntoCurrent;
 use crate::shell::{close_dialog, dialog_handler};
 
 /// How many commits the dialog lists by subject.
@@ -61,6 +63,9 @@ pub(crate) struct Plan {
     /// snapshot when the replaced branch is the upstream; `None` when it is another branch
     /// (a fork's), which the dialog then counts in the background.
     pub(crate) replaced: Option<usize>,
+    /// Whether the replaced branch is the one a pull brings in. A fork's branch is not: the
+    /// branch pulls from the parent, so its commits come in by a merge.
+    pub(crate) pulled: bool,
 }
 
 impl Plan {
@@ -75,14 +80,15 @@ impl Plan {
         let tracking = snapshot.branches.iter().find(|candidate| {
             candidate.kind == BranchKind::Remote && candidate.name == tracking_name.as_bytes()
         })?;
-        let replaced = branch
+        let upstream = branch
             .upstream
             .as_ref()
-            .filter(|upstream| upstream.full_name == tracking.full_name)
-            .and_then(|upstream| match upstream.state {
-                UpstreamState::Tracking(counts) => Some(counts.behind),
-                UpstreamState::Gone => None,
-            });
+            .filter(|upstream| upstream.full_name == tracking.full_name);
+        let pulled = upstream.is_some();
+        let replaced = upstream.and_then(|upstream| match upstream.state {
+            UpstreamState::Tracking(counts) => Some(counts.behind),
+            UpstreamState::Gone => None,
+        });
         Some(Plan {
             branch: name.to_string(),
             local: branch.oid,
@@ -90,6 +96,7 @@ impl Plan {
             destination: route.destination.clone(),
             lease: tracking.oid,
             replaced,
+            pulled,
         })
     }
 
@@ -106,6 +113,11 @@ impl Plan {
     /// The replaced branch as the dialog names it: `main on origin`.
     fn target(&self) -> String {
         format!("{} on {}", self.destination, self.remote)
+    }
+
+    /// The replaced branch's remote-tracking branch: `origin/main`.
+    fn tracking(&self) -> String {
+        format!("{}/{}", self.remote, self.destination)
     }
 }
 
@@ -246,7 +258,7 @@ impl ForcePushDialog {
         if self.unintegrated().is_empty() || self.replacing {
             self.force_push(window, cx);
         } else {
-            self.pull(window, cx);
+            self.integrate(window, cx);
         }
     }
 
@@ -277,6 +289,18 @@ impl ForcePushDialog {
         self.controller.update(cx, |controller, cx| {
             controller.pull(PullMode::Configured, cx);
         });
+    }
+
+    /// Goes to where the replaced branch's commits come into the branch: a pull, or the merge
+    /// picker with that branch selected when a pull brings in another one.
+    fn integrate(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.plan.pulled {
+            self.pull(window, cx);
+            return;
+        }
+        close_dialog(window, cx);
+        let branch = Some(self.plan.tracking());
+        window.dispatch_action(Box::new(MergeIntoCurrent { branch }), cx);
     }
 
     /// Moves to the explicit "Replace anyway" step.
@@ -369,20 +393,32 @@ impl ForcePushDialog {
                  delete them:"
             )),
             commit_list(theme, &named),
-            text("Pull to bring them into your branch, then push again.".to_owned()),
+            text(if self.plan.pulled {
+                "Pull to bring them into your branch, then push again.".to_owned()
+            } else {
+                format!(
+                    "Merge {} to bring them into your branch, then push again.",
+                    self.plan.tracking()
+                )
+            }),
         ];
         let replace = Button::new("force-push-replace-anyway", "Replace anyway…")
             .ghost()
             .on_click(cx.listener(|this, _, _, cx| this.replace_anyway(cx)))
             .into_any_element();
-        let pull = Button::new("force-push-pull", "Pull")
+        let (id, label) = if self.plan.pulled {
+            ("force-push-pull", "Pull")
+        } else {
+            ("force-push-merge", "Merge…")
+        };
+        let integrate = Button::new(id, label)
             .primary()
-            .on_click(cx.listener(|this, _, window, cx| this.pull(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.integrate(window, cx)))
             .into_any_element();
         (
             "The remote has commits you haven't integrated".to_owned(),
             body,
-            vec![cancel, replace, pull],
+            vec![cancel, replace, integrate],
         )
     }
 }

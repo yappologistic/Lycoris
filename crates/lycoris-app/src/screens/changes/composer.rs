@@ -216,14 +216,8 @@ enum Signing {
 
 impl Signing {
     /// From `commit.gpgSign` and `gpg.format`.
-    fn from_config(sign: Option<&str>, format: Option<&str>) -> Option<Signing> {
-        let enabled = sign.is_some_and(|value| {
-            matches!(
-                value.to_ascii_lowercase().as_str(),
-                "true" | "yes" | "on" | "1"
-            )
-        });
-        enabled.then(|| match format.map(str::to_ascii_lowercase).as_deref() {
+    fn from_config(sign: bool, format: Option<&str>) -> Option<Signing> {
+        sign.then(|| match format.map(str::to_ascii_lowercase).as_deref() {
             Some("ssh") => Signing::Ssh,
             Some("x509") => Signing::X509,
             _ => Signing::Gpg,
@@ -676,7 +670,7 @@ impl Composer {
             let value = |key: &str| repository.config_value(key).ok().flatten();
             let template = read_template(&repository);
             let signing = Signing::from_config(
-                value("commit.gpgSign").as_deref(),
+                repository.config_flag("commit.gpgSign").unwrap_or(false),
                 value("gpg.format").as_deref(),
             );
             let signing_key = signing
@@ -1764,7 +1758,8 @@ impl Composer {
             .amend
             .then(|| self.amend_of.or(self.context.head))
             .flatten();
-        // Each line a hook prints shows as the job's progress while it runs.
+        // Each line a hook prints shows as the job's progress while it runs. Cancel in the task
+        // list stops a commit whose hook hangs; the value says whether it came too late.
         let job = Job::local(label, move |job| {
             if let Some(loaded) = amends
                 && job.repository().head()?.oid() != Some(loaded)
@@ -1773,17 +1768,21 @@ impl Composer {
                     reason: AMEND_TARGET_MOVED.to_owned(),
                 });
             }
-            job.repository().create_commit_reporting(&request, |line| {
-                job.report(lycoris_git::Progress {
-                    phase: line.to_owned(),
-                    done: 0,
-                    total: None,
-                    bytes: None,
-                    finished: false,
-                });
-            })
+            let outcome =
+                job.repository()
+                    .create_commit_reporting(&request, job.interrupt(), |line| {
+                        job.report(lycoris_git::Progress {
+                            phase: line.to_owned(),
+                            done: 0,
+                            total: None,
+                            bytes: None,
+                            finished: false,
+                        });
+                    })?;
+            Ok((outcome, job.interrupt().is_interrupted()))
         })
-        .destructive(kind, CaptureScope::new());
+        .destructive(kind, CaptureScope::new())
+        .cancellable();
         let target = model.read(cx).id;
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         self.problem = None;
@@ -1804,18 +1803,20 @@ impl Composer {
     fn finish_commit(
         &mut self,
         model: &Entity<RepositoryModel>,
-        result: Result<JobOutcome<CommitOutcome>, JobError>,
+        result: Result<JobOutcome<(CommitOutcome, bool)>, JobError>,
         push: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        // A failed job was posted by the queue; the draft stays for another try.
+        // A failed job was posted by the queue, a cancelled one changed nothing; the draft stays
+        // for another try.
         let Ok(outcome) = result else {
             cx.notify();
             return;
         };
         let target = model.read(cx).id;
         let shown = self.context.repo == Some(target);
-        let problem = match outcome.value {
+        let (value, cancelled) = outcome.value;
+        let problem = match value {
             CommitOutcome::Committed { oid, .. } => {
                 Self::forget_draft(target, cx);
                 if shown {
@@ -1840,8 +1841,23 @@ impl Composer {
                         },
                     );
                 }
+                if cancelled {
+                    crate::notices::post(
+                        lycoris_state::NewNotice::info(
+                            "The commit was already made when you cancelled it",
+                        )
+                        .detail(if push {
+                            "It was not pushed. Undo last commit takes it back."
+                        } else {
+                            "Undo last commit takes it back."
+                        })
+                        .scope(target),
+                        cx,
+                    );
+                }
                 cx.emit(ComposerEvent::Committed {
-                    push,
+                    // Cancelling "Commit and push" must at least stop the push.
+                    push: push && !cancelled,
                     model: model.clone(),
                 });
                 None
@@ -2451,15 +2467,11 @@ mod tests {
 
     #[test]
     fn signing_follows_git_config() {
-        assert_eq!(Signing::from_config(None, Some("ssh")), None);
-        assert_eq!(Signing::from_config(Some("false"), Some("ssh")), None);
+        assert_eq!(Signing::from_config(false, Some("ssh")), None);
+        assert_eq!(Signing::from_config(true, Some("ssh")), Some(Signing::Ssh));
+        assert_eq!(Signing::from_config(true, None), Some(Signing::Gpg));
         assert_eq!(
-            Signing::from_config(Some("true"), Some("ssh")),
-            Some(Signing::Ssh)
-        );
-        assert_eq!(Signing::from_config(Some("yes"), None), Some(Signing::Gpg));
-        assert_eq!(
-            Signing::from_config(Some("1"), Some("x509")),
+            Signing::from_config(true, Some("x509")),
             Some(Signing::X509)
         );
     }

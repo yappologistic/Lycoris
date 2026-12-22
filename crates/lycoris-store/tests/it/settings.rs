@@ -9,8 +9,8 @@ use std::path::Path;
 use expect_test::expect;
 use lycoris_store::{
     AccentSetting, DateSetting, DensitySetting, DiffView, FontChoice, GITHUB_COM_CLIENT_ID,
-    GitHubHost, Paths, SavedQuery, Settings, SettingsWarning, StagingMode, SwitchWithChanges,
-    ThemeSetting, load_settings, save_settings,
+    GitHubHost, Paths, SavedQuery, Settings, SettingsWarning, StagingMode, StoreError,
+    SwitchWithChanges, ThemeSetting, carry_changes, load_settings, save_settings,
 };
 
 fn temp_paths() -> (tempfile::TempDir, Paths) {
@@ -639,36 +639,6 @@ fn a_save_replaces_a_value_that_did_not_load() {
     );
 }
 
-/// The file broke between loading and saving (an editor saved half a change): it is moved
-/// aside like on load, and the documented file takes its place.
-#[test]
-fn a_file_broken_since_loading_is_backed_up_before_the_save() {
-    let (_root, paths) = temp_paths();
-    let broken = "[appearance\n";
-    write_settings(&paths, broken);
-    let mut settings = Settings::default();
-    settings.diff.wrap = true;
-
-    save_settings(&paths, &settings).unwrap();
-
-    let names = dir_names(&paths.config);
-    assert_eq!(names.len(), 2, "{names:?}");
-    let backup = names
-        .iter()
-        .find(|name| name.starts_with("settings.toml.bad-"))
-        .unwrap();
-    assert_eq!(
-        fs::read_to_string(paths.config.join(backup)).unwrap(),
-        broken
-    );
-    let written = fs::read_to_string(paths.settings_file()).unwrap();
-    assert!(
-        written.starts_with("version = 1\n\n[appearance]\n"),
-        "{written}"
-    );
-    assert_eq!(load_settings(&paths).0, settings);
-}
-
 #[test]
 fn a_bad_value_falls_back_to_its_default_without_losing_the_rest() {
     let (_root, paths) = temp_paths();
@@ -780,48 +750,70 @@ fn a_newer_file_version_loads_with_a_warning() {
     assert_eq!(settings.version, 7, "saving must not claim an older format");
 }
 
+/// `settings.toml` as a link into a dotfiles folder, holding `text`. Returns the linked file.
+fn link_settings(root: &Path, paths: &Paths, text: &str) -> std::path::PathBuf {
+    let kept = root.join("dotfiles-settings.toml");
+    fs::write(&kept, text).unwrap();
+    fs::create_dir_all(&paths.config).unwrap();
+    std::os::unix::fs::symlink(&kept, paths.settings_file()).unwrap();
+    kept
+}
+
+/// A typo in the file is the user's to fix: starting (defaults load) and saving (refused)
+/// leave the file, and the link it may be, exactly as they are.
 #[test]
-fn an_invalid_file_is_backed_up_and_defaults_load() {
-    let (_root, paths) = temp_paths();
+fn an_invalid_file_is_never_moved_or_written() {
     let broken = "[appearance\ntheme = \"dark\"\n";
-    write_settings(&paths, broken);
+    for linked in [false, true] {
+        let (root, paths) = temp_paths();
+        if linked {
+            link_settings(root.path(), &paths, broken);
+        } else {
+            write_settings(&paths, broken);
+        }
 
-    let (settings, warnings) = load_settings(&paths);
+        let (settings, warnings) = load_settings(&paths);
+        assert_eq!(settings, Settings::default());
+        let [SettingsWarning::InvalidFile { message }] = warnings.as_slice() else {
+            panic!("expected one InvalidFile warning, got {warnings:?}");
+        };
+        assert_ne!(message, "");
 
-    assert_eq!(settings, Settings::default());
-    let [
-        SettingsWarning::InvalidFile {
-            backup: Some(backup),
-            message,
-        },
-    ] = warnings.as_slice()
-    else {
-        panic!("expected one InvalidFile warning with a backup, got {warnings:?}");
-    };
-    assert_ne!(message, "");
-    assert!(
-        !paths.settings_file().exists(),
-        "the broken file is moved, not copied"
-    );
-    assert_eq!(backup.parent(), Some(paths.config.as_path()));
-    let name = backup.file_name().unwrap().to_str().unwrap();
-    assert!(name.starts_with("settings.toml.bad-"), "{name}");
-    assert_eq!(fs::read_to_string(backup).unwrap(), broken);
+        let mut changed = Settings::default();
+        changed.diff.wrap = true;
+        let result = save_settings(&paths, &changed);
+        assert!(
+            matches!(result, Err(StoreError::InvalidSettings { .. })),
+            "{result:?}"
+        );
 
-    // A second broken file in the same second gets its own backup.
-    write_settings(&paths, broken);
-    let (_, warnings) = load_settings(&paths);
-    let [
-        SettingsWarning::InvalidFile {
-            backup: Some(second),
-            ..
-        },
-    ] = warnings.as_slice()
-    else {
-        panic!("expected a second backup, got {warnings:?}");
-    };
-    assert_ne!(second, backup);
-    assert_eq!(dir_names(&paths.config).len(), 2);
+        assert_eq!(fs::read_to_string(paths.settings_file()).unwrap(), broken);
+        let kind = fs::symlink_metadata(paths.settings_file()).unwrap();
+        assert_eq!(kind.file_type().is_symlink(), linked);
+        assert_eq!(dir_names(&paths.config), ["settings.toml"]);
+    }
+}
+
+/// What the user wrote into the file and what they changed in the app since both stay; where
+/// both changed the same value, the app's is the later one.
+#[test]
+fn changes_made_in_the_app_are_carried_over_to_the_fixed_file() {
+    let base = Settings::default();
+    let mut file = base.clone();
+    file.appearance.theme = ThemeSetting::Light;
+    file.appearance.ui_size = 15.0;
+    file.git.clone_folder = "~/src".to_owned();
+    let mut mine = base.clone();
+    mine.appearance.ui_size = 14.0;
+    mine.diff.wrap = !base.diff.wrap;
+
+    let merged = carry_changes(&file, &base, &mine).unwrap();
+
+    let mut expected = file.clone();
+    expected.appearance.ui_size = 14.0;
+    expected.diff.wrap = !base.diff.wrap;
+    assert_eq!(merged, expected);
+    assert_eq!(carry_changes(&file, &base, &base).unwrap(), file);
 }
 
 /// The new contents arrive by renaming a fully written temporary file over the old one: a

@@ -1,7 +1,7 @@
 //! The commit context menu and the floating action bar's commands.
 //!
 //! Sections, top to bottom: the rewrite verbs (reword, squash, fixup, move, edit history,
-//! amend with the staged changes, move to a new branch, and amend and undo on `HEAD`), the
+//! amend with the staged changes, move to a new branch, split, and amend and undo on `HEAD`), the
 //! commands that apply a commit elsewhere (revert, cherry-pick onto the current or another
 //! branch, reset, checkout), the create-here commands, the copy commands and "View on
 //! GitHub" (with "Copy tag name" for a tagged commit), and last the destructive ones: drop,
@@ -32,7 +32,7 @@ use super::actions::{
     AmendWithStaged, CheckoutCommit, CherryPick, CherryPickOnto, CopyMessage, CopySha,
     CopyShortSha, CreateBranchHere, CreateTagHere, Drop as DropCommits, EditHistoryFromHere,
     FixupIntoParent, MoveDown, MoveToNewBranch, MoveUp, ResetToHere, RevertCommit, Reword,
-    SquashIntoParent, ViewOnGitHub,
+    SplitCommit, SquashIntoParent, ViewOnGitHub,
 };
 use crate::keymap;
 use crate::screens::changes::{AmendLastCommit, UndoLastCommit};
@@ -332,6 +332,12 @@ fn entries(facts: &MenuFacts) -> Vec<Entry> {
             "Move to new branch…".into(),
             Box::new(MoveToNewBranch),
             can.move_to_branch,
+            false,
+        )),
+        Some((
+            super::split::SPLIT_COMMIT.into(),
+            Box::new(SplitCommit),
+            can.split,
             false,
         )),
     ];

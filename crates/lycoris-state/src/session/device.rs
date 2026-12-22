@@ -124,18 +124,20 @@ async fn run(
     };
     this.update(cx, |sign_in, cx| sign_in.set_state(waiting, cx))
         .map_err(|_| SignInError::Api(super::gone()))?;
-    let mut waited = std::time::Duration::ZERO;
+    // The code runs out on the clock, whether the time went to waiting or to slow polls.
+    let shown_at = cx.background_executor().now();
     loop {
-        let interval = authorization.interval();
-        cx.background_executor().timer(interval).await;
-        waited = waited.saturating_add(interval);
+        cx.background_executor()
+            .timer(authorization.interval())
+            .await;
         match flow.poll(&mut authorization).await {
             Ok(DevicePoll::Pending) => {}
             Ok(DevicePoll::Authorized(token)) => return Ok(token),
             // A poll that got no answer says nothing about the code, which the user may be
             // typing on GitHub right now: poll again at the interval while it is valid.
             Err(DeviceFlowError::Api(error))
-                if got_no_answer(&error) && waited < authorization.expires_in =>
+                if got_no_answer(&error)
+                    && cx.background_executor().now() - shown_at < authorization.expires_in =>
             {
                 tracing::info!(%error, "a device sign-in poll got no answer; polling again");
             }
@@ -145,11 +147,11 @@ async fn run(
 }
 
 /// Whether a request failed without an answer about it: no network for a moment, a timeout,
-/// or a failure on GitHub's side (a 5xx).
+/// or a status that says nothing about the code ([`is_no_verdict`](super::is_no_verdict)).
 fn got_no_answer(error: &ApiError) -> bool {
     match error {
         ApiError::Transport(TransportError::Connect(_) | TransportError::Timeout(_)) => true,
-        ApiError::Http { status, .. } => status.is_server_error(),
+        ApiError::Http { status, .. } => super::is_no_verdict(*status),
         _ => false,
     }
 }

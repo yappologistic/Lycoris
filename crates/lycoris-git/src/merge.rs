@@ -2,7 +2,7 @@
 //! changes, and the read-only preview that tells the branch picker what a merge would do
 //! before anything changes.
 
-use bstr::{BString, ByteSlice as _};
+use bstr::{BStr, BString, ByteSlice};
 
 use crate::sequencer::IfUnchanged;
 use crate::{GitError, Head, IntegrationOutcome, Interrupt, Oid, Operation, Repository};
@@ -37,11 +37,11 @@ const NOTHING_TO_SQUASH: &[u8] = b"Already up to date";
 /// A merge of another branch into the current one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeRequest {
-    /// What to merge, named as the user knows it and as git resolves it: a branch (`main`), a
-    /// remote-tracking branch (`origin/main`), a tag or a commit id. git's message follows
-    /// the name ("Merge branch 'main'", "Merge remote-tracking branch 'origin/main'"); a full
-    /// ref name (`refs/heads/main`) is quoted in full, which is the way to disambiguate a
-    /// branch from a tag of the same name.
+    /// What to merge. A branch the user picked is its full ref name (`refs/heads/main`,
+    /// `refs/remotes/origin/main`): git resolves a short name to a tag before a branch, so only
+    /// the full name is sure to mean that branch. The merge message still reads as if the
+    /// short name had been typed ("Merge branch 'main'", "Merge remote-tracking branch
+    /// 'origin/main'"). Anything else (a tag, a commit id, a short name) goes to git as it is.
     pub theirs: BString,
     /// Create a merge commit even when a fast-forward is possible (`--no-ff`). When false, the
     /// user's `merge.ff` setting applies, as on the command line.
@@ -166,11 +166,71 @@ impl Repository {
         if request.no_ff {
             command = command.arg("--no-ff");
         }
+        let theirs = self.unambiguous_name(request.theirs.as_bstr());
+        if theirs == request.theirs
+            && let Some(message) = self.merge_message(request.theirs.as_bstr())?
+        {
+            command = command
+                .args(["--no-log", "-m"])
+                .arg(message.to_os_str_lossy());
+        }
         let output = command
             .arg("--end-of-options")
-            .arg(request.theirs.to_os_str_lossy())
+            .arg(theirs.to_os_str_lossy())
             .run(&Interrupt::new())?;
         self.settle(head_before, output, IfUnchanged::UpToDate)
+    }
+
+    /// The name to give git for the ref or revision `name`: the short name of a branch while git
+    /// resolves it to that very branch (its messages, conflict markers and reflog then read as
+    /// on the command line), else `name` itself.
+    fn unambiguous_name<'a>(&self, name: &'a BStr) -> &'a BStr {
+        let short = name
+            .strip_prefix(b"refs/heads/")
+            .or_else(|| name.strip_prefix(b"refs/remotes/"));
+        let Some(short) = short.map(ByteSlice::as_bstr) else {
+            return name;
+        };
+        // 40 hexadecimal digits are a commit id to git, whatever branch has that name.
+        if short.to_str().is_ok_and(|text| text.parse::<Oid>().is_ok()) {
+            return name;
+        }
+        // The same lookup order as git's: a tag comes before a branch, a local branch before
+        // a remote-tracking one. A name that cannot be looked up is not known to be safe.
+        match self.gix().try_find_reference(short) {
+            Ok(Some(found)) if found.name().as_bstr() == name => short,
+            _ => name,
+        }
+    }
+
+    /// The message git would give the merge of the branch `full` (a full ref name) had it been
+    /// named by its short name: "Merge branch 'x' into topic", with git's own rules for the
+    /// "into" part and the list `merge.log` asks for (`git fmt-merge-msg`). `None` when `full`
+    /// is not a branch, does not exist, or has nothing `HEAD` lacks, so that no message is
+    /// needed.
+    fn merge_message(&self, full: &BStr) -> Result<Option<BString>, GitError> {
+        let (kind, short) = if let Some(short) = full.strip_prefix(b"refs/heads/") {
+            ("branch", short)
+        } else if let Some(short) = full.strip_prefix(b"refs/remotes/") {
+            ("remote-tracking branch", short)
+        } else {
+            return Ok(None);
+        };
+        let Some(tip) = self.ref_value(full)? else {
+            return Ok(None);
+        };
+        // One line as `git fetch` writes them to `FETCH_HEAD`, for the repository itself (`.`).
+        let mut line = BString::from(format!("{tip}\t\t{kind} '"));
+        line.extend_from_slice(short);
+        line.extend_from_slice(b"' of .\n");
+        let output = self
+            .git()
+            .arg("fmt-merge-msg")
+            .stdin(line)
+            .run(&Interrupt::new())?
+            .ensure_success()?;
+        let message = output.stdout.trim_ascii();
+        Ok((!message.is_empty()).then(|| message.into()))
     }
 
     /// `git merge --squash`: see [`merge`](Self::merge).
@@ -179,7 +239,10 @@ impl Repository {
         let output = self
             .git()
             .args(["merge", "--squash", "--end-of-options"])
-            .arg(request.theirs.to_os_str_lossy())
+            .arg(
+                self.unambiguous_name(request.theirs.as_bstr())
+                    .to_os_str_lossy(),
+            )
             .run(&Interrupt::new())?;
         if output.success() {
             // "Already up to date. (nothing to squash)": HEAD has everything; whatever is
@@ -307,9 +370,9 @@ impl Repository {
     }
 
     /// The default branch of `remote` as this clone knows it, for "Update from default
-    /// branch": its name as git resolves it (`upstream/main`) and its commit. It is the
-    /// branch `refs/remotes/<remote>/HEAD` names, else `<remote>/main`, else
-    /// `<remote>/master`; `None` when the clone has none of them (fetch first). Read-only.
+    /// branch": its short name (`upstream/main` for the ref `refs/remotes/upstream/main`) and
+    /// its commit. It is the branch `refs/remotes/<remote>/HEAD` names, else `<remote>/main`,
+    /// else `<remote>/master`; `None` when the clone has none of them (fetch first). Read-only.
     pub fn remote_default_branch(&self, remote: &str) -> Result<Option<(BString, Oid)>, GitError> {
         let prefix = format!("refs/remotes/{remote}/");
         let named = self

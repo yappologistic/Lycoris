@@ -134,6 +134,8 @@ fn upstreams_are_set_and_removed() {
     let repo = TestRepo::script(TWO_COMMITS);
     repo.git(&["remote", "add", "origin", "/nonexistent"]);
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // A tag of the same name is not the upstream, and not in the way.
+    repo.git(&["tag", "origin/main"]);
     let engine = open(&repo);
 
     engine.set_upstream("main", Some("origin/main")).unwrap();
@@ -143,8 +145,8 @@ fn upstreams_are_set_and_removed() {
         "refs/heads/main\n"
     );
     assert_eq!(
-        repo.git(&["rev-parse", "--abbrev-ref", "main@{upstream}"]),
-        "origin/main\n"
+        repo.git(&["rev-parse", "--symbolic-full-name", "main@{upstream}"]),
+        "refs/remotes/origin/main\n"
     );
 
     engine.set_upstream("main", None).unwrap();

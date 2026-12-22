@@ -33,7 +33,7 @@
 //! Back and Forward find it again by its run id, which GitHub never reuses on a host.
 
 mod access;
-mod artifacts;
+pub(crate) mod artifacts;
 mod attempts;
 mod badge;
 mod commands;

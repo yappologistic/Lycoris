@@ -134,7 +134,7 @@ pub(crate) fn signed_in(
 /// The app over `repo`, signed in, serving the Inbox's first poll and `rest`: for a test that
 /// hosts a Files tab on its own and never shows the Pull requests screen, so its list is not
 /// asked for.
-fn signed_in_elsewhere(
+pub(crate) fn signed_in_elsewhere(
     repo: TestRepo,
     rest: Vec<String>,
     cx: &mut TestAppContext,
@@ -549,7 +549,7 @@ fn listed(tab: &Entity<PullFilesView>, cx: &mut VisualTestContext) -> Vec<(Strin
 
 /// What the files and marks scopes ask GitHub for ada/widgets #7: no files, no marks. The
 /// clone's diff replaces GitHub's listing.
-fn clone_github() -> Vec<String> {
+pub(crate) fn clone_github() -> Vec<String> {
     let pull = "https://api.github.com/repos/ada/widgets/pulls/7";
     vec![
         get(pull, json!({ "number": 7 })),

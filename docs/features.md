@@ -36,6 +36,7 @@ The title bar holds the repository switcher (`Ctrl+T`), the branch switcher (`Ct
 A repository's menu in the switcher copies its name (the alias, if it has one) or its clone URL, and "Move to trash…" sends the folder to the desktop's trash after a confirmation, from where it can be restored.
 On a desktop without a folder-chooser portal, adding, locating or scanning for repositories asks for the folder's path as text (`~` is your home folder).
 The status bar shows a summary of the screen, key hints, and a task list with running and finished operations: their progress, output, Cancel and Retry.
+A commit held up by a slow hook can be cancelled there too: the hook gets the same signal as Ctrl+C in a terminal, nothing is committed, what was staged stays staged, and the message stays in its fields.
 The window's title names the active repository ("widgets — Lycoris"), for taskbars, Alt+Tab and window rules.
 
 `F6` moves between panes, `Alt+Left` and `Alt+Right` go back and forward, and `Ctrl+\` hides the sidebar.
@@ -119,6 +120,10 @@ The graph stays readable with thousands of branches.
   On a tagged commit, the menu also copies the tag name or deletes the tag (undoable).
 - An interactive rebase editor for longer edits ("Edit history from here…").
   Commits can also be dragged to reorder or squash them.
+- "Split commit…" makes two commits of one.
+  Choose the files, hunks or lines of the first commit and write both messages; the rest becomes the second commit, and the commits above follow.
+  The author, the date and your uncommitted changes stay as they are, and one undo puts everything back.
+  A merge commit cannot be split.
 - Search (`Ctrl+F`) finds commits by message, author, SHA, path or changed text.
 - Compare (`Ctrl+Shift+B`) shows the commits and files between any two branches, tags or commits.
 - A file has its own history across renames, line history, and blame.
@@ -161,6 +166,7 @@ The keys are `Ctrl+Shift+Up` (push), `Ctrl+Shift+Down` (pull) and `Ctrl+Shift+T`
   That second choice is remembered for the branch in the repository's git config, so the question comes back only if the destination changes.
 - A rejected push is explained in plain words.
 - Force push first checks that it would not delete commits you never had, and names them if it would.
+  It then offers to pull them first, or to merge them when the branch it would replace is not the one you pull from.
 - You can push to another remote or branch ("Push to…"; the refspec is shown first), fork and push when you have no write access, and sync a fork.
 - Refusals from GitHub come with the way out: branch rules, detected secrets (remove them, or bypass with a reason) and a private email address.
 
@@ -217,13 +223,26 @@ In a window less than 640 px high, the header of a pull request or an issue is c
 - a pending review, submitted as approve, request changes or comment (`R` opens "Review changes");
 - suggested changes you can apply.
 
+The commit picker shows all commits, one commit, several in a row, or everything since your last review.
+You can comment in each of these views.
+GitHub takes comments only on the latest version of the lines a pull request changes, so Lycoris finds your line there and sends the comment for it.
+When a later commit changed the line, or the pull request as a whole does not change it, the reason shows under the line and nothing is sent.
+Threads and pending comments show in these views where their line is certain.
+A draft stays with the view it was written in.
+
 **The merge box** shows what blocks a merge and merges with the methods the repository allows.
 It also handles auto-merge, the merge queue, updating the branch and deleting it afterwards.
+When the pull request conflicts with its base, "Resolve conflicts" (also in the palette) checks out its branch at the latest commit, merges the latest base into it and opens the conflict editor.
+Uncommitted changes are stashed only after you agree.
+Once the merge is concluded, or when it had no conflicts after all, "Push to pull request" is offered; nothing is pushed by itself.
+A local branch that has diverged from the pull request is checked out but not merged into, and "Pull" is offered.
+When the repository is not in Lycoris, the conflicts open on GitHub and you can clone it.
 On a merged pull request, "Revert" asks first, then opens GitHub's revert pull request and shows it.
 
 **Conversations** have find (`Ctrl+F`), saved replies (`Ctrl+.`) and each comment's edit history.
 Unsent comments survive a restart.
 A line comment refused by GitHub comes back under its lines with its text and the reason.
+When the pull request got new commits since the lines were read, a line comment is not sent and its text stays.
 When a comment gets no clear answer (a time-out or a server error), Lycoris reads the pull request again: a comment that arrived shows as GitHub has it, and one that did not comes back with a note that it may not have been sent.
 Images and videos can be attached once you turn uploads on in Settings → Accounts; this works on github.com only.
 
@@ -286,7 +305,10 @@ Lycoris keeps running after the window closes, and starts at login, only when yo
 - A file with bidirectional Unicode control characters is shown under the same warning as in diffs.
 
 **Releases** lists a repository's releases with their notes and assets.
-An asset opens in the browser to download.
+Click an uploaded file to save it in your download folder; a file already there is never replaced.
+The row counts while it downloads (with a cancel button), then shows the file in its folder.
+Its menu has "Save as…" and its link, and `D` lists the files of the release under the cursor.
+Files of private repositories work too. A source archive opens in the browser.
 A release's menu opens it on GitHub, copies its link, copies its tag name, edits it or deletes it.
 The arrow keys (or `J` and `K`) move between releases, and `Enter` opens the one under the cursor on GitHub.
 Open it from the sidebar or with "Show releases" in the palette.
@@ -301,7 +323,13 @@ Open it from the sidebar or with "Show releases" in the palette.
   The button says what happens: "Publish release", "Save draft" or "Update release" (`Ctrl+Enter`).
 - If GitHub refuses (a tag that already has a release, a target it does not know), the reason shows in the dialog and nothing is lost.
 - "Delete release" asks first; the release and its uploaded files go, the tag stays.
-- Uploading assets is done on GitHub (the release's page).
+- Files: "Add files…", or drop them on the dialog.
+  Each shows its size and progress, and can be cancelled, removed or replaced.
+  An empty file, one of 2 GiB or more, and a name the release already has are refused with the reason.
+- A release with files is saved as a draft first and published once every file is on GitHub.
+  If one fails, the draft stays and says so; "Retry" sends only that file.
+  You can close the dialog: the upload goes on, and the task centre shows it.
+  Uploads do not survive quitting: the draft stays with the files that arrived.
 
 ## Worktrees, submodules and Git LFS
 
@@ -322,6 +350,7 @@ A repository that uses it says so when the tool is missing or the repository is 
 - **Command palette** (`Ctrl+K` or `Ctrl+Shift+P`): every command, with its shortcut.
 - **Go to anything** (`Ctrl+P`): jump to a repository, branch, tag, commit, file or pull request, or to a pasted GitHub link.
 - **Search** (`Ctrl+Shift+K`): issues and pull requests across GitHub, with completion of the search qualifiers.
+- **Your own commands**: name a command line in `settings.toml` and run it from the palette in the open repository, with its output in the task list ([how](configuration.md#commands)).
 - **Shortcut sheet** (`Ctrl+/`): every key binding as it is right now, searchable.
 - **Open GitHub URL…** in the palette opens a pasted pull request, issue, run, commit or file link in the app.
 

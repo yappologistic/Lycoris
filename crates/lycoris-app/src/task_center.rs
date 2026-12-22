@@ -30,7 +30,7 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_git::{LoggedCommand, command_log};
 use lycoris_state::{TaskCenter, TaskEntry, TaskId, TaskState};
-use lycoris_theme::{ActiveTheme as _, metrics};
+use lycoris_theme::{ActiveTheme as _, Theme, metrics};
 use lycoris_ui::{
     Button, ButtonSize, Icon, ListHeader, PopoverAnchor, PopoverPlacement, PopoverSurface,
     ProgressBar, Spinner, StyledExt as _, menu_actions,
@@ -95,6 +95,7 @@ pub struct TaskIndicator {
     restore_focus: Option<FocusHandle>,
     /// The finished task whose output is expanded.
     output: Option<TaskId>,
+    output_scroll: ScrollHandle,
     scroll: ScrollHandle,
     /// The engine's command log as it was when the popover opened or a task last changed.
     commands: Vec<LoggedCommand>,
@@ -128,6 +129,7 @@ impl TaskIndicator {
             focus: cx.focus_handle(),
             restore_focus: None,
             output: None,
+            output_scroll: ScrollHandle::new(),
             scroll: ScrollHandle::new(),
             commands: Vec::new(),
             commands_shown: false,
@@ -199,6 +201,15 @@ impl TaskIndicator {
         } else {
             Some(id)
         };
+        self.output_scroll = ScrollHandle::new();
+        if self
+            .tasks
+            .read(cx)
+            .get(id)
+            .is_some_and(|task| task.output.is_some())
+        {
+            self.output_scroll.scroll_to_bottom();
+        }
         cx.notify();
     }
 
@@ -320,9 +331,23 @@ impl TaskIndicator {
     ) -> AnyElement {
         let tasks = self.tasks.read(cx);
         let can_cancel = tasks.can_cancel(task.id);
+        let expanded = self.output == Some(task.id);
+        let printed = task.output.clone().filter(|output| !output.is_empty());
+        let has_output = printed.is_some();
+        // New lines stay in view unless the user scrolled up to read earlier ones.
+        let scroll = &self.output_scroll;
+        if expanded && scroll.offset().y <= -scroll.max_offset().y {
+            scroll.scroll_to_bottom();
+        }
         let theme = cx.theme();
         let (fraction, status) = match &task.state {
             TaskState::Queued => (None, "Queued".to_owned()),
+            // What it printed last says more than a progress bar without a measure.
+            TaskState::Running { .. } if let Some(output) = &task.output => {
+                let last = output.lines().next_back().map(str::trim);
+                let last = last.filter(|line| !line.is_empty()).unwrap_or("Running");
+                (None, last.to_owned())
+            }
             TaskState::Running { progress } => {
                 let (fraction, text) = progress_text(progress.as_ref());
                 (Some(fraction), text)
@@ -353,6 +378,9 @@ impl TaskIndicator {
                             .text_color(theme.colors.text_primary)
                             .child(task.label.clone()),
                     )
+                    .when(has_output, |row| {
+                        row.child(Self::output_button(index, id, expanded, cx))
+                    })
                     .when(can_cancel, |row| {
                         row.child(
                             div()
@@ -372,11 +400,18 @@ impl TaskIndicator {
             .when(fraction.is_none(), |row| {
                 row.child(
                     div()
+                        .debug_selector(move || format!("task-status-{index}"))
+                        .truncate()
                         .type_style(theme.typography.sm())
                         .text_color(theme.colors.text_tertiary)
                         .child(status),
                 )
             })
+            .children(
+                printed
+                    .filter(|_| expanded)
+                    .map(|output| output_text(index, output, &self.output_scroll, theme)),
+            )
             .into_any_element()
     }
 
@@ -417,7 +452,7 @@ impl TaskIndicator {
                 output: Some(output),
                 ..
             } => Some(output.clone()),
-            _ => None,
+            _ => task.output.clone().filter(|output| !output.is_empty()),
         };
         let expanded = self.output == Some(task.id);
         let ran = task
@@ -467,27 +502,7 @@ impl TaskIndicator {
                         .flex()
                         .gap_1()
                         .when(output.is_some(), |actions| {
-                            actions.child(
-                                div()
-                                    .debug_selector(move || format!("task-show-output-{index}"))
-                                    .child(
-                                        Button::new(
-                                            ("task-output", index),
-                                            if expanded {
-                                                "Hide output"
-                                            } else {
-                                                "Show output"
-                                            },
-                                        )
-                                        .ghost()
-                                        .size(ButtonSize::Sm)
-                                        .on_click(
-                                            cx.listener(move |indicator, _, _, cx| {
-                                                indicator.toggle_output(id, cx);
-                                            }),
-                                        ),
-                                    ),
-                            )
+                            actions.child(Self::output_button(index, id, expanded, cx))
                         })
                         .when(can_retry, |actions| {
                             actions.child(
@@ -508,21 +523,58 @@ impl TaskIndicator {
                         }),
                 )
             })
-            .children(output.filter(|_| expanded).map(|output| {
-                div()
-                    .id(("task-output-text", index))
-                    .debug_selector(|| "task-output".into())
-                    .max_h(metrics::TASK_OUTPUT_HEIGHT)
-                    .overflow_y_scroll()
-                    .p_2()
-                    .rounded(metrics::RADIUS_SM)
-                    .bg(colors.bg_inset)
-                    .type_style(theme.typography.code_sm())
-                    .text_color(colors.text_secondary)
-                    .child(output)
-            }))
+            .children(
+                output
+                    .filter(|_| expanded)
+                    .map(|output| output_text(index, output, &self.output_scroll, theme)),
+            )
             .into_any_element()
     }
+
+    /// Shows or hides the output of the task `id`.
+    fn output_button(
+        index: usize,
+        id: TaskId,
+        expanded: bool,
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let label = if expanded {
+            "Hide output"
+        } else {
+            "Show output"
+        };
+        div()
+            .debug_selector(move || format!("task-show-output-{index}"))
+            .child(
+                Button::new(("task-output", index), label)
+                    .ghost()
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(move |indicator, _, _, cx| {
+                        indicator.toggle_output(id, cx);
+                    })),
+            )
+    }
+}
+
+/// The output of a task under its row.
+fn output_text(
+    index: usize,
+    output: SharedString,
+    scroll: &ScrollHandle,
+    theme: &Theme,
+) -> impl IntoElement + use<> {
+    div()
+        .id(("task-output-text", index))
+        .debug_selector(|| "task-output".into())
+        .max_h(metrics::TASK_OUTPUT_HEIGHT)
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .p_2()
+        .rounded(metrics::RADIUS_SM)
+        .bg(theme.colors.bg_inset)
+        .type_style(theme.typography.code_sm())
+        .text_color(theme.colors.text_secondary)
+        .child(output)
 }
 
 impl TaskIndicator {

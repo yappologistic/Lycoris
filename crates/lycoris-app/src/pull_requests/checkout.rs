@@ -344,7 +344,7 @@ pub(crate) fn checkout_in_worktree(
 
 /// What the fetch found, for the switch that follows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Fetched {
+pub(super) enum Fetched {
     /// Detach at this commit (the fork is gone).
     Detach(Oid),
     /// The local branch is ready: just created, at the head, or ahead of it.
@@ -367,7 +367,7 @@ fn is_current(model: &Entity<RepositoryModel>, local: &str, cx: &App) -> bool {
 
 /// Queues the undoable fast-forward of `local` to `head` (before the switch, which queues
 /// behind it) and says so once it moved.
-fn fast_forward(model: &Entity<RepositoryModel>, local: &str, head: Oid, cx: &mut App) {
+pub(super) fn fast_forward(model: &Entity<RepositoryModel>, local: &str, head: Oid, cx: &mut App) {
     let name = local.to_owned();
     let job = Job::local(format!("Fast-forwarding {local}"), move |job| {
         job.repository().fast_forward_branch(&name, head)
@@ -392,7 +392,7 @@ fn fast_forward(model: &Entity<RepositoryModel>, local: &str, head: Oid, cx: &mu
 }
 
 /// The notice for an existing branch that diverged from the pull request's head.
-fn diverged_notice(local: &str, upstream: &str) -> NewNotice {
+pub(super) fn diverged_notice(local: &str, upstream: &str) -> NewNotice {
     NewNotice::warning(format!("{local} and {upstream} have diverged"))
         .detail(
             "Both have commits the other doesn't. Pull to merge or rebase them, or reset your \
@@ -403,7 +403,7 @@ fn diverged_notice(local: &str, upstream: &str) -> NewNotice {
 
 /// The git half of a checkout, on the write queue: fetches the head (adding the fork's
 /// remote and creating the tracking branch as needed) and says how the local branch stands.
-fn fetch_head(
+pub(super) fn fetch_head(
     plan: &Plan,
     job: &lycoris_state::JobContext<'_>,
     net: &lycoris_git::GitEnv,
@@ -449,7 +449,12 @@ fn fetch_head(
             let tracking = format!("refs/remotes/{remote}/{branch}");
             let head = repository.resolve_commit(&tracking)?;
             if !exists {
-                repository.create_branch(local, head)?;
+                // Never a branch at `HEAD` instead: the fetch did not bring this one (deleted, or
+                // outside what the remote is set to fetch).
+                let head = head.ok_or_else(|| RefError::NotFound {
+                    name: format!("{remote}/{branch}"),
+                })?;
+                repository.create_branch(local, Some(head))?;
                 repository.set_upstream(local, Some(&format!("{remote}/{branch}")))?;
                 return Ok(Fetched::Ready);
             }

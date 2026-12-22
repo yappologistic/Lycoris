@@ -205,6 +205,22 @@ impl Host {
         Some(append_segments(&base, segments))
     }
 
+    /// An endpoint for release files: `https://uploads.github.com/<segments>`,
+    /// `https://uploads.<host>/<segments>` for an enterprise under `ghe.com`, and
+    /// `https://<host>/api/uploads/<segments>` on an Enterprise Server. Made from the host
+    /// alone: the `upload_url` a release's answer carries is never trusted with the token.
+    pub(crate) fn release_uploads(&self, segments: &[&str]) -> Url {
+        let subdomain = self.is_github_com() || self.name.ends_with(ENTERPRISE_CLOUD_DOMAIN);
+        let base = if subdomain {
+            Url::parse(&format!("https://uploads.{}/", self.name))
+        } else {
+            self.web.join("api/uploads/")
+        };
+        debug_assert!(base.is_ok(), "a checked host name makes a URL");
+        // Never reached: a path on the host itself, which has no such endpoint.
+        append_segments(base.as_ref().unwrap_or(&self.web), segments)
+    }
+
     /// A web or OAuth endpoint on the host itself (`https://<host>/<segments>`).
     pub(crate) fn web(&self, segments: &[&str]) -> Url {
         append_segments(&self.web, segments)

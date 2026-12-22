@@ -29,6 +29,7 @@ mod bench_t3code;
 mod dist;
 mod install;
 mod licenses;
+mod packaging;
 mod screenshot;
 mod tidy;
 

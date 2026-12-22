@@ -28,6 +28,9 @@ actions!(
         EditTitle,
         /// Opens the base branch picker of the open pull request the detail shows.
         ChangeBase,
+        /// Checks out the pull request the detail shows, merges its base in and opens the
+        /// conflicts; offered while GitHub says it conflicts.
+        ResolveConflicts,
         /// Copies the link of the pull request the detail shows, or the one selected in the
         /// list.
         CopyLink,

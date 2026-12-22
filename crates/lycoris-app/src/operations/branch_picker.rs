@@ -11,7 +11,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 
-use bstr::ByteSlice as _;
+use bstr::{BString, ByteSlice as _};
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollStrategy,
@@ -27,8 +27,10 @@ use crate::fuzzy;
 /// A branch the picker offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    /// The name git resolves: `main`, `origin/main`.
+    /// The short name, as shown: `main`, `origin/main`.
     pub name: SharedString,
+    /// The full ref name, which is what git gets: a tag may share the short one.
+    pub full_name: BString,
     /// Its commit.
     pub oid: Oid,
     /// Whether it is a remote-tracking branch.
@@ -57,6 +59,7 @@ pub fn candidates(branches: &[lycoris_git::Branch]) -> Vec<Candidate> {
         .chain(remote)
         .map(|branch| Candidate {
             name: branch.name.to_str_lossy().into_owned().into(),
+            full_name: branch.full_name.clone(),
             oid: branch.oid,
             remote: branch.kind == BranchKind::Remote,
         })

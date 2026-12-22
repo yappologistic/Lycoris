@@ -41,6 +41,7 @@ pub struct GitCommand<'a> {
     on_progress: Option<Box<dyn FnMut(Progress) + 'a>>,
     on_stderr: Option<StderrSink<'a>>,
     on_stdout: Option<StdoutSink<'a>>,
+    ctrl_c_first: bool,
 }
 
 impl<'a> GitCommand<'a> {
@@ -58,6 +59,7 @@ impl<'a> GitCommand<'a> {
             on_progress: None,
             on_stderr: None,
             on_stdout: None,
+            ctrl_c_first: false,
         }
     }
 
@@ -128,6 +130,14 @@ impl<'a> GitCommand<'a> {
     /// (a signature verifier asking a keyserver). Without a deadline git may run forever.
     pub fn deadline(mut self, limit: Duration) -> Self {
         self.deadline = Some(limit);
+        self
+    }
+
+    /// Makes an interrupt start with SIGINT, as Ctrl+C in a terminal, and go on to SIGTERM 5 s
+    /// later and SIGKILL after 5 s more. For runs that start hooks: tools that set the user's
+    /// unstaged changes aside while they work put them back on Ctrl+C.
+    pub(crate) fn ctrl_c_first(mut self) -> Self {
+        self.ctrl_c_first = true;
         self
     }
 
@@ -204,6 +214,7 @@ impl<'a> GitCommand<'a> {
             stdin: self.stdin,
             on_progress: self.on_progress,
             on_stderr: self.on_stderr,
+            ctrl_c_first: self.ctrl_c_first,
             kill_grace: runner::DEFAULT_KILL_GRACE,
             pipe_grace: runner::DEFAULT_PIPE_GRACE,
             deadline: self.deadline,

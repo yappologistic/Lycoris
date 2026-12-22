@@ -10,11 +10,14 @@
 //! Two rewrites build on these: [`Repository::amend_older`] folds the staged changes into an
 //! older commit (a fixup commit plus a history edit), and
 //! [`Repository::move_commits_to_branch`] takes the newest commits to a new branch.
+//! [`Repository::split_commit`] makes two commits of one without a rebase: no tree changes, so
+//! nothing is checked out or replayed.
 
 mod amend_older;
 mod edit;
 mod move_commits;
 mod plan;
+mod split;
 mod todo;
 
 use bstr::BString;
@@ -22,6 +25,7 @@ use bstr::BString;
 pub use amend_older::AmendOlder;
 pub use move_commits::MoveCommits;
 pub use plan::PlanError;
+pub use split::{SplitMessage, SplitOutcome, SplitPart, SplitRequest};
 pub use todo::{TodoError, TodoItem, TodoList, Verb};
 
 use crate::sequencer::{IfUnchanged, parse_oid_lines};

@@ -50,6 +50,7 @@ pub(crate) fn collect(origin: Option<&FocusHandle>, window: &Window, cx: &App) -
                 .commands()
                 .iter()
                 .enumerate()
+                .filter(|(_, command)| !command.is_retired())
                 .map(|(index, command)| CommandEntry {
                     index,
                     title: command.title.clone(),

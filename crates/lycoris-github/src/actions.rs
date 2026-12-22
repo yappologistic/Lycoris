@@ -36,15 +36,16 @@
 //! [`RunState`] folds the two into what the UI distinguishes.
 
 use chrono::{DateTime, Utc};
-use http::header::{LOCATION, USER_AGENT};
+use http::header::USER_AGENT;
 use http::{HeaderValue, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::client::{Conditional, FromBody, USER_AGENT_VALUE, WriteRequest, decode, etag_of};
 use crate::error::{self, ApiError};
+use crate::redirected_download::{Routes, https_location};
 use crate::repos::{PER_PAGE, RepoRef};
-use crate::transport::{DownloadProgress, DownloadProgressFn, DownloadSink, Request};
+use crate::transport::{DownloadProgressFn, DownloadSink, Request};
 use crate::{Client, Fetched};
 
 /// Runs per page of [`Client::workflow_runs`]: a screenful and a half of rows, small enough
@@ -67,8 +68,11 @@ const STEP_LOG_ROUTE: &str =
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs";
 const LOG_DOWNLOAD_ROUTE: &str = "GET <log download location>";
 const ARTIFACTS_ROUTE: &str = "GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts";
-const ARTIFACT_ZIP_ROUTE: &str = "GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/zip";
-const ARTIFACT_DOWNLOAD_ROUTE: &str = "GET <artifact download location>";
+const ARTIFACT_ROUTES: Routes = Routes {
+    api: "GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/zip",
+    storage: "GET <artifact download location>",
+    accept: None,
+};
 const ATTEMPT_ROUTE: &str =
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}";
 const ATTEMPT_JOBS_ROUTE: &str =
@@ -933,47 +937,8 @@ impl Client {
         let [repos, owner, name] = repo_segments(repo);
         let artifact = artifact_id.to_string();
         let url = self.rest_url(&[repos, owner, name, "actions", "artifacts", &artifact, "zip"]);
-        let target = SharedTarget::new(sink, progress);
-        let mut asked_again = false;
-        loop {
-            let request = self.request(Method::GET, url.clone(), ARTIFACT_ZIP_ROUTE)?;
-            let (sink, progress) = target.handles();
-            let response = self.download(request, sink, progress).await?;
-            if response.status.is_success() {
-                // The server sent the zip itself (no redirect in between).
-                return Ok(target.received());
-            }
-            if !response.status.is_redirection() {
-                return Err(error::from_response(&response));
-            }
-            let location = https_location(&response).ok_or_else(|| ApiError::Http {
-                status: response.status,
-                message: Some("the artifact redirect has no usable https location".to_owned()),
-            })?;
-            // A plain request, as for a log: the signed URL is the credential.
-            let download = Request::new(Method::GET, location, ARTIFACT_DOWNLOAD_ROUTE)
-                .header(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
-            let (sink, progress) = target.handles();
-            let blob = self.download(download, sink, progress).await?;
-            if blob.status.is_success() {
-                return Ok(target.received());
-            }
-            // Blob storage refuses a signed link past its minute with 403 (or 404): nothing
-            // reached the sink, so the link is asked for again, once.
-            let expired = matches!(blob.status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND);
-            if expired && !asked_again {
-                asked_again = true;
-                continue;
-            }
-            return Err(if blob.status == StatusCode::NOT_FOUND {
-                ApiError::NotFound
-            } else {
-                ApiError::Http {
-                    status: blob.status,
-                    message: None,
-                }
-            });
-        }
+        self.download_redirected(url, ARTIFACT_ROUTES, sink, progress)
+            .await
     }
 
     /// Asks the API for a log, then follows its one-minute `Location` without the token.
@@ -1010,53 +975,6 @@ impl Client {
 }
 
 /// The `Location` of a redirect, when it is an `https` URL.
-fn https_location(response: &crate::transport::Response) -> Option<Url> {
-    response
-        .headers
-        .get(LOCATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| Url::parse(value).ok())
-        .filter(|location| location.scheme() == "https")
-}
-
-/// One caller's sink and progress callback, lent to each request of a download that may ask
-/// twice (the API's redirect, then the blob; and both again after an expired link). Only a
-/// 2xx body is ever written, so at most one request writes.
-struct SharedTarget {
-    sink: std::sync::Arc<parking_lot::Mutex<Box<dyn DownloadSink>>>,
-    progress: std::sync::Arc<parking_lot::Mutex<DownloadProgressFn>>,
-    received: std::sync::Arc<std::sync::atomic::AtomicU64>,
-}
-
-impl SharedTarget {
-    fn new(sink: Box<dyn DownloadSink>, progress: DownloadProgressFn) -> SharedTarget {
-        SharedTarget {
-            sink: std::sync::Arc::new(parking_lot::Mutex::new(sink)),
-            progress: std::sync::Arc::new(parking_lot::Mutex::new(progress)),
-            received: std::sync::Arc::default(),
-        }
-    }
-
-    /// A sink and a progress callback for one request, both forwarding to the caller's.
-    fn handles(&self) -> (Box<dyn DownloadSink>, DownloadProgressFn) {
-        let sink = self.sink.clone();
-        let progress = self.progress.clone();
-        let received = self.received.clone();
-        (
-            Box::new(move |chunk: &[u8]| sink.lock().write(chunk)),
-            Box::new(move |report: DownloadProgress| {
-                received.store(report.received, std::sync::atomic::Ordering::Relaxed);
-                (progress.lock())(report);
-            }),
-        )
-    }
-
-    /// Body bytes written so far.
-    fn received(&self) -> u64 {
-        self.received.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
 /// A run control as a [`WriteRequest`] for the write queue: GitHub answers each with
 /// an empty 201 or 202, and the queue sends it exactly once.
 ///

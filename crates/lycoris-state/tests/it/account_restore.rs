@@ -307,10 +307,17 @@ fn a_refresh_token_github_refuses_signs_the_account_out_with_a_banner(cx: &mut T
 }
 
 /// GitHub failing on its side (a 502) while renewing is no answer about the refresh token
-/// either: the account stays signed in, nothing is asked again before the backoff (the
+/// either, nor is a proxy that wants a sign-in (407), a timeout (408) or too many requests (429):
+/// the account stays signed in, nothing is asked again before the backoff (the
 /// profile check's 401 starts no second renewal), and the renewal after it succeeds.
 #[gpui::test]
 fn a_renewal_github_fails_on_its_side_is_tried_again_after_the_backoff(cx: &mut TestAppContext) {
+    for status in [502, 407, 408, 429] {
+        renewal_answered_with(status, cx);
+    }
+}
+
+fn renewal_answered_with(status: u16, cx: &mut TestAppContext) {
     const CLIENT_ID: &str = "Iv1.0123456789abcdef";
     let octocat = AccountKey::new("github.com", "octocat");
     let store = Arc::new(MemoryStore::new());
@@ -330,7 +337,7 @@ fn a_renewal_github_fails_on_its_side_is_tried_again_after_the_backoff(cx: &mut 
         "form": { "grant_type": "refresh_token", "refresh_token": "ghr_FAKEstillgood" }
     });
     let transport = replay(json!([
-        { "request": refresh_request, "response": { "status": 502, "body": "Bad Gateway" } },
+        { "request": refresh_request, "response": { "status": status, "body": "no" } },
         rejected_exchange("gho_FAKEexpired"),
         { "request": refresh_request, "response": { "status": 200, "body": {
             "access_token": "gho_FAKErenewed",
@@ -358,7 +365,8 @@ fn a_renewal_github_fails_on_its_side_is_tried_again_after_the_backoff(cx: &mut 
     session.read_with(cx, |session, _| {
         assert_eq!(
             session.account(&octocat).unwrap().status,
-            AccountStatus::Active
+            AccountStatus::Active,
+            "{status}"
         );
     });
     notices.read_with(cx, |notices, _| assert_eq!(notices.notices().len(), 0));

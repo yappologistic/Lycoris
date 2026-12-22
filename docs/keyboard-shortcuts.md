@@ -327,6 +327,19 @@ Context `RebaseEditor`.
 | `Ctrl+Enter` | Carry out the plan | `rebase_editor::Start` |
 | `Esc` | Close without changing anything | `rebase_editor::Cancel` |
 
+### Split commit
+
+Contexts `SplitFiles` (the file list) and `SplitDiff > Diff` (the diff beside it).
+In the diff, lines are selected as in Changes.
+
+| Keys | Command | Action | Context |
+| --- | --- | --- | --- |
+| `Down` | Next file | `menu::SelectNext` | `SplitFiles` |
+| `Up` | Previous file | `menu::SelectPrevious` | `SplitFiles` |
+| `Space` | Put the file in the first commit, or take it out | `split_commit::ToggleSplitFile` | `SplitFiles` |
+| `Enter` | Move to the file's diff | `split_commit::PreviewSplitFile` | `SplitFiles` |
+| `Esc` | Back to the files | `split_commit::BackToFiles` | `(SplitDiff > Diff) && !TextInput` |
+
 ### Blame
 
 Context `Blame`.
@@ -531,6 +544,7 @@ Enter opens the release under the cursor on GitHub.
 | Keys | Command | Action |
 | --- | --- | --- |
 | `Ctrl+Shift+G` | Open releases on GitHub | `releases::OpenOnGitHub` |
+| `D` | Download release file… | `releases::DownloadFile` |
 | `Down` | Next item | `menu::SelectNext` |
 | `Up` | Previous item | `menu::SelectPrevious` |
 | `Enter` | Open the selected item | `menu::Confirm` |

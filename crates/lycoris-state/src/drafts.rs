@@ -114,6 +114,9 @@ pub enum DraftSlot {
         start_line: Option<u32>,
         /// On the new side of the diff (else the old).
         right: bool,
+        /// Which of the pull request's commits the lines are of, as the caller names them
+        /// (no `/`); `None` for all of them. The same line of two such views is two drafts.
+        commits: Option<String>,
     },
 }
 
@@ -529,10 +532,15 @@ fn row_key(key: &DraftKey) -> DraftRowKey {
                     line,
                     start_line,
                     right,
+                    commits,
                 } => {
                     let side = if *right { 'R' } else { 'L' };
                     let start = start_line.unwrap_or(*line);
-                    format!("line/{side}/{start}-{line}/{path}")
+                    let lines = format!("line/{side}/{start}-{line}/{path}");
+                    match commits {
+                        Some(commits) => format!("in/{commits}/{lines}"),
+                        None => lines,
+                    }
                 }
             },
         }),
@@ -563,7 +571,14 @@ fn draft_key(row: &DraftRowKey) -> Option<DraftKey> {
     } else if let Some(thread) = key.thread.strip_prefix("reply/") {
         DraftSlot::Reply(thread.to_owned())
     } else {
-        let mut parts = key.thread.strip_prefix("line/")?.splitn(3, '/');
+        let (commits, lines) = match key.thread.strip_prefix("in/") {
+            Some(rest) => {
+                let (commits, lines) = rest.split_once('/')?;
+                (Some(commits.to_owned()), lines)
+            }
+            None => (None, key.thread.as_str()),
+        };
+        let mut parts = lines.strip_prefix("line/")?.splitn(3, '/');
         let right = match parts.next()? {
             "R" => true,
             "L" => false,
@@ -576,6 +591,7 @@ fn draft_key(row: &DraftRowKey) -> Option<DraftKey> {
             line,
             start_line: (start != line).then_some(start),
             right,
+            commits,
         }
     };
     Some(DraftKey::GitHub(GitHubDraftKey {

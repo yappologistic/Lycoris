@@ -36,7 +36,7 @@
 //! | `StashPop`, `StashDrop` | [`CaptureScope::stash_pop`], [`CaptureScope::stash_drop`] | put the entry back at its position; for a pop, also write back the paths it changed |
 //! | `StashApply` | [`CaptureScope::stash_apply`] | write back the paths it changed; the entry was never removed |
 //! | `Checkout` | [`CaptureScope::checkout`] | switch back (local changes carried, as git does), delete a tracking branch it created, pop a stash it made |
-//! | `Merge`, `Rebase`, `HistoryEdit`, `CherryPick`, `Revert` | [`CaptureScope::new`], plus [`CaptureScope::with_ref`] for other branches it moves | `git reset --keep` to the old `HEAD` (refuses rather than overwriting local changes), then the other refs |
+//! | `Merge`, `Rebase`, `HistoryEdit`, `CherryPick`, `Revert` | [`CaptureScope::new`], plus [`CaptureScope::with_ref`] for other branches it moves | `git reset --keep` to the old `HEAD` (refuses rather than overwriting local changes; when both commits have the same tree only the ref moves, so staged changes stay), then the other refs |
 //! | `Merge` with `--squash` | [`CaptureScope::new`] with [`PathScope::ResetTo`] the merged commit | `HEAD` did not move; write back the index and files of every path the squash staged |
 //! | `CherryPick` onto another branch (`pick_onto`) | [`CaptureScope::with_branch`] | move that branch back; `HEAD`, index and files were never touched |
 //! | `Amend` of an older commit (`amend_older`) | [`CaptureScope::new`] | move the branch back; the index still holds the amended change, staged again |

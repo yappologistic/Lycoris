@@ -142,6 +142,7 @@ crates/
   lycoris-markdown   GitHub-flavoured Markdown
   lycoris-testkit    test fixtures (a dev-dependency)
 xtask/               repository automation: `cargo xtask <command>`
+packaging/           package files for distributions, prepared for the next release
 assets/              fonts, icons, the default keymap, desktop files, theme notices
 vendor/              one third-party crate built with local changes; see vendor/PATCHES.md
 docs/                the user and developer documentation

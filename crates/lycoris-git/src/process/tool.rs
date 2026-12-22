@@ -1,14 +1,16 @@
 //! `ToolCommand`: every subprocess that is not git (`gh`, `git-lfs`, editors, terminals, file
 //! managers), with the same discipline as [`GitCommand`](super::GitCommand).
 
+use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::rc::Rc;
 use std::time::Instant;
 
 use std::os::unix::process::CommandExt as _;
 
-use super::runner::{self, Output, Run};
+use super::runner::{self, Output, Run, StderrSink, StdoutSink};
 use super::{GitEnv, Interrupt, Progress, command_log, env, redact};
 use crate::GitError;
 
@@ -29,6 +31,9 @@ pub struct ToolCommand<'a> {
     stdin: Option<Vec<u8>>,
     on_progress: Option<Box<dyn FnMut(Progress) + 'a>>,
     deadline: Option<std::time::Duration>,
+    on_stdout: Option<StdoutSink<'a>>,
+    on_stderr: Option<StderrSink<'a>>,
+    ctrl_c_first: bool,
 }
 
 impl<'a> ToolCommand<'a> {
@@ -43,6 +48,9 @@ impl<'a> ToolCommand<'a> {
             stdin: None,
             on_progress: None,
             deadline: None,
+            on_stdout: None,
+            on_stderr: None,
+            ctrl_c_first: false,
         }
     }
 
@@ -96,6 +104,25 @@ impl<'a> ToolCommand<'a> {
         self
     }
 
+    /// Streams what the program prints: `callback` gets every chunk of stdout and stderr on
+    /// the calling thread while the program still runs, about in the order it was written.
+    /// Chunks are not lines ([`OutputTail`](super::OutputTail) puts them together).
+    /// [`Output::stdout`] is empty then, so a program may print without end.
+    pub fn on_output(mut self, callback: impl FnMut(&[u8]) + 'a) -> Self {
+        let stdout = Rc::new(RefCell::new(callback));
+        let stderr = Rc::clone(&stdout);
+        self.on_stdout = Some(Box::new(move |bytes| (stdout.borrow_mut())(bytes)));
+        self.on_stderr = Some(Box::new(move |bytes| (stderr.borrow_mut())(bytes)));
+        self
+    }
+
+    /// Starts a cancellation with SIGINT, what Ctrl+C sends in a terminal, before SIGTERM and
+    /// SIGKILL: for the user's own programs, which clean up on it.
+    pub fn ctrl_c_first(mut self) -> Self {
+        self.ctrl_c_first = true;
+        self
+    }
+
     /// Runs the program and waits for it; cancellation works as for
     /// [`GitCommand::run`](super::GitCommand::run).
     pub fn run(self, interrupt: &Interrupt) -> Result<Output, GitError> {
@@ -115,12 +142,13 @@ impl<'a> ToolCommand<'a> {
             display: shown,
             stdin: self.stdin,
             on_progress: self.on_progress,
-            on_stderr: None,
+            on_stderr: self.on_stderr,
+            ctrl_c_first: self.ctrl_c_first,
             kill_grace: runner::DEFAULT_KILL_GRACE,
             pipe_grace: runner::DEFAULT_PIPE_GRACE,
             deadline: self.deadline,
         }
-        .run(interrupt);
+        .run_streaming(interrupt, self.on_stdout);
         span.record("duration_ms", started.elapsed().as_millis());
         command_log::record_result(&logged, started.elapsed(), &result);
         if let Ok(output) = &result {

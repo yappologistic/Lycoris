@@ -101,6 +101,9 @@ mod pull_request_detail;
 // `repositories`, marked as test code like `screens`.
 #[cfg(test)]
 mod pull_merge;
+// "Resolve conflicts" in the merge box: from GitHub's word to a merge in the clone, against git.
+#[cfg(test)]
+mod resolve_pull_conflicts;
 // Uses the shared helpers of `operations` and `repositories`, marked as test code like
 // `screens`.
 #[cfg(test)]
@@ -367,6 +370,9 @@ mod proptest_keymap;
 // New review comments on lines of a pull request's Files tab.
 #[cfg(test)]
 mod line_comments;
+// Review comments and threads while one commit or "Since your last review" is shown.
+#[cfg(test)]
+mod commit_range_comments;
 // The end-of-test strict replay check reaches every app test.
 #[cfg(test)]
 mod strict_replay;
@@ -379,6 +385,9 @@ mod upkeep;
 // Creating, editing and deleting releases.
 #[cfg(test)]
 mod release_editor;
+// The files of a release: uploading and downloading them.
+#[cfg(test)]
+mod release_files;
 // Markdown links in the Code screen; the README GitHub serves for the clone.
 #[cfg(test)]
 mod code_links;
@@ -389,3 +398,7 @@ mod daily_loop;
 // First-day trouble: pasted clone addresses, the empty repository, no network, mid-merge commands.
 #[cfg(test)]
 mod day_one;
+// "Split commit…" from the keyboard, against git.
+#[cfg(test)]
+mod split_commit;
+mod custom_commands;

@@ -13,13 +13,14 @@
 //!   second writer racing the first.
 //! - A reload never undoes a change: when the settings changed in the app after the reload
 //!   started reading, what it read is older than the value shown and is dropped.
-//! - A reload of a file that cannot be used at all (not valid TOML, unreadable) changes
-//!   nothing: the settings in use stay, the file stays where it is (the user is most likely
-//!   still editing it), and one banner says what is wrong until the file is fixed.
+//! - A file that cannot be used at all (not valid TOML, unreadable) is never written, moved or
+//!   replaced: the settings in use stay (the defaults at start), and one banner says what is
+//!   wrong until the file is fixed. Changes made in the app meanwhile stay in memory; once
+//!   the file can be read again they are added to what the user wrote there and saved.
 //! - A failed save keeps the new value in memory (the app goes on with it) and posts one
 //!   error toast; a later change tries again.
-//! - Load warnings are logged; those that changed a value (a bad or clamped value, a broken
-//!   file moved aside) also become one warning banner listing them.
+//! - Load warnings are logged; those that changed a value (a bad or clamped value) also become
+//!   one warning banner listing them. The banner goes away once the file has no problem left.
 //!
 //! # Threading
 //!
@@ -28,9 +29,11 @@
 //! background executor.
 
 use gpui::{AppContext as _, Context, Entity, Task};
-use lycoris_store::{AppearanceSettings, DiffSettings, Paths, Settings, SettingsWarning};
+use lycoris_store::{
+    AppearanceSettings, DiffSettings, Paths, Settings, SettingsWarning, StoreError,
+};
 
-use crate::notices::{NewNotice, NoticeAction, NoticeCenter, Placement};
+use crate::notices::{NewNotice, NoticeAction, NoticeCenter, NoticeId, Placement};
 
 /// The app's settings, saved to `settings.toml` whenever they change.
 pub struct SettingsModel {
@@ -45,9 +48,14 @@ pub struct SettingsModel {
     save_again: bool,
     /// The running reload, if any (latest wins).
     reloading: Option<Task<()>>,
-    /// Why the file could not be used at the last reload, while it stays so: the banner is
-    /// posted once per problem, not on every reload (the window gaining focus reloads).
-    unusable_file: Option<String>,
+    /// While the file cannot be used: the settings the app had when it last agreed with the
+    /// file, so that later changes can be told from them. Nothing is saved while it is set.
+    held_back: Option<Settings>,
+    /// The settings last read from the file or saved to it.
+    in_file: Settings,
+    /// The problem the banner about the file describes, and the banner: it is posted once per
+    /// problem, not on every reload (the window gaining focus reloads).
+    problem: Option<(String, NoticeId)>,
     /// Counts the changes made through [`SettingsModel::update`], so a reload can tell that
     /// the value changed while it was reading the file.
     changes: u64,
@@ -72,21 +80,31 @@ impl SettingsModel {
         notices: Entity<NoticeCenter>,
         cx: &mut Context<'_, Self>,
     ) -> SettingsModel {
-        let (settings, warnings) = match &paths {
-            Some(paths) => lycoris_store::load_settings(paths),
-            None => (Settings::default(), Vec::new()),
+        let read = match &paths {
+            Some(paths) => lycoris_store::read_settings(paths),
+            None => Ok((Settings::default(), Vec::new())),
         };
-        post_load_warnings(&warnings, &notices, cx);
-        SettingsModel {
+        let mut model = SettingsModel {
             paths,
-            settings,
+            settings: Settings::default(),
             notices,
             saving: None,
             save_again: false,
             reloading: None,
-            unusable_file: None,
+            held_back: None,
+            in_file: Settings::default(),
+            problem: None,
             changes: 0,
+        };
+        match read {
+            Ok((settings, warnings)) => {
+                model.in_file = settings.clone();
+                model.settings = settings;
+                model.note_load_warnings(&warnings, cx);
+            }
+            Err(problem) => model.note_unusable_file(&problem, "The defaults are in use", cx),
         }
+        model
     }
 
     /// The current settings.
@@ -129,33 +147,66 @@ impl SettingsModel {
             let _ = this.update(cx, |model, cx| {
                 model.reloading = None;
                 let (settings, warnings) = match read {
-                    Ok(read) => {
-                        model.unusable_file = None;
-                        read
-                    }
+                    Ok(read) => read,
                     Err(problem) => {
-                        model.note_unusable_file(&problem, cx);
+                        model.note_unusable_file(&problem, CURRENT_STAY, cx);
                         return;
                     }
                 };
-                // A change made since the read started, saved or not, is newer than what was
-                // read; it wins. An unchanged file needs nothing, not even its warnings again.
-                if model.changes != changes || model.saving.is_some() || settings == model.settings
-                {
+                if let Some(base) = model.held_back.take() {
+                    model.note_load_warnings(&warnings, cx);
+                    model.take_up_fixed_file(settings, &base, cx);
                     return;
                 }
-                post_load_warnings(&warnings, &model.notices, cx);
-                model.settings = settings;
-                cx.notify();
+                // A change made since the read started, saved or not, is newer than what was
+                // read; it wins. An unchanged file needs nothing, not even its warnings again.
+                if model.changes != changes || model.saving.is_some() {
+                    return;
+                }
+                model.note_load_warnings(&warnings, cx);
+                model.in_file = settings.clone();
+                if settings != model.settings {
+                    model.settings = settings;
+                    cx.notify();
+                }
             });
         }));
     }
 
-    /// Posts the banner for a file a reload could not use, once per problem. The settings in
-    /// use stay.
-    fn note_unusable_file(&mut self, problem: &SettingsWarning, cx: &mut Context<'_, Self>) {
+    /// Goes on from `file`, what the settings file holds now that it can be used again, adding
+    /// the changes made in the app since `base` and saving them.
+    fn take_up_fixed_file(&mut self, file: Settings, base: &Settings, cx: &mut Context<'_, Self>) {
+        let merged =
+            lycoris_store::carry_changes(&file, base, &self.settings).unwrap_or_else(|error| {
+                tracing::warn!(%error, "the changes made meanwhile are lost");
+                file.clone()
+            });
+        let changed = merged != file;
+        self.in_file = file;
+        if merged != self.settings {
+            self.settings = merged;
+            cx.notify();
+        }
+        if changed {
+            self.changes += 1;
+            self.save(cx);
+        }
+    }
+
+    /// Notes that the file cannot be used and posts the banner saying so, once per problem.
+    /// The settings in use stay (`in_use` says which they are), and changes are held back from
+    /// the file until it is fixed.
+    fn note_unusable_file(
+        &mut self,
+        problem: &SettingsWarning,
+        in_use: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.held_back.is_none() {
+            self.held_back = Some(self.in_file.clone());
+        }
         let message = match problem {
-            SettingsWarning::InvalidFile { message, .. } => {
+            SettingsWarning::InvalidFile { message } => {
                 format!("settings.toml is not valid TOML: {message}")
             }
             SettingsWarning::Unreadable { message } => {
@@ -163,28 +214,86 @@ impl SettingsModel {
             }
             other => other.to_string(),
         };
-        if self.unusable_file.as_ref() == Some(&message) {
+        if self
+            .problem
+            .as_ref()
+            .is_some_and(|(shown, _)| *shown == message)
+        {
             return;
         }
-        tracing::warn!(%problem, "settings.toml changed but cannot be used");
-        self.notices.update(cx, |notices, cx| {
-            notices.post(
-                NewNotice::warning("settings.toml could not be used")
-                    .detail(format!(
-                        "{message}\nThe current settings stay until the file is fixed."
-                    ))
-                    .action(NoticeAction::CopyDetails)
-                    .placement(Placement::Banner),
-                cx,
-            );
-        });
-        self.unusable_file = Some(message);
+        tracing::warn!(%problem, "settings.toml cannot be used");
+        let detail = format!(
+            "{message}\n{in_use} until the file is fixed. Lycoris leaves the file as it is and \
+             saves what you change here once it is fixed."
+        );
+        self.show_problem(
+            Some((message, "settings.toml could not be used", detail)),
+            cx,
+        );
     }
 
-    /// Writes the current settings, or queues one more write if a save is running.
+    /// Logs every load warning and shows one banner listing the ones that changed what the app
+    /// uses (a value that could not be read or was clamped), or removes the banner when there
+    /// are none. Unknown keys and a newer file version are only logged: the file still works.
+    fn note_load_warnings(&mut self, warnings: &[SettingsWarning], cx: &mut Context<'_, Self>) {
+        let mut problems = Vec::new();
+        for warning in warnings {
+            tracing::warn!(%warning, "settings.toml");
+            if !matches!(
+                warning,
+                SettingsWarning::UnknownKey { .. } | SettingsWarning::NewerVersion { .. }
+            ) {
+                problems.push(warning.to_string());
+            }
+        }
+        let problem = (!problems.is_empty()).then(|| {
+            let detail = problems.join("\n");
+            (
+                detail.clone(),
+                "Some settings in settings.toml could not be used",
+                detail,
+            )
+        });
+        self.show_problem(problem, cx);
+    }
+
+    /// Makes the banner about the file say `problem` (what identifies it, the title and the
+    /// detail), or removes it. The same problem again leaves the banner alone, also when the
+    /// user closed it.
+    fn show_problem(
+        &mut self,
+        problem: Option<(String, &'static str, String)>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let shown = self.problem.as_ref().map(|(shown, _)| shown);
+        if shown == problem.as_ref().map(|(key, _, _)| key) {
+            return;
+        }
+        let earlier = self.problem.take();
+        self.problem = self.notices.update(cx, |notices, cx| {
+            if let Some((_, id)) = earlier {
+                notices.dismiss(id, cx);
+            }
+            problem.map(|(key, title, detail)| {
+                let notice = NewNotice::warning(title)
+                    .detail(detail)
+                    .action(NoticeAction::CopyDetails)
+                    .placement(Placement::Banner);
+                (key, notices.post(notice, cx))
+            })
+        });
+    }
+
+    /// Writes the current settings, or queues one more write if a save is running. While the
+    /// file cannot be used it is read again instead: when it was fixed meanwhile, the changes
+    /// are saved into it.
     fn save(&mut self, cx: &mut Context<'_, Self>) {
         if self.saving.is_some() {
             self.save_again = true;
+            return;
+        }
+        if self.held_back.is_some() {
+            self.reload(cx);
             return;
         }
         let Some(paths) = self.paths.clone() else {
@@ -192,21 +301,29 @@ impl SettingsModel {
             return;
         };
         let settings = self.settings.clone();
-        let write =
-            cx.background_spawn(async move { lycoris_store::save_settings(&paths, &settings) });
+        let write = cx.background_spawn(async move {
+            lycoris_store::save_settings(&paths, &settings).map(|()| settings)
+        });
         self.saving = Some(cx.spawn(async move |this, cx| {
             let result = write.await;
             let _ = this.update(cx, |model, cx| {
                 model.saving = None;
-                if let Err(error) = result {
-                    model.notices.update(cx, |notices, cx| {
-                        notices.post(
-                            NewNotice::error("Couldn't save settings")
-                                .caused_by(&error)
-                                .action(NoticeAction::CopyDetails),
-                            cx,
-                        );
-                    });
+                match result {
+                    Ok(saved) => model.in_file = saved,
+                    Err(StoreError::InvalidSettings { message, .. }) => {
+                        let problem = SettingsWarning::InvalidFile { message };
+                        model.note_unusable_file(&problem, CURRENT_STAY, cx);
+                    }
+                    Err(error) => {
+                        model.notices.update(cx, |notices, cx| {
+                            notices.post(
+                                NewNotice::error("Couldn't save settings")
+                                    .caused_by(&error)
+                                    .action(NoticeAction::CopyDetails),
+                                cx,
+                            );
+                        });
+                    }
                 }
                 if std::mem::take(&mut model.save_again) {
                     model.save(cx);
@@ -215,6 +332,9 @@ impl SettingsModel {
         }));
     }
 }
+
+/// Which settings are in use while the file cannot be used, for the banner about it.
+const CURRENT_STAY: &str = "The current settings stay";
 
 /// Keeps sizes and widths inside their ranges, the same ranges loading enforces.
 fn clamp(settings: &mut Settings) {
@@ -240,36 +360,4 @@ fn clamp_size(value: f32, range: &std::ops::RangeInclusive<f32>, default: f32) -
     } else {
         value.clamp(*range.start(), *range.end())
     }
-}
-
-/// Logs every load warning and posts one banner listing the ones that changed what the app
-/// uses (a value that could not be read or was clamped, a file that could not be read).
-/// Unknown keys and a newer file version are only logged: the file still works.
-fn post_load_warnings<T>(
-    warnings: &[SettingsWarning],
-    notices: &Entity<NoticeCenter>,
-    cx: &mut Context<'_, T>,
-) {
-    let mut problems = Vec::new();
-    for warning in warnings {
-        tracing::warn!(%warning, "settings.toml");
-        if !matches!(
-            warning,
-            SettingsWarning::UnknownKey { .. } | SettingsWarning::NewerVersion { .. }
-        ) {
-            problems.push(warning.to_string());
-        }
-    }
-    if problems.is_empty() {
-        return;
-    }
-    notices.update(cx, |notices, cx| {
-        notices.post(
-            NewNotice::warning("Some settings in settings.toml could not be used")
-                .detail(problems.join("\n"))
-                .action(NoticeAction::CopyDetails)
-                .placement(Placement::Banner),
-            cx,
-        );
-    });
 }

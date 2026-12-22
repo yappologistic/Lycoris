@@ -14,10 +14,10 @@ use crate::pull_requests::{ORIGIN, exchange};
 use crate::repositories::{open_app, sign_in, viewer};
 use crate::support::{TestApp, notices};
 
-const RELEASES: &str = "https://api.github.com/repos/ada/widgets/releases";
+pub(crate) const RELEASES: &str = "https://api.github.com/repos/ada/widgets/releases";
 
 /// The conditional probe of the newest release ([`ReleasesScope`]'s), answering `etag`.
-fn probe(etag: &str) -> String {
+pub(crate) fn probe(etag: &str) -> String {
     let mut answer = json!({ "response": {
         "status": 200, "headers": { "etag": etag }, "body": [{ "id": 1 }]
     } });
@@ -26,7 +26,7 @@ fn probe(etag: &str) -> String {
 }
 
 /// A release node of the list with its REST id.
-fn listed(tag: &str, name: &str, id: u64, draft: bool) -> Value {
+pub(crate) fn listed(tag: &str, name: &str, id: u64, draft: bool) -> Value {
     let mut node = release(
         tag,
         name,
@@ -65,7 +65,7 @@ fn releases_shown(
     (app, transport, cx)
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
+pub(crate) fn click(selector: &'static str, cx: &mut VisualTestContext) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let bounds = cx
@@ -75,18 +75,18 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-fn drawn(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+pub(crate) fn drawn(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     cx.debug_bounds(selector).is_some()
 }
 
-fn editor(app: &TestApp, cx: &mut VisualTestContext) -> Entity<ReleaseEditor> {
+pub(crate) fn editor(app: &TestApp, cx: &mut VisualTestContext) -> Entity<ReleaseEditor> {
     dialog::<ReleaseEditor>(app, cx).expect("the release dialog is open")
 }
 
 /// The whole JSON body of every `method` request to `url`.
-fn bodies(transport: &ReplayTransport, method: &str, url: &str) -> Vec<Value> {
+pub(crate) fn bodies(transport: &ReplayTransport, method: &str, url: &str) -> Vec<Value> {
     transport
         .requests()
         .iter()
@@ -95,7 +95,7 @@ fn bodies(transport: &ReplayTransport, method: &str, url: &str) -> Vec<Value> {
         .collect()
 }
 
-fn notice_titles(cx: &mut VisualTestContext) -> Vec<String> {
+pub(crate) fn notice_titles(cx: &mut VisualTestContext) -> Vec<String> {
     let center = notices(cx);
     center.read_with(cx, |center, _| {
         center
@@ -492,7 +492,7 @@ fn newer_release_probe(seen: &str) -> String {
 }
 
 /// The tags of the releases listed, in order.
-fn listed_tags(app: &TestApp, cx: &mut VisualTestContext) -> Vec<String> {
+pub(crate) fn listed_tags(app: &TestApp, cx: &mut VisualTestContext) -> Vec<String> {
     let screen = crate::code::releases_screen(app, cx);
     screen.read_with(cx, |screen, cx| {
         screen

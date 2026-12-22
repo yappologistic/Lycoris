@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lycoris_git::{
-    GitCommand, GitEnv, GitError, Interrupt, MIN_GIT, STDERR_KEPT_HEAD, STDERR_KEPT_TAIL,
-    ToolCommand, git_version,
+    GitCommand, GitEnv, GitError, Interrupt, MIN_GIT, OutputTail, STDERR_KEPT_HEAD,
+    STDERR_KEPT_TAIL, ToolCommand, git_version,
 };
 use lycoris_testkit::TestRepo;
 
@@ -290,4 +290,65 @@ fn detached_tools_run_without_being_waited_for() {
     // Opening the FIFO for reading blocks until the detached child opens it for writing.
     let text = std::fs::read_to_string(&fifo).unwrap();
     assert_eq!(text, "launched\n");
+}
+
+/// What a tool prints on either pipe arrives while it still runs: the program below waits for
+/// a file that is only made once its first lines were seen.
+#[test]
+fn a_tools_output_streams_from_both_pipes_while_it_runs() {
+    let repo = TestRepo::new();
+    let seen = repo.home().join("seen");
+    let mut tail = OutputTail::new(10);
+    let output = ToolCommand::new("/bin/sh")
+        .args([
+            "-c",
+            "echo out; echo err >&2; n=0
+             while [ ! -e \"$SEEN\" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done
+             [ -e \"$SEEN\" ] && echo after",
+        ])
+        .var("SEEN", &seen)
+        .on_output(|bytes| {
+            tail.push(bytes);
+            let text = tail.text();
+            if text.contains("out") && text.contains("err") {
+                std::fs::write(&seen, "").unwrap();
+            }
+        })
+        .run(&Interrupt::new())
+        .unwrap();
+    assert!(output.success(), "the output came only at the end");
+    assert_eq!(output.stdout, b"", "nothing is held twice");
+    assert_eq!(tail.last_line(), Some("after"));
+}
+
+/// Cancelling a tool that asked for it starts with what Ctrl+C sends, and reaches what the
+/// tool started.
+#[test]
+fn a_cancelled_tool_gets_ctrl_c_and_its_children_end_with_it() {
+    let repo = TestRepo::new();
+    let interrupt = Interrupt::new();
+    let mut tail = OutputTail::new(10);
+    let started = Instant::now();
+    let result = ToolCommand::new("/bin/sh")
+        .args([
+            "-c",
+            "trap 'echo tidied; exit 1' INT; sleep 60 & echo $!; wait",
+        ])
+        .ctrl_c_first()
+        .on_output(|bytes| {
+            tail.push(bytes);
+            interrupt.interrupt();
+        })
+        .run(&interrupt);
+    assert!(
+        matches!(result, Err(GitError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let text = tail.text();
+    let (child, rest) = text.split_once('\n').expect("two lines");
+    assert_eq!(rest, "tidied");
+    let alive = std::path::Path::new("/proc").join(child);
+    assert!(!alive.exists(), "the child {child} is gone");
+    drop(repo);
 }

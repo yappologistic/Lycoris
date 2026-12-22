@@ -110,7 +110,7 @@ pub(crate) fn entries(root: &Path, binary: &Path) -> anyhow::Result<Vec<Entry>> 
 }
 
 /// Every file below `dir`, recursively.
-fn files_under(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn files_under(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(dir) = pending.pop() {

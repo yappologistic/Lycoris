@@ -36,12 +36,18 @@
 //!   the review composer under the lines; it adds to the pending review the detail hands over
 //!   ([`PullFilesView::set_pending_review`]), or posts a single comment, and pending comments
 //!   show under their lines.
+//! - **Threads and comments under a commit range** (`anchor.rs`): GitHub knows only the lines
+//!   of the whole pull request at its head, so with one commit, a run of them or "Since your
+//!   last review" shown, git relates the shown file to the whole pull request off the UI
+//!   thread. Threads and pending comments then sit where their line is certain, and a new
+//!   comment is sent for the same line at the head, or refused in words under it.
 //!
 //! # Threading
 //!
 //! Building the tree, parsing a patch and asking git which commits to diff all run off the UI
 //! thread, each in a task kept in a field (latest wins). Drawing only reads what they left.
 
+mod anchor;
 mod comment;
 mod picker;
 mod source;
@@ -61,7 +67,7 @@ use gpui::{
     actions, div, prelude::FluentBuilder as _, uniform_list,
 };
 use lycoris_assets::IconName;
-use lycoris_git::RemoteRepo;
+use lycoris_git::{Interrupt, RemoteRepo};
 use lycoris_github::{FileChange, MAX_PULL_FILES, PullDetail, PullFiles, PushedCommit};
 use lycoris_state::{
     PendingReview, PullCommitsScope, PullFilesScope, PullViewedScope, RepositoryModel, ScopeEvent,
@@ -189,6 +195,25 @@ enum Shown {
     },
 }
 
+/// Which diff is on screen, or on its way there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OnScreen {
+    range: CommitRange,
+    path: String,
+    /// The clone's diff it is from; `None` for GitHub's patch.
+    diff: Option<LocalDiff>,
+}
+
+/// Where the shown file's lines are in the whole pull request (`anchor.rs`).
+struct Anchored {
+    /// The diff on screen this is about.
+    of: OnScreen,
+    /// The pull request's ends it was read for.
+    pull: LocalPull,
+    /// `None` when git could not say.
+    anchors: Option<Rc<anchor::Anchors>>,
+}
+
 /// The clone's side of the tab.
 #[derive(Debug, Default)]
 enum Local {
@@ -220,6 +245,16 @@ pub struct PullFilesView {
     last_review: Option<String>,
     pull: Option<PullFacts>,
     shown_from: Shown,
+    /// The commits `shown_from` shows: `range`, once its files are known.
+    shown_range: CommitRange,
+    /// The diff the view has now, once it was read.
+    loaded: Option<OnScreen>,
+    /// What git found for the diff on screen of a range that is not "All commits".
+    anchored: Option<Anchored>,
+    /// The commits around the shown range, kept from file to file.
+    ends: Option<Arc<anchor::Ends>>,
+    /// Lines picked for a comment before their diff or its anchors were read.
+    wanted: Option<(LineRef, LineRef)>,
     entries: Arc<Vec<FileEntry>>,
     rows: Arc<Vec<TreeRow>>,
     /// File indices in tree order (collapsed folders included), for next and previous.
@@ -253,6 +288,7 @@ pub struct PullFilesView {
     rows_task: Option<Task<()>>,
     local_task: Option<Task<()>>,
     diff_task: Option<Task<()>>,
+    anchor_task: Option<Task<()>>,
     sending: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -350,11 +386,15 @@ impl PullFilesView {
                     this.rebuild_rows(cx);
                 }
             }),
-            cx.subscribe(&pane, |this, _, event: &DiffPaneEvent, cx| match event {
-                DiffPaneEvent::Loaded => this.file_loaded(cx),
-                DiffPaneEvent::NextFile => this.step_file(1, cx),
-                DiffPaneEvent::PreviousFile => this.step_file(-1, cx),
-            }),
+            cx.subscribe_in(
+                &pane,
+                window,
+                |this, _, event: &DiffPaneEvent, window, cx| match event {
+                    DiffPaneEvent::Loaded => this.file_loaded(window, cx),
+                    DiffPaneEvent::NextFile => this.step_file(1, cx),
+                    DiffPaneEvent::PreviousFile => this.step_file(-1, cx),
+                },
+            ),
             cx.subscribe_in(
                 &view,
                 window,
@@ -384,6 +424,11 @@ impl PullFilesView {
             last_review: None,
             pull: None,
             shown_from: Shown::Nothing,
+            shown_range: CommitRange::All,
+            loaded: None,
+            anchored: None,
+            ends: None,
+            wanted: None,
             entries: Arc::default(),
             rows: Arc::default(),
             order: Arc::default(),
@@ -407,6 +452,7 @@ impl PullFilesView {
             rows_task: None,
             local_task: None,
             diff_task: None,
+            anchor_task: None,
             sending: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -529,6 +575,8 @@ impl PullFilesView {
         self.range = range.clone();
         self.local = Local::Idle;
         self.local_task = None;
+        self.wanted = None;
+        self.comments.clear_refusal();
         if self.range == CommitRange::All {
             self.shown_from = Shown::Nothing;
             self.files_changed(cx);
@@ -590,22 +638,32 @@ impl PullFilesView {
     }
 
     /// Builds the shown file's annotations again (the threads changed): its review threads
-    /// (for "All commits") and what the annotator adds.
+    /// and pending comments (under a commit range, those whose line is certain there), the
+    /// open composer, and what the annotator adds.
     pub fn refresh_annotations(&mut self, cx: &mut Context<'_, Self>) {
         let Some(path) = self.selected.clone() else {
             return;
         };
         let mut annotations = Vec::new();
-        if self.range == CommitRange::All {
+        let anchors = self.anchors();
+        let placing = if self.range == CommitRange::All {
+            Some(anchor::Placing::Whole(&path))
+        } else {
+            anchors.as_deref().map(anchor::Placing::Part)
+        };
+        if let Some(placing) = placing {
             let pending = self.comments.pending_ids(cx);
             if let Some(threads) = self.threads.as_mut() {
-                annotations = threads.annotations(&path, &pending, cx);
+                annotations = threads.annotations(placing, &pending, cx);
             }
             let listed = self
                 .threads
                 .as_ref()
                 .and_then(|threads| threads.entity().read(cx).threads().cloned());
-            annotations.extend(self.comments.annotations(&path, listed.as_ref(), cx));
+            annotations.extend(self.comments.annotations(placing, listed.as_ref(), cx));
+        }
+        if self.range == self.shown_range {
+            annotations.extend(self.comments.written_here(&self.range, &path));
         }
         if let Some(annotator) = self.annotator.clone() {
             annotations.extend(annotator(&path, cx));
@@ -634,12 +692,119 @@ impl PullFilesView {
                 this.refresh_annotations(cx);
             }));
         self.comments.set_pending(pending);
+        self.read_anchors(window, cx);
         self.refresh_annotations(cx);
     }
 
+    /// The diff the tab is showing, or reading to show.
+    fn on_screen(&self) -> Option<OnScreen> {
+        let diff = match &self.shown_from {
+            Shown::Nothing => return None,
+            Shown::Rest(..) => None,
+            Shown::Local { diff, .. } => Some(*diff),
+        };
+        Some(OnScreen {
+            range: self.shown_range.clone(),
+            path: self.selected.clone()?,
+            diff,
+        })
+    }
+
+    /// Where the lines of the file on screen are in the whole pull request, once git said.
+    fn anchors(&self) -> Option<Rc<anchor::Anchors>> {
+        self.anchored
+            .as_ref()
+            .filter(|anchored| self.range == self.shown_range && self.is_current(anchored))
+            .and_then(|anchored| anchored.anchors.clone())
+    }
+
+    /// Whether `anchored` is about the diff on screen and the pull request as it is now.
+    fn is_current(&self, anchored: &Anchored) -> bool {
+        Some(&anchored.of) == self.on_screen().as_ref()
+            && Some(&anchored.pull) == self.ends_now().as_ref()
+    }
+
+    /// The pull request's head and base commit, as the clone is asked about them.
+    fn ends_now(&self) -> Option<LocalPull> {
+        self.pull.as_ref().map(|pull| LocalPull {
+            head: pull.head.clone(),
+            base: pull.base_oid.clone(),
+        })
+    }
+
+    /// Whether the diff in the view is the picked one, and what git says of its lines is known
+    /// (needed for every range but "All commits").
+    fn lines_known(&self) -> bool {
+        let on_screen = self.on_screen();
+        self.range == self.shown_range
+            && on_screen.is_some()
+            && self.loaded == on_screen
+            && (self.range == CommitRange::All
+                || self
+                    .anchored
+                    .as_ref()
+                    .is_some_and(|anchored| self.is_current(anchored)))
+    }
+
+    /// Where GitHub gets a comment on `lines` of the diff on screen, `file`.
+    fn target(
+        &self,
+        file: &lycoris_diff::FileDiff,
+        lines: &comment::CommentLines,
+    ) -> Result<comment::Target, anchor::Refused> {
+        if lines.range == CommitRange::All {
+            if !comment::in_one_hunk(file, lines.start, lines.end) {
+                return Err(anchor::Refused::OutsidePull);
+            }
+            let head = match &self.shown_from {
+                // The head the clone's diff was read at, even if a newer one is known since.
+                Shown::Local {
+                    diff: LocalDiff::Range { to, .. },
+                    ..
+                } => to.to_string(),
+                // GitHub's list may be older than the head too, and says which one it is of.
+                shown => match shown {
+                    Shown::Rest(_, files) => files.head.clone(),
+                    _ => None,
+                }
+                .or_else(|| self.pull.as_ref().map(|pull| pull.head.clone()))
+                .unwrap_or_default(),
+            };
+            return Ok(comment::Target {
+                lines: lines.clone(),
+                head,
+            });
+        }
+        let anchors = self.anchors().ok_or(anchor::Refused::Unknown)?;
+        let (path, start, end) = anchors.github(file, lines.start, lines.end)?;
+        Ok(comment::Target {
+            lines: comment::CommentLines {
+                range: CommitRange::All,
+                path,
+                start,
+                end,
+            },
+            head: anchors.head().to_owned(),
+        })
+    }
+
+    /// The text a suggested change on `target` starts from: the lines at the head.
+    fn suggestion(
+        &self,
+        file: &lycoris_diff::FileDiff,
+        target: &comment::Target,
+    ) -> Option<String> {
+        let (start, end) = (target.lines.start, target.lines.end);
+        if self.range == CommitRange::All {
+            return comment::suggested_lines(file, start, end);
+        }
+        comment::suggested_lines(self.anchors()?.whole()?, start, end)
+    }
+
     /// Opens the review composer under lines `start` through `end` of the shown file (a range
-    /// picked in the diff). Refused, returning `false`, unless "All commits" is shown and
-    /// both are lines of one hunk of the file: GitHub takes comments only there.
+    /// picked in the diff). Returns `false` when GitHub takes no comment on them, which is
+    /// said under the lines, or while git is still finding out where they are in the whole
+    /// pull request; the composer opens once it has.
     pub fn open_comment(
         &mut self,
         start: LineRef,
@@ -653,19 +818,35 @@ impl PullFilesView {
         let Some(path) = self.selected.clone() else {
             return false;
         };
+        self.wanted = None;
+        if !self.lines_known() {
+            self.wanted = Some((start, end));
+            return false;
+        }
         let view = self.diff_view(cx);
         let Some(file) = view.read(cx).file().cloned() else {
             return false;
         };
-        if self.range != CommitRange::All || !comment::in_one_hunk(&file, start, end) {
-            view.update(cx, DiffView::clear_line_range);
-            return false;
-        }
-        let suggestion = comment::suggested_lines(&file, start, end);
-        let lines = comment::CommentLines { path, start, end };
+        let lines = comment::CommentLines {
+            range: self.range.clone(),
+            path,
+            start,
+            end,
+        };
         let host = cx.entity();
+        let target = match self.target(&file, &lines) {
+            Ok(target) => target,
+            Err(why) => {
+                view.update(cx, DiffView::clear_line_range);
+                self.comments.refuse(lines, why, &host, cx);
+                self.refresh_annotations(cx);
+                cx.notify();
+                return false;
+            }
+        };
+        let suggestion = self.suggestion(&file, &target);
         self.comments
-            .open(lines, suggestion, None, &host, window, cx);
+            .open(lines, target, suggestion, None, &host, window, cx);
         // Every comment needs the pull request's node id and head (and a single comment
         // whether a review is pending): read the review once if it never was.
         if !pending.read(cx).is_ready(cx) {
@@ -712,10 +893,17 @@ impl PullFilesView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.comments.send(lines, body, kind, cx).is_ok() {
+        if self.comments.send(lines, body, kind, cx) {
             self.leave_comment(window, cx);
         }
         cx.notify();
+    }
+
+    /// "Dismiss" under lines GitHub takes no comment on.
+    fn dismiss_refusal(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.comments.clear_refusal() {
+            self.leave_comment(window, cx);
+        }
     }
 
     /// Cancel or Esc in the composer: it closes, its draft stays.
@@ -787,17 +975,26 @@ impl PullFilesView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some((lines, message)) = self.comments.failed(thread, error, cx) else {
+        let Some((lines, sent_to, message)) = self.comments.failed(thread, error, cx) else {
             return;
         };
-        let file = (self.selected.as_deref() == Some(lines.path.as_str()))
-            .then(|| self.diff_view(cx).read(cx).file().cloned())
-            .flatten();
-        let suggestion =
-            file.and_then(|file| comment::suggested_lines(&file, lines.start, lines.end));
+        let file = (self.lines_known()
+            && self.range == lines.range
+            && self.selected.as_deref() == Some(lines.path.as_str()))
+        .then(|| self.diff_view(cx).read(cx).file().cloned())
+        .flatten();
+        // Away from its diff the comment keeps the lines GitHub was given and their head; they
+        // are looked up again when that diff is shown.
+        let known = file
+            .as_ref()
+            .and_then(|file| self.target(file, &lines).ok());
+        let picked_at = sent_to.head.clone();
+        let target = known.unwrap_or(sent_to);
+        let suggestion = file.and_then(|file| self.suggestion(&file, &target));
         let host = cx.entity();
         self.comments
-            .open(lines, suggestion, Some(message), &host, window, cx);
+            .open(lines, target, suggestion, Some(message), &host, window, cx);
+        self.comments.set_picked_at(picked_at);
         self.refresh_annotations(cx);
         cx.notify();
     }
@@ -944,6 +1141,7 @@ impl PullFilesView {
         self.rest_diffs.clear();
         self.set_entries(Arc::new(source::entries_from_rest(&files)), cx);
         self.shown_from = Shown::Rest(generation, files);
+        self.shown_range = CommitRange::All;
         self.show_selected(cx);
     }
 
@@ -989,6 +1187,10 @@ impl PullFilesView {
     /// Shows the selected file's diff from the current source.
     fn show_selected(&mut self, cx: &mut Context<'_, Self>) {
         self.too_large = false;
+        if self.loaded != self.on_screen() {
+            self.wanted = None;
+            self.comments.clear_refusal();
+        }
         let Some(path) = self.selected.clone() else {
             self.pane.update(cx, DiffPane::clear);
             return;
@@ -1055,12 +1257,105 @@ impl PullFilesView {
     }
 
     /// The pane put the selected file's diff in the view: annotate it and say so.
-    fn file_loaded(&mut self, cx: &mut Context<'_, Self>) {
+    fn file_loaded(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(path) = self.selected.clone() else {
             return;
         };
-        self.refresh_annotations(cx);
+        self.loaded = self.on_screen();
+        self.read_anchors(window, cx);
+        self.lines_read(window, cx);
         cx.emit(PullFilesEvent::FileShown { path });
+    }
+
+    /// The shown file's lines are known, or what git says of them changed: the open composer's
+    /// lines are looked up again, everything is drawn where it is now, and lines picked
+    /// meanwhile get their composer.
+    fn lines_read(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.lines_known() {
+            let file = self.diff_view(cx).read(cx).file().cloned();
+            let lines = self.comments.open_lines().filter(|lines| {
+                lines.range == self.range && self.selected.as_ref() == Some(&lines.path)
+            });
+            if let (Some(file), Some(lines)) = (file, lines) {
+                let target = self.target(&file, lines);
+                self.comments.set_target(target);
+            }
+        }
+        self.refresh_annotations(cx);
+        if self.lines_known()
+            && let Some((start, end)) = self.wanted.take()
+        {
+            self.open_comment(start, end, window, cx);
+        }
+    }
+
+    /// Asks git where the lines of the diff on screen are in the whole pull request, off the UI
+    /// thread, when a range other than "All commits" is shown to someone who can see or write
+    /// comments on it. The latest file wins.
+    fn read_anchors(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let wanted = self.threads.is_some() || self.comments.pending().is_some();
+        let (Some(of), Some(pull)) = (self.on_screen(), self.ends_now()) else {
+            return;
+        };
+        let Shown::Local { model, diff } = &self.shown_from else {
+            return;
+        };
+        if !wanted || of.range == CommitRange::All {
+            self.anchor_task = None;
+            return;
+        }
+        if self
+            .anchored
+            .as_ref()
+            .is_some_and(|known| self.is_current(known) && known.anchors.is_some())
+        {
+            return;
+        }
+        let Some(repository) = model.read(cx).repository().cloned() else {
+            return;
+        };
+        let (diff, ends) = (*diff, self.ends.clone());
+        let old_path = self
+            .entries
+            .iter()
+            .find(|entry| entry.path == of.path)
+            .and_then(|entry| entry.previous_path.clone());
+        let path = of.path.clone();
+        let interrupt = Interrupt::new();
+        let guard = interrupt.on_drop();
+        let read_for = pull.clone();
+        let read = cx.background_spawn(async move {
+            anchor::read(
+                &repository,
+                diff,
+                &read_for,
+                &path,
+                old_path.as_deref(),
+                ends,
+                &interrupt,
+            )
+        });
+        self.anchor_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let _interrupt_on_drop = guard;
+            let read = read.await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "relating the shown commits to the pull request failed");
+                None
+            });
+            this.update_in(cx, |this, window, cx| {
+                if this.on_screen().as_ref() != Some(&of) || this.ends_now().as_ref() != Some(&pull)
+                {
+                    return;
+                }
+                let anchors = read.map(|(ends, anchors)| {
+                    this.ends = Some(ends);
+                    Rc::new(anchors)
+                });
+                this.anchored = Some(Anchored { of, pull, anchors });
+                this.lines_read(window, cx);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Asks the clone which diff the picked commits are, fetching the head first when it is
@@ -1170,6 +1465,7 @@ impl PullFilesView {
             self.local_task = None;
             self.local = Local::Ready;
             self.shown_from = Shown::Local { model, diff };
+            self.shown_range = self.range.clone();
             self.set_entries(entries, cx);
             self.show_selected(cx);
             cx.notify();
@@ -1199,6 +1495,7 @@ impl PullFilesView {
                     model: model.clone(),
                     diff,
                 };
+                this.shown_range = this.range.clone();
                 this.set_entries(listed, cx);
                 this.show_selected(cx);
                 cx.notify();

@@ -185,7 +185,9 @@ pub use github::{
     ActionsReadError, DispatchFormKey, cached_dispatch_trigger, load_dispatch_trigger,
     load_run_attempt, submit_deployment_review, submit_workflow_dispatch,
 };
-pub use github::{ArtifactRequest, DOWNLOAD_PROGRESS_TICK, DownloadState, Downloads};
+pub use github::{
+    ArtifactRequest, AssetRequest, DOWNLOAD_PROGRESS_TICK, Destination, DownloadState, Downloads,
+};
 // History: search, the pull requests a commit belongs to.
 pub use github::{COMMIT_PULLS_CAPACITY, CommitPulls};
 // Branch rules and forks.
@@ -205,6 +207,11 @@ pub use worktrees::WorktreeLists;
 pub use github::{
     ABOUT_FRESH_FOR, About, AboutScope, ContributorsScope, RELEASES_INTERVAL, Releases,
     ReleasesScope, TopContributors,
+};
+// Saving a release with its files.
+pub use github::{
+    LocalFile, NewReleaseJob, ReleaseDone, ReleaseFile, ReleaseFileId, ReleaseFileState, ReleaseJob,
+    ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent, SaveWrite,
 };
 // Moving a repository folder to the freedesktop trash.
 mod trash;

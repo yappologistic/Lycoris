@@ -225,7 +225,10 @@ pub use pending_deployments::{
     DeploymentReview, DeploymentReviewer, PendingDeployment, ReviewVerdict,
 };
 pub use replay::DOWNLOAD_CHUNK;
-pub use transport::{DownloadProgress, DownloadProgressFn, DownloadSink, SinkFailed};
+pub use transport::{
+    DownloadProgress, DownloadProgressFn, DownloadSink, SinkFailed, SourceFailed, UploadProgressFn,
+    UploadSource,
+};
 pub use workflow_inputs::{
     DispatchTrigger, DispatchedRun, InputKind, MAX_WORKFLOW_FILE_BYTES, WorkflowDispatch,
     WorkflowInput,
@@ -265,6 +268,12 @@ pub use contents::{MAX_README_BYTES, MAX_RENDERED_BYTES};
 pub use releases::{
     ArchiveFormat, GeneratedNotes, NotesRequest, RELEASES_PAGE, Release, ReleaseAsset, ReleaseForm,
     ReleaseId, ReleasesPage, SavedRelease,
+};
+// The files uploaded to a release, and downloads the API redirects.
+mod redirected_download;
+mod release_assets;
+pub use release_assets::{
+    AssetError, AssetFile, AssetId, MAX_ASSET_BYTES, Settled, StoredAsset, safe_file_name,
 };
 // Template repositories.
 mod repo_templates;

@@ -108,6 +108,9 @@ pub struct TaskEntry {
     pub kind: JobKind,
     /// Where it is in its life.
     pub state: TaskState,
+    /// The last lines it printed, for a task that shows them while it runs
+    /// ([`TaskCenter::external_output`]).
+    pub output: Option<SharedString>,
     /// When it was queued.
     pub queued_at: Instant,
     /// When it started running.
@@ -164,13 +167,13 @@ impl TaskCenter {
         self.tasks.iter().find(|task| task.id == id)
     }
 
-    /// Whether the task can be cancelled now: an unfinished network task (local writes are
-    /// never stopped halfway).
+    /// Whether the task can be cancelled now: an unfinished network task, or a local one that
+    /// can be stopped without leaving anything half done ([`Job::cancellable`](crate::Job)).
     pub fn can_cancel(&self, id: TaskId) -> bool {
         self.cancels.contains_key(&id)
     }
 
-    /// Asks a network task to stop: git receives SIGTERM, then SIGKILL after 5 s. Returns
+    /// Asks a task to stop: git receives SIGTERM (a commit SIGINT first), then SIGKILL. Returns
     /// whether the task was cancellable. The task ends as [`TaskState::Cancelled`] when its
     /// job returns.
     pub fn cancel(&mut self, id: TaskId) -> bool {
@@ -226,6 +229,23 @@ impl TaskCenter {
         self.progress(id, progress, cx);
     }
 
+    /// Replaces what a running external task shows of its output. It stays with the task after
+    /// it ends.
+    pub fn external_output(
+        &mut self,
+        id: TaskId,
+        output: SharedString,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(task) = self.task_mut(id)
+            && !task.state.is_finished()
+            && task.output.as_ref() != Some(&output)
+        {
+            task.output = Some(output);
+            cx.notify();
+        }
+    }
+
     /// Ends an external task with a final `state`. A failed or cancelled one keeps `retry`.
     pub fn finish_external(
         &mut self,
@@ -263,6 +283,7 @@ impl TaskCenter {
                 label,
                 kind,
                 state: TaskState::Queued,
+                output: None,
                 queued_at: now,
                 started_at: None,
                 finished_at: None,

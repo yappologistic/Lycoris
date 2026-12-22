@@ -27,6 +27,16 @@
 //! `tokio::task::block_in_place`: the runtime's one worker hands its other requests to a
 //! fresh thread instead of making them wait for the disk.
 //!
+//! # Uploads
+//!
+//! [`Transport::upload`] goes through a fourth client, which follows no redirect either and
+//! has no read timeout to speak of: reqwest counts that from the moment the request starts, body
+//! included, so any file that takes longer than the timeout to send would be cut off. A
+//! watch on the body replaces it: an upload that moved no chunk and got no answer for
+//! `UPLOAD_STALL` ends as a timeout. The source reads a file, one chunk at a time and under
+//! `block_in_place` like a download's sink; `Content-Length` is the length announced, so a
+//! source that fails part-way leaves the server with a request it cannot take as complete.
+//!
 //! [`HttpTransport::clock`] gives the [`Scheduler`](crate::Scheduler) its production
 //! [`Clock`]: wall time, with sleeps on the same runtime.
 //!
@@ -44,20 +54,23 @@
 
 use std::error::Error as _;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use futures::FutureExt as _;
-use futures::future::BoxFuture;
+use futures::channel::oneshot;
+use futures::future::{BoxFuture, Either};
+use parking_lot::Mutex;
 use tokio::runtime::{Handle, Runtime};
 use tokio::task::JoinHandle;
 
 use crate::image_hosts;
 use crate::schedule::Clock;
 use crate::transport::{
-    BoxError, DownloadProgress, DownloadProgressFn, DownloadSink, Request, Response, Transport,
-    TransportError, write_chunk,
+    BoxError, DownloadProgress, DownloadProgressFn, DownloadSink, Request, Response, SourceFailed,
+    Transport, TransportError, UploadProgressFn, UploadSource, write_chunk,
 };
 
 /// Timeouts and connection keep-alive for [`HttpTransport`] (module docs: "Keeping the
@@ -103,6 +116,9 @@ pub struct HttpTransport {
     image_client: reqwest::Client,
     /// For [`Transport::download`]: follows no redirect (module docs, "Downloads").
     download_client: reqwest::Client,
+    /// For [`Transport::upload`]: follows no redirect and has no read timeout (module docs,
+    /// "Uploads").
+    upload_client: reqwest::Client,
     handle: Handle,
     // Dropped last: shuts the runtime down once the client is gone.
     _runtime: RuntimeGuard,
@@ -137,10 +153,20 @@ impl HttpTransport {
             .referer(false)
             .build()
             .map_err(|error| TransportInitError(error.into()))?;
+        let upload_options = TransportOptions {
+            read_timeout: UPLOAD_READ_TIMEOUT,
+            ..options
+        };
+        let upload_client = configure(reqwest::Client::builder(), &upload_options)
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .build()
+            .map_err(|error| TransportInitError(error.into()))?;
         Ok(HttpTransport {
             client,
             image_client,
             download_client,
+            upload_client,
             handle: runtime.handle().clone(),
             _runtime: RuntimeGuard(Some(runtime)),
         })
@@ -292,6 +318,21 @@ impl Transport for HttpTransport {
             .spawn(execute_download(client, request, sink, progress));
         AbortOnDrop(task).boxed()
     }
+
+    fn upload(
+        &self,
+        request: Request,
+        source: Box<dyn UploadSource>,
+        length: u64,
+        progress: UploadProgressFn,
+    ) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let client = self.upload_client.clone();
+        let body = UploadBody::new(source, length, progress);
+        let task = self
+            .handle
+            .spawn(execute_upload(client, request, body, UPLOAD_STALL));
+        AbortOnDrop(task).boxed()
+    }
 }
 
 /// A response body that arrives in pieces. A trait so the streaming loop can be tested
@@ -369,6 +410,144 @@ async fn execute_download(
         headers,
         body: bytes::Bytes::new(),
     })
+}
+
+/// The longest an upload may go without handing over a chunk or getting its answer: long
+/// enough for the last chunk to leave the socket's buffer on a slow line and for GitHub to
+/// store the file.
+const UPLOAD_STALL: Duration = Duration::from_mins(2);
+
+/// The upload client's read timeout, which runs over the whole upload: out of the way of any
+/// that still moves ([`UPLOAD_STALL`] ends the others).
+const UPLOAD_READ_TIMEOUT: Duration = Duration::from_hours(24 * 7);
+
+/// An [`UploadSource`] as the request body reqwest sends (module docs, "Uploads").
+struct UploadBody {
+    /// In a lock only because reqwest asks for a `Sync` body: nothing else ever takes it.
+    ends: Mutex<(Box<dyn UploadSource>, UploadProgressFn)>,
+    length: u64,
+    sent: u64,
+    /// When the last chunk was handed over (or the upload began).
+    moved: Arc<Mutex<Instant>>,
+    /// Tells [`execute_upload`] why the source ended the body early.
+    failure: Option<oneshot::Sender<std::io::Error>>,
+}
+
+impl UploadBody {
+    /// The body, and where its source's failure arrives.
+    fn new(
+        source: Box<dyn UploadSource>,
+        length: u64,
+        progress: UploadProgressFn,
+    ) -> (UploadBody, oneshot::Receiver<std::io::Error>) {
+        let (failure, failed) = oneshot::channel();
+        let body = UploadBody {
+            ends: Mutex::new((source, progress)),
+            length,
+            sent: 0,
+            moved: Arc::new(Mutex::new(Instant::now())),
+            failure: Some(failure),
+        };
+        (body, failed)
+    }
+}
+
+/// The body ended early; the source's own error went to [`execute_upload`].
+#[derive(Debug, thiserror::Error)]
+#[error("the file could not be read")]
+struct BodyEnded;
+
+impl http_body::Body for UploadBody {
+    type Data = bytes::Bytes;
+    type Error = BodyEnded;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<bytes::Bytes>, BodyEnded>>> {
+        let this = &mut *self;
+        let (source, progress) = this.ends.get_mut();
+        let next = tokio::task::block_in_place(|| source.next_chunk());
+        *this.moved.lock() = Instant::now();
+        match next {
+            Ok(Some(chunk)) => {
+                this.sent = this.sent.saturating_add(chunk.len() as u64);
+                progress(this.sent);
+                Poll::Ready(Some(Ok(http_body::Frame::data(chunk))))
+            }
+            Ok(None) => Poll::Ready(None),
+            Err(error) => {
+                if let Some(failure) = this.failure.take() {
+                    // Nobody listens once the upload was given up.
+                    let _ = failure.send(error);
+                }
+                Poll::Ready(Some(Err(BodyEnded)))
+            }
+        }
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(self.length.saturating_sub(self.sent))
+    }
+}
+
+/// Sends `request` with `body`, giving up once nothing moved for `stall`, or as soon as the
+/// source failed: the connection is then dropped with the body incomplete, whatever the client
+/// or the server still wait for.
+async fn execute_upload(
+    client: reqwest::Client,
+    request: Request,
+    (body, failed): (UploadBody, oneshot::Receiver<std::io::Error>),
+    stall: Duration,
+) -> Result<Response, TransportError> {
+    let moved = body.moved.clone();
+    let sending = async {
+        let mut response = client
+            .request(request.method().clone(), request.url().as_str())
+            .headers(request.headers().clone())
+            .header(http::header::CONTENT_LENGTH, body.length)
+            .body(reqwest::Body::wrap(body))
+            .send()
+            .await
+            .map_err(classify)?;
+        let (status, headers) = (response.status(), response.headers().clone());
+        let mut answer = Vec::new();
+        while let Some(chunk) = response.next_chunk().await? {
+            append_within(&request, &mut answer, &chunk)?;
+        }
+        Ok(Response {
+            status,
+            headers,
+            body: answer.into(),
+        })
+    };
+    let failed = async {
+        match failed.await {
+            Ok(error) => TransportError::Other(Box::new(SourceFailed(error))),
+            // The body was sent and dropped: it cannot fail any more.
+            Err(oneshot::Canceled) => std::future::pending().await,
+        }
+    };
+    // The failure first: it says more than whatever it makes of the request.
+    let failed = std::pin::pin!(failed);
+    let sending = std::pin::pin!(sending);
+    let ended = futures::future::select(failed, sending);
+    let mut ended = ended.map(|first| match first {
+        Either::Left((error, _)) => Err(error),
+        Either::Right((answer, _)) => answer,
+    });
+    loop {
+        let rest = stall.saturating_sub(moved.lock().elapsed());
+        if rest.is_zero() {
+            return Err(TransportError::Timeout(
+                "the upload stopped moving".to_owned().into(),
+            ));
+        }
+        let waiting = std::pin::pin!(tokio::time::sleep(rest));
+        if let Either::Left((result, _)) = futures::future::select(&mut ended, waiting).await {
+            return result;
+        }
+    }
 }
 
 async fn execute(client: reqwest::Client, request: Request) -> Result<Response, TransportError> {
@@ -522,7 +701,7 @@ mod tests {
     fn a_large_download_reaches_the_sink_one_chunk_at_a_time() {
         const CHUNK: usize = 64 * 1024;
         const CHUNKS: usize = 1024;
-        let seen = std::sync::Arc::new(parking_lot::Mutex::new((0_usize, 0_usize, 0_u64)));
+        let seen = Arc::new(Mutex::new((0_usize, 0_usize, 0_u64)));
         let for_sink = seen.clone();
         let mut sink = move |chunk: &[u8]| {
             let mut seen = for_sink.lock();
@@ -531,7 +710,7 @@ mod tests {
             seen.2 += chunk.len() as u64;
             Ok(())
         };
-        let reports = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let reports = Arc::new(Mutex::new(Vec::new()));
         let for_progress = reports.clone();
         let mut progress: DownloadProgressFn =
             Box::new(move |progress| for_progress.lock().push(progress));
@@ -585,6 +764,135 @@ mod tests {
                 .unwrap_err();
         assert!(error.sink_failure().is_some(), "{error:?}");
         assert_eq!(body.left, 7, "nothing is read past the refused chunk");
+    }
+
+    /// Gives `left` chunks of `len` bytes, then ends, or fails when `broken`.
+    struct Chunked {
+        left: usize,
+        len: usize,
+        broken: bool,
+    }
+
+    impl UploadSource for Chunked {
+        fn next_chunk(&mut self) -> std::io::Result<Option<bytes::Bytes>> {
+            if self.left == 0 {
+                return if self.broken {
+                    Err(std::io::Error::other("the file changed"))
+                } else {
+                    Ok(None)
+                };
+            }
+            self.left -= 1;
+            Ok(Some(bytes::Bytes::from(vec![7_u8; self.len])))
+        }
+    }
+
+    /// Serves one request over plain HTTP: reads its head and `take` body bytes (or to the
+    /// end of the connection), answers `answer`, and gives the head and the bytes read.
+    fn serve(
+        take: usize,
+        answer: &'static str,
+    ) -> (url::Url, std::thread::JoinHandle<(String, usize)>) {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/upload", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                if reader.read_line(&mut head).unwrap() == 0 {
+                    break;
+                }
+            }
+            let mut body = Vec::new();
+            let _ = (&mut reader).take(take as u64).read_to_end(&mut body);
+            let _ = reader.get_mut().write_all(answer.as_bytes());
+            (head.to_ascii_lowercase(), body.len())
+        });
+        (url.parse().unwrap(), server)
+    }
+
+    /// Runs [`execute_upload`] of `source` announcing `length` bytes, over plain HTTP.
+    fn upload_to(
+        url: url::Url,
+        source: Chunked,
+        length: u64,
+        stall: Duration,
+    ) -> Result<Response, TransportError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let request = Request::new(http::Method::POST, url, "POST upload");
+        let body = UploadBody::new(Box::new(source), length, Box::new(|_| {}));
+        let task = runtime.spawn(execute_upload(client, request, body, stall));
+        runtime.block_on(task).unwrap()
+    }
+
+    const CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}";
+
+    #[test]
+    fn an_upload_streams_its_announced_length() {
+        let length = 40 * 64 * 1024;
+        let (url, server) = serve(length, CREATED);
+        let source = Chunked {
+            left: 40,
+            len: 64 * 1024,
+            broken: false,
+        };
+        let answer = upload_to(url, source, length as u64, UPLOAD_STALL).unwrap();
+        assert_eq!(
+            (answer.status.as_u16(), &answer.body[..]),
+            (201, &b"{}"[..])
+        );
+        let (head, received) = server.join().unwrap();
+        assert_eq!(received, length);
+        assert_eq!(head.matches("content-length:").count(), 1, "{head}");
+        assert!(
+            head.contains(&format!("content-length: {length}\r\n")),
+            "{head}"
+        );
+        assert!(!head.contains("transfer-encoding"), "{head}");
+    }
+
+    /// The server sees fewer bytes than announced, so it cannot keep the part as the file.
+    #[test]
+    fn a_source_that_fails_leaves_the_request_incomplete() {
+        // Far more than the connection buffers, so part of it is on its way when it fails.
+        let announced = 101 * 256 * 1024;
+        let (url, server) = serve(announced, CREATED);
+        let source = Chunked {
+            left: 100,
+            len: 256 * 1024,
+            broken: true,
+        };
+        let error = upload_to(url, source, announced as u64, UPLOAD_STALL).unwrap_err();
+        assert_eq!(
+            error.source_failure().map(ToString::to_string).as_deref(),
+            Some("the file changed")
+        );
+        let (_, received) = server.join().unwrap();
+        assert!((1..announced).contains(&received), "{received}");
+    }
+
+    #[test]
+    fn an_upload_that_stops_moving_times_out() {
+        // The server waits for bytes that are never sent.
+        let (url, server) = serve(usize::MAX, CREATED);
+        let source = Chunked {
+            left: 1,
+            len: 8,
+            broken: false,
+        };
+        let error = upload_to(url, source, 8, Duration::from_millis(50)).unwrap_err();
+        assert!(matches!(error, TransportError::Timeout(_)), "{error:?}");
+        server.join().unwrap();
     }
 
     /// Records each setting by name.

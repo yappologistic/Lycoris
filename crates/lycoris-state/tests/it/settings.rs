@@ -326,4 +326,104 @@ fn a_hand_edit_with_a_typo_keeps_the_settings_and_the_file(cx: &mut TestAppConte
         model.read_with(cx, |model, _| model.settings().appearance.theme),
         ThemeSetting::Dark
     );
+    assert!(
+        notices.read_with(cx, |notices, _| notices.notices().is_empty()),
+        "the banner goes once the file is fixed"
+    );
+}
+
+/// What the settings folder holds.
+fn names(paths: &Paths) -> Vec<String> {
+    fs::read_dir(&paths.config)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn set_tab_width(model: &Entity<SettingsModel>, width: u32, cx: &mut TestAppContext) {
+    model.update(cx, |model, cx| {
+        model.update(|settings| settings.diff.tab_width = width, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// The user's `settings.toml` is a link into their dotfiles and has a typo. Changing settings
+/// in the app touches neither the link nor the file; once the user has fixed the typo, the
+/// file holds what they wrote plus what they changed in the app.
+#[gpui::test]
+fn a_file_with_a_typo_survives_changes_made_in_the_app(cx: &mut TestAppContext) {
+    // The app starts with the broken file, or it breaks while the app runs.
+    for broken_at_start in [true, false] {
+        let (root, paths) = temp_paths();
+        let good = "# mine\n[appearance]\ntheme = \"dark\"\n\n[diff]\ntab_width = 2 # narrow\n";
+        let typo = good.replace("\"dark\"", "dark");
+        let kept = root.path().join("dotfiles.toml");
+        fs::write(&kept, if broken_at_start { &typo } else { good }).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        std::os::unix::fs::symlink(&kept, paths.settings_file()).unwrap();
+        let (model, notices) = model(Some(paths.clone()), cx);
+        fs::write(&kept, &typo).unwrap();
+
+        // The second change finds the problem already known.
+        for width in [6, 7] {
+            set_tab_width(&model, width, cx);
+        }
+        assert_eq!(fs::read_to_string(&kept).unwrap(), typo);
+        assert!(
+            fs::symlink_metadata(paths.settings_file())
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(names(&paths), ["settings.toml"]);
+        notices.read_with(cx, |notices, _| {
+            let titles: Vec<&str> = notices
+                .notices()
+                .iter()
+                .map(|notice| notice.title.as_ref())
+                .collect();
+            assert_eq!(titles, ["settings.toml could not be used"], "said once");
+        });
+
+        // Fixed, with one more edit by hand; the app notices when it reads the file again, or
+        // when the next setting changes, whichever is first.
+        let fixed = good.replace("# mine", "# mine, fixed");
+        fs::write(&kept, &fixed).unwrap();
+        if broken_at_start {
+            model.update(cx, SettingsModel::reload);
+            cx.run_until_parked();
+        } else {
+            set_tab_width(&model, 5, cx);
+        }
+        let width = if broken_at_start { "7" } else { "5" };
+        assert_eq!(
+            fs::read_to_string(&kept).unwrap(),
+            fixed.replace("tab_width = 2", &format!("tab_width = {width}"))
+        );
+        model.read_with(cx, |model, _| {
+            assert_eq!(model.settings().appearance.theme, ThemeSetting::Dark);
+        });
+        assert!(notices.read_with(cx, |notices, _| notices.notices().is_empty()));
+
+        // And saving works as before.
+        set_tab_width(&model, 3, cx);
+        assert_eq!(load_settings(&paths).0.diff.tab_width, 3);
+    }
+}
+
+/// A banner about single values goes too once the file has them right, also when that changes
+/// no setting (the bad value had already fallen back to the default the user then wrote).
+#[gpui::test]
+fn the_banner_about_bad_values_goes_once_they_are_fixed(cx: &mut TestAppContext) {
+    let (_root, paths) = temp_paths();
+    write_file(&paths, "[appearance]\ntheme = \"purple\"\n");
+    let (model, notices) = model(Some(paths.clone()), cx);
+    assert_eq!(
+        notices.read_with(cx, |notices, _| notices.notices().len()),
+        1
+    );
+
+    write_file(&paths, "[appearance]\ntheme = \"system\"\n");
+    model.update(cx, SettingsModel::reload);
+    cx.run_until_parked();
+    assert!(notices.read_with(cx, |notices, _| notices.notices().is_empty()));
 }

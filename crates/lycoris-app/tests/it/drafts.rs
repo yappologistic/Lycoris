@@ -474,13 +474,18 @@ fn issues_screen() -> Vec<String> {
     vec![
         crate::issues::probe(),
         crate::issues::open_page(&[crate::issues::row(12, "The widget squeaks")], true),
-        crate::pull_requests::exchange(
-            serde_json::json!({ "method": "GET",
-                "url": "https://api.github.com/repos/ada/widgets/contents/.github/ISSUE_TEMPLATE" }),
-            404,
-            serde_json::json!({ "message": "Not Found" }),
-        ),
+        no_issue_templates(),
     ]
+}
+
+/// What the new-issue sheet asks each time it opens.
+fn no_issue_templates() -> String {
+    crate::pull_requests::exchange(
+        serde_json::json!({ "method": "GET",
+            "url": "https://api.github.com/repos/ada/widgets/contents/.github/ISSUE_TEMPLATE" }),
+        404,
+        serde_json::json!({ "message": "Not Found" }),
+    )
 }
 
 /// Opens the new-issue sheet with Ctrl+4, Ctrl+I; with the title it first drew.
@@ -777,5 +782,52 @@ fn an_issue_created_after_its_sheet_was_cancelled_leaves_no_draft(cx: &mut TestA
         kept(&key, cx),
         None,
         "an issue that exists has no draft left"
+    );
+}
+
+/// The sheet is cancelled while its issue is on its way, opened again, and the user writes a
+/// different issue. GitHub's answer to the first one leaves that text alone.
+#[gpui::test]
+fn an_issue_written_while_the_last_one_is_sent_keeps_its_draft(cx: &mut TestAppContext) {
+    let key = github_key(widgets(), DraftItem::NewIssue, DraftSlot::Comment);
+    let dirs = Dirs::new();
+    let repo = crate::issues::widgets();
+    let mut served = issues_screen();
+    // The sheet opens twice.
+    served.push(no_issue_templates());
+    served.push(crate::pull_requests::exchange(
+        serde_json::json!({ "method": "POST",
+            "url": "https://api.github.com/repos/ada/widgets/issues",
+            "body": { "title": "Crash on start" } }),
+        201,
+        serde_json::json!({
+            "id": 3_500_000_013_u64, "node_id": "I_widgets13", "number": 13,
+            "title": "Crash on start", "state": "open", "state_reason": null,
+            "html_url": "https://github.com/ada/widgets/issues/13",
+            "updated_at": "2026-12-04T09:00:00Z", "user": { "login": "ada", "id": 1 },
+            "labels": [], "assignees": []
+        }),
+    ));
+    served.extend(crate::issues::list_after_creating_13());
+    let (shell, held, cx) = launch_holding_creates(&dirs, &repo, &served, cx);
+    assert_eq!(open_new_issue(&shell, cx), "");
+    cx.simulate_input("Crash on start");
+    cx.run_until_parked();
+    keys(cx, "enter");
+    keys(cx, "ctrl-enter");
+    assert_eq!(held.held.lock().len(), 1, "the request is on its way");
+    click("issue-create-cancel", cx);
+
+    assert_eq!(open_new_issue(&shell, cx).trim(), "Crash on start");
+    keys(cx, "ctrl-a");
+    cx.simulate_input("Typo in the guide");
+    cx.run_until_parked();
+    held.release();
+    cx.run_until_parked();
+
+    let left = kept(&key, cx);
+    assert!(
+        matches!(&left, Some(Draft::Titled { title, .. }) if title == "Typo in the guide"),
+        "{left:?}"
     );
 }

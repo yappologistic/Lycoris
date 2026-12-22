@@ -400,6 +400,11 @@ impl Shell {
                 activity.update(cx, |activity, cx| activity.set_visible(visible, cx));
             }),
             cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| {
+                // Its rows are about the repository that was active when it opened: a branch, a
+                // file or a command picked from them must not run in another one.
+                if *event == WorkspaceEvent::ActiveChanged {
+                    shell.close_palette(window, cx);
+                }
                 if matches!(
                     event,
                     WorkspaceEvent::ActiveChanged | WorkspaceEvent::RepositoriesChanged

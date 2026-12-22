@@ -4693,6 +4693,7 @@ dependencies = [
  "chrono",
  "futures",
  "http",
+ "http-body",
  "parking_lot 0.12.5",
  "proptest",
  "reqwest",

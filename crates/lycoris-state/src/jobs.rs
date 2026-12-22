@@ -90,6 +90,10 @@ type Run<T, E> = Arc<dyn Fn(&JobContext<'_>) -> Result<T, E> + Send + Sync>;
 /// One mutating git operation for a repository's write queue. `T` is the engine's outcome
 /// (`CommitOutcome`, `PushOutcome`, ...), handed back in [`JobOutcome::value`]; `E` is the
 /// engine's error type, handed back in [`JobError::Failed`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent choices, each set by its own method"
+)]
 pub struct Job<T = (), E = GitError> {
     /// Local write or network operation.
     pub kind: JobKind,
@@ -100,6 +104,7 @@ pub struct Job<T = (), E = GitError> {
     pub(crate) refresh: RefreshScope,
     pub(crate) beside: bool,
     pub(crate) waits_for_fetch: bool,
+    pub(crate) cancellable: bool,
     pub(crate) run: Run<T, E>,
 }
 
@@ -139,6 +144,7 @@ impl<T, E> Job<T, E> {
             refresh: DEFAULT_REFRESH,
             beside: false,
             waits_for_fetch: false,
+            cancellable: kind == JobKind::Network,
             run,
         }
     }
@@ -216,6 +222,19 @@ impl<T, E> Job<T, E> {
         self
     }
 
+    /// Lets the user cancel this local job from the task centre, as every network job can be.
+    ///
+    /// Only for a job that can be stopped anywhere without leaving the repository between two
+    /// states. Its engine call takes [`JobContext::interrupt`] and, when that is set, either
+    /// puts everything back and fails as cancelled, or finds that it was already done and
+    /// reports so. A commit is one; a merge, a rebase, a checkout or a reset, which rewrite
+    /// files as they go, are not.
+    #[must_use]
+    pub fn cancellable(mut self) -> Job<T, E> {
+        self.cancellable = true;
+        self
+    }
+
     /// The same job again, for a retry.
     pub(crate) fn duplicate(&self) -> Job<T, E> {
         Job {
@@ -226,6 +245,7 @@ impl<T, E> Job<T, E> {
             refresh: self.refresh,
             beside: self.beside,
             waits_for_fetch: self.waits_for_fetch,
+            cancellable: self.cancellable,
             run: Arc::clone(&self.run),
         }
     }
@@ -241,6 +261,7 @@ impl<T, E> std::fmt::Debug for Job<T, E> {
             .field("refresh", &self.refresh)
             .field("beside", &self.beside)
             .field("waits_for_fetch", &self.waits_for_fetch)
+            .field("cancellable", &self.cancellable)
             .finish_non_exhaustive()
     }
 }
@@ -265,7 +286,8 @@ impl JobContext<'_> {
         self.repository
     }
 
-    /// Set when the user cancels a network job from the task centre; pass it to the engine.
+    /// Set when the user cancels the job from the task centre (a network job, or one marked
+    /// [`Job::cancellable`]); pass it to the engine.
     pub fn interrupt(&self) -> &Interrupt {
         self.interrupt
     }
@@ -307,7 +329,7 @@ pub enum JobError<E = GitError> {
     /// The oplog entry could not be recorded, so the destructive job did not run.
     #[error("couldn't record the operation for undo, so it did not run")]
     Record(#[source] RecordError),
-    /// The user cancelled the network job.
+    /// The user cancelled the job.
     #[error("cancelled")]
     Cancelled,
     /// The repository is missing, untrusted or failed to open.

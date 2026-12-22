@@ -84,11 +84,13 @@ pub use settings::{CommitSettings, EmojiStyle};
 // `[worktrees]`.
 pub use settings::SavedView;
 pub use settings::WorktreeSettings;
+// `[[commands]]`.
+pub use settings::{UserCommand, UserCommandProblem, UserCommands};
 pub use settings::{DateSetting, DensitySetting};
 // `[git] update_from_default`.
 pub use settings::UpdateFromDefault;
 pub use settings_file::{
-    RETIRED_KEYS, SettingsWarning, load_settings, read_settings, save_settings,
+    RETIRED_KEYS, SettingsWarning, carry_changes, load_settings, read_settings, save_settings,
 };
 mod lease;
 pub use lease::Lease;

@@ -57,13 +57,14 @@ pub enum PickOntoOutcome {
 
 /// What a commit object says, as far as re-creating it needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RawCommit {
-    parents: Vec<Oid>,
+pub(crate) struct RawCommit {
+    pub(crate) tree: Oid,
+    pub(crate) parents: Vec<Oid>,
     author: Author,
     /// The `encoding` header, when the message is not UTF-8.
-    encoding: Option<BString>,
+    pub(crate) encoding: Option<BString>,
     /// The message, byte for byte.
-    message: BString,
+    pub(crate) message: BString,
 }
 
 /// A commit's author line, split for `GIT_AUTHOR_*`.
@@ -127,7 +128,7 @@ impl Repository {
             } else {
                 raw.message.clone()
             };
-            tip = self.commit_tree(tree, tip, &raw, &message, sign)?;
+            tip = self.commit_tree(tree, Some(tip), &raw, &message, sign)?;
             tip_tree = tree;
             picked += 1;
         }
@@ -171,7 +172,7 @@ impl Repository {
     }
 
     /// The tree of `commit`.
-    fn tree_of(&self, commit: Oid) -> Result<Oid, GitError> {
+    pub(crate) fn tree_of(&self, commit: Oid) -> Result<Oid, GitError> {
         let output = self
             .git()
             .args(["rev-parse", "--verify", "--end-of-options"])
@@ -224,7 +225,7 @@ impl Repository {
     }
 
     /// Reads the commit object `commit`.
-    fn raw_commit(&self, commit: Oid) -> Result<RawCommit, GitError> {
+    pub(crate) fn raw_commit(&self, commit: Oid) -> Result<RawCommit, GitError> {
         let output = self
             .git()
             .args(["cat-file", "commit"])
@@ -238,11 +239,12 @@ impl Repository {
         })
     }
 
-    /// Creates a commit of `tree` on `parent` with `source`'s author and `message`.
-    fn commit_tree(
+    /// Creates a commit of `tree` on `parent` (`None`: a root commit) with `source`'s author
+    /// and `message`, which is in `source`'s encoding.
+    pub(crate) fn commit_tree(
         &self,
         tree: Oid,
-        parent: Oid,
+        parent: Option<Oid>,
         source: &RawCommit,
         message: &[u8],
         sign: bool,
@@ -259,16 +261,25 @@ impl Repository {
                 OsString::from_vec(author.email.to_vec()),
             )
             .with_var("GIT_AUTHOR_DATE", OsString::from_vec(date));
-        let mut command = self.git().env(&env);
-        if let Some(encoding) = &source.encoding {
-            command = command.config("i18n.commitEncoding", encoding.to_str_lossy());
-        }
-        command = command.arg("commit-tree");
+        // Always named: the user's own `i18n.commitEncoding` is about messages they write, and
+        // would label this one wrongly.
+        let encoding = source
+            .encoding
+            .as_ref()
+            .map_or("UTF-8".into(), |encoding| encoding.to_str_lossy());
+        let mut command = self
+            .git()
+            .env(&env)
+            .config("i18n.commitEncoding", encoding)
+            .arg("commit-tree");
         if sign {
             command = command.arg("-S");
         }
+        if let Some(parent) = parent {
+            command = command.args(["-p", &parent.to_string()]);
+        }
         let output = command
-            .args(["-p", &parent.to_string(), "-F", "-"])
+            .args(["-F", "-"])
             .arg(tree.to_string())
             .stdin(message)
             .run(&Interrupt::new())?
@@ -278,7 +289,7 @@ impl Repository {
 }
 
 /// The object id git printed.
-fn parse_oid(output: &Output, text: &[u8]) -> Result<Oid, GitError> {
+pub(crate) fn parse_oid(output: &Output, text: &[u8]) -> Result<Oid, GitError> {
     text.to_str()
         .ok()
         .and_then(|hex| hex.parse().ok())
@@ -291,6 +302,7 @@ fn parse_oid(output: &Output, text: &[u8]) -> Result<Oid, GitError> {
 /// Parses a commit object: its header lines, a blank line, the message.
 fn parse_commit(raw: &[u8]) -> Option<RawCommit> {
     let (headers, message) = raw.split_once_str("\n\n").unwrap_or((raw, b""));
+    let mut tree = None;
     let mut parents = Vec::new();
     let mut author = None;
     let mut encoding = None;
@@ -298,6 +310,8 @@ fn parse_commit(raw: &[u8]) -> Option<RawCommit> {
         // Continuation lines (a signature's body) start with a space and match no header.
         if let Some(parent) = line.strip_prefix(b"parent ") {
             parents.push(parent.to_str().ok()?.parse().ok()?);
+        } else if let Some(line) = line.strip_prefix(b"tree ") {
+            tree = Some(line.to_str().ok()?.parse().ok()?);
         } else if let Some(line) = line.strip_prefix(b"author ") {
             author = Some(parse_author(line)?);
         } else if let Some(name) = line.strip_prefix(b"encoding ") {
@@ -305,6 +319,7 @@ fn parse_commit(raw: &[u8]) -> Option<RawCommit> {
         }
     }
     Some(RawCommit {
+        tree: tree?,
         parents,
         author: author?,
         encoding,
@@ -366,6 +381,7 @@ mod tests {
             oid(2)
         );
         let commit = parse_commit(raw.as_bytes()).unwrap();
+        assert_eq!(commit.tree, oid(1));
         assert_eq!(commit.parents, [oid(2)]);
         assert_eq!(commit.author.name, "Ada L");
         assert_eq!(commit.author.email, "ada@example.invalid");

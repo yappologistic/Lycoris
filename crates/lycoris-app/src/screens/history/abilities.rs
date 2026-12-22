@@ -8,6 +8,8 @@
 //!   never while an operation (merge, rebase, ...) is in progress. Squash and fixup of a single
 //!   commit need its parent; moving up needs a newer commit of the branch above the
 //!   selection; moving down needs a parent below it.
+//! - Split takes one commit of the current branch, a merge included: the command answers that
+//!   a merge cannot be split, which a greyed entry would leave unsaid.
 //! - Cherry-picking applies commits that are *not* on the current branch, never merges;
 //!   cherry-picking onto another branch takes any commits that are not merges.
 //! - Reword, reset, checkout, the create-here commands and "View on GitHub" act on one
@@ -75,6 +77,7 @@ pub(crate) struct Abilities {
     pub(crate) amend_older: bool,
     pub(crate) move_to_branch: bool,
     pub(crate) pick_onto: bool,
+    pub(crate) split: bool,
 }
 
 impl Abilities {
@@ -120,6 +123,7 @@ impl Abilities {
             amend_older: amend_target && facts.staged,
             move_to_branch: rewrite && facts.on_branch && top_is_head && run && oldest_has_parent,
             pick_onto: idle && one_parent_each,
+            split: has_head && idle && single && all_on_head,
         }
     }
 }

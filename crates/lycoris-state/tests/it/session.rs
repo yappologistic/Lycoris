@@ -1198,3 +1198,74 @@ fn a_sign_in_as_an_account_already_signed_in_says_so(cx: &mut TestAppContext) {
         "another login on the host"
     );
 }
+
+/// A network where every request after the first takes `delay` and then times out.
+struct SlowToFail {
+    delay: Duration,
+    executor: gpui::BackgroundExecutor,
+    sent: Mutex<usize>,
+    replay: Arc<lycoris_github::ReplayTransport>,
+}
+
+impl lycoris_github::Transport for SlowToFail {
+    fn send(
+        &self,
+        request: lycoris_github::Request,
+    ) -> futures::future::BoxFuture<'static, Result<lycoris_github::Response, TransportError>> {
+        let mut sent = self.sent.lock();
+        *sent += 1;
+        if *sent == 1 {
+            return self.replay.send(request);
+        }
+        let (executor, delay) = (self.executor.clone(), self.delay);
+        Box::pin(async move {
+            executor.timer(delay).await;
+            Err(TransportError::Timeout("no answer".into()))
+        })
+    }
+}
+
+/// The code is valid for 15 minutes from when it was shown, however long each poll takes to
+/// fail: with polls of 55 s and pauses of 5 s the sign-in ends after 15 of them, not after the
+/// 180 that the pauses alone would allow.
+#[gpui::test]
+fn slow_polls_do_not_keep_an_expired_device_code_waiting(cx: &mut TestAppContext) {
+    let mut exchanges = device_exchanges("gho_FAKEdevice");
+    exchanges.as_array_mut().unwrap().truncate(1);
+    let network = Arc::new(SlowToFail {
+        delay: Duration::from_secs(55),
+        executor: cx.executor(),
+        sent: Mutex::new(0),
+        replay: replay(exchanges),
+    });
+    let (_, session) = session(cx, Arc::new(MemoryStore::new()), network.clone(), no_gh());
+    let sign_in = session.update(cx, |session, cx| {
+        session.start_device_sign_in(github(), CLIENT_ID.to_owned(), cx)
+    });
+    cx.run_until_parked();
+    let pass = |seconds: u64, cx: &mut TestAppContext| {
+        for _ in 0..seconds / 5 {
+            cx.executor().advance_clock(Duration::from_secs(5));
+            cx.run_until_parked();
+        }
+    };
+    pass(14 * 60, cx);
+    sign_in.read_with(cx, |sign_in, _| {
+        assert!(
+            matches!(sign_in.state(), DeviceSignInState::Waiting { .. }),
+            "the code is still valid: {:?}",
+            sign_in.state()
+        );
+    });
+    pass(2 * 60, cx);
+    sign_in.read_with(cx, |sign_in, _| {
+        assert!(
+            matches!(sign_in.state(), DeviceSignInState::Failed(_)),
+            "{:?}",
+            sign_in.state()
+        );
+    });
+    let asked = *network.sent.lock();
+    pass(5 * 60, cx);
+    assert_eq!(*network.sent.lock(), asked, "it no longer polls");
+}

@@ -175,3 +175,6 @@ mod repository_programs;
 // First-day edge cases: the empty repository, conflicts, identity, host names, no network.
 #[cfg(test)]
 mod day_one;
+// Splitting a commit in two, against git, for every kind of file.
+#[cfg(test)]
+mod split;

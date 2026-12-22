@@ -40,12 +40,13 @@ mod row;
 mod search;
 mod selection;
 mod signature;
+mod split;
 mod summary;
 mod time;
 
 use std::rc::Rc;
 
-use bstr::ByteSlice as _;
+use bstr::{BString, ByteSlice as _};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
@@ -63,8 +64,9 @@ pub use actions::{
     SelectPrevious, Show, ShowCommit, SquashIntoParent, ToggleGraph, ViewOnGitHub,
 };
 // The rewrites on a selection and their dialogs.
-pub use actions::{AmendWithStaged, CherryPickOnto, MoveToNewBranch};
+pub use actions::{AmendWithStaged, CherryPickOnto, MoveToNewBranch, SplitCommit};
 pub use dialogs::{MoveToBranchDialog, PickOntoDialog};
+pub use split::{PreviewSplitFile, SplitCommitSheet, ToggleSplitFile};
 
 pub(crate) use self::detail::{Between, DetailPane};
 use self::detail::{DetailEvent, EditKind};
@@ -430,6 +432,11 @@ impl HistoryScreen {
     pub fn is_unpushed(&self, oid: Oid, cx: &App) -> Option<bool> {
         let log = self.list.read(cx).log();
         log.row(log.position(oid)?).map(|row| row.unpushed)
+    }
+
+    /// The file whose diff the detail shows.
+    pub(crate) fn detail_file(&self, cx: &App) -> Option<BString> {
+        self.detail.read(cx).selected_file().map(ToOwned::to_owned)
     }
 
     /// The commit the detail shows.
@@ -1197,6 +1204,9 @@ impl Render for HistoryScreen {
             }))
             .on_action(cx.listener(|this, _: &MoveToNewBranch, window, cx| {
                 commit_actions::move_to_new_branch(&this.list, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitCommit, window, cx| {
+                commit_actions::split_commit(&this.list, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CherryPickOnto, window, cx| {
                 commit_actions::cherry_pick_onto(&this.list, window, cx);

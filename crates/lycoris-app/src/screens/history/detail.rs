@@ -1720,7 +1720,7 @@ impl DetailPane {
 }
 
 /// How the file list marks a change.
-fn file_change(status: FileStatus) -> FileChange {
+pub(super) fn file_change(status: FileStatus) -> FileChange {
     match status {
         FileStatus::Added => FileChange::Added,
         FileStatus::Deleted => FileChange::Deleted,

@@ -279,9 +279,14 @@ impl Repository {
                 let (Some(from), Some(to)) = (head_after.oid(), head_before.oid()) else {
                     return Err(UndoBlocked::NotUndoable);
                 };
-                // `HEAD` where it was (a pick onto another branch, a squash merge): there is
-                // nothing to reset, and `reset --keep` would unstage whatever is staged.
-                if from != to {
+                // Nothing to reset when `HEAD` is where it was (a pick onto another branch, a
+                // squash merge) or its tree is (a reworded or split commit), and `reset
+                // --keep` would unstage whatever is staged.
+                let same_tree = from == to
+                    || self
+                        .changed_between(&from.to_string(), &to.to_string())?
+                        .is_empty();
+                if !same_tree {
                     self.check_tree_move(from, to)?;
                     // `reset --keep` moves the current branch itself.
                     if let Some(branch) = head_after.branch_name() {
@@ -291,6 +296,9 @@ impl Repository {
                     steps.push(Step::ResetKeep(to));
                 }
                 steps.push(Step::Refs(ref_changes));
+                if same_tree && pointer(head_before) != pointer(head_after) {
+                    steps.push(Step::PointHead(head_before.clone()));
+                }
             }
             Recipe::Switch => {
                 let moved = stashes

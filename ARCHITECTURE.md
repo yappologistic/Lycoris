@@ -54,7 +54,7 @@ lycoris-testkit (dev-dependency only, no internal dependencies)
   `display_text.rs` finds bidirectional control characters for the app's Trojan Source warning, and `shallow.rs` reads the shallow and graft state that decides which commits a history walk can reach.
 - `lycoris-github`: the GitHub API client: authentication, REST with ETag revalidation, GraphQL (typed operations, validated against the vendored public schema in tests), rate limits, repository creation.
   The `Scheduler` transport wrapper paces every request per API host: at most four reads in flight (the user's before background polls), writes one at a time at least a second apart, and GitHub's rate-limit waits held per budget.
-  Beyond pull requests, issues, Actions and notifications it reads releases (and creates, edits and deletes them), a repository's About facts and contributors, the README (for a clone that has none), an account's email addresses and public signing keys, the repository subscription, template repositories, a comment's edit history, an issue's linked branches, a commit's statuses beside its check runs, and a Markdown file as GitHub renders it (for the image-proxy addresses of its pictures), and it locks conversations and dismisses reviews.
+  Beyond pull requests, issues, Actions and notifications it reads releases (and creates, edits and deletes them, and uploads and downloads their files), a repository's About facts and contributors, the README (for a clone that has none), an account's email addresses and public signing keys, the repository subscription, template repositories, a comment's edit history, an issue's linked branches, a commit's statuses beside its check runs, and a Markdown file as GitHub renders it (for the image-proxy addresses of its pictures), and it locks conversations and dismisses reviews.
   On an older GitHub Enterprise Server that refuses a newer field, the issue and pull request reads ask once for a basic version of the same document and remember that for the host while the app runs (`older_servers.rs`).
   TLS is rustls with aws-lc-rs, post-quantum key exchange first.
   `.cargo/config.toml` sets `AWS_LC_SYS_USE_SYSTEM = "0"`, so AWS-LC is always built from the vendored source and linked statically, whatever the build machine has installed; a variable already set in the environment still wins.
@@ -78,6 +78,7 @@ lycoris-testkit (dev-dependency only, no internal dependencies)
   `ConfigWatcher` is one inotify watch on the config directory, plus one on the folder of a file that is a symbolic link elsewhere: its thread sleeps until an event arrives, then reports `keymap.toml` and `settings.toml` changes after a 100 ms debounce; nothing polls.
   `kept_refs` prunes the hidden refs Lycoris keeps in a repository (undo entries Undo can no longer reach, pull request heads fetched long ago), run quietly a minute after launch by the app's `maintenance` module; `trash` moves a repository's folder to the freedesktop trash.
   `AccountIdentities` keeps what GitHub says about each account's email addresses and signing keys, asked once per account per run and never stored; the About, contributors and Releases scopes back the Code and Releases screens (About once per repository per run, Releases every 10 minutes while shown).
+  `ReleaseUploads` saves a release with its files: it is a draft until GitHub lists every file, and published last.
 
 ### Design system
 
@@ -126,6 +127,7 @@ lycoris-testkit (dev-dependency only, no internal dependencies)
   | `notices`, `active_repository`, `git_jobs` | Drawing banners, toasts and inline messages; following the active repository; queuing network jobs that authenticate through Lycoris. |
   | `commands`, `palette`, `keymap`, `settings`, `desktop_accent`, `clock` | Every command with its title and availability, the command palette, the keymap file format and loader; applying appearance settings live, the desktop's accent colour from the settings portal for "Follow desktop", and the clock relative times are measured from (pinned in screenshot tests). |
   | `goto`, `panes`, `task_center`, `shortcuts`, `app_menu` | Go to anything (the palette's go-to mode, matched off the UI thread); pane registration with F6 cycling and keyboard resizing; the task centre's indicator and popover; the shortcut sheet; the F10 application menu, full screen and "Show logs". |
+  | `custom_commands` | The user's own palette commands from `[[commands]]` in `settings.toml`: each runs in the active repository's folder on a thread of its own, outside the write queue, as an external task of the task centre |
 
   Every palette command is registered in `CommandRegistry`, and every action a key can trigger is a GPUI action declared next to the feature that handles it.
   Key bindings come from `assets/keymap/default.toml` merged with the user's `keymap.toml`.

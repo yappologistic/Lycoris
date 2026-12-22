@@ -209,6 +209,10 @@ const NOT_IN_THE_PALETTE: &[(&str, &str)] = &[
         "palette::GoToLine",
         "code-only: carries a line; `:42` in the palette runs it",
     ),
+    (
+        "custom_commands::RunCustomCommand",
+        "one command per `[[commands]]` entry of the user's settings",
+    ),
     ("palette::Toggle", "opens the palette itself"),
     (
         "palette::SecondaryActions",
@@ -265,6 +269,11 @@ const LIST_LOCAL: &[(&str, &[&str], &str)] = &[
             "RecallMessage",
         ],
         "the file list's selection, its diff and the empty summary",
+    ),
+    (
+        "split_commit",
+        &["ToggleSplitFile", "PreviewSplitFile", "BackToFiles"],
+        "the split editor's file list and diff",
     ),
     (
         "history",
