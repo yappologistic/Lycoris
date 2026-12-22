@@ -1,8 +1,9 @@
 # PullDetail for a GitHub Enterprise Server whose schema refuses it (older_servers.rs): the
 # same query without `viewerCanAssign`, `stack` and `stackEntry`, which PullRequest has only
-# from 3.23 on. Accepted by 3.17 and later (checked against the published 3.17 schema). The
-# decoder then lets assigning follow `viewerCanLabel` and finds no stack. Keep the rest
-# identical to pull_detail.graphql; a test compares.
+# from 3.23 on, and without `defaultBranchRef`, read only for stacks. Accepted by 3.17 and
+# later (checked against the published 3.17 schema). The decoder then lets assigning follow
+# `viewerCanLabel` and finds no stack. Keep the rest identical to pull_detail.graphql; a test
+# compares.
 query PullDetailBasic($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost remaining resetAt }
   repository(owner: $owner, name: $name) {

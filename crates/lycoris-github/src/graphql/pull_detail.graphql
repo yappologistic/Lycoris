@@ -2,7 +2,8 @@
 # (PullTimeline pages it). Fields per docs.github.com/en/graphql/reference/objects#pullrequest
 # and #repository (merge fields read 2026-12-05). `headDeployments` is the last commit's newest
 # 20 deployments (Commit.deployments), enough for the latest per environment. `stack` is the
-# whole stack of a stacked pull request, for its map and what merging it lands.
+# whole stack of a stacked pull request, for its map and what merging it lands;
+# `defaultBranchRef` tells a base that may be another pull request's branch.
 query PullDetail($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost remaining resetAt }
   repository(owner: $owner, name: $name) {
@@ -13,6 +14,7 @@ query PullDetail($owner: String!, $name: String!, $number: Int!) {
     deleteBranchOnMerge
     viewerDefaultMergeMethod
     viewerPermission
+    defaultBranchRef { name }
     pullRequest(number: $number) {
       id
       number

@@ -272,7 +272,12 @@ fn each_basic_pull_document_is_the_full_one_without_the_fields_older_servers_lac
             .expect("the selection ends");
         [&lines[..start], &lines[start + last + 1..]].concat()
     }
-    let detail = ["viewerCanAssign", "stackEntry { position }", "stack {"];
+    let detail = [
+        "defaultBranchRef { name }",
+        "viewerCanAssign",
+        "stackEntry { position }",
+        "stack {",
+    ];
     for (name, operation, fields) in [
         ("pull_detail", "PullDetail", &detail[..]),
         ("review_threads", "ReviewThreads", &["viewerCanUnminimize"]),

@@ -1,7 +1,7 @@
 //! Stacked pull requests over the full app: the stack's map and the step to its neighbours,
 //! the mark in the list, what merging one lands and what keeps it from landing, dissolving,
-//! linking a pull request to the one it is based on (also after a failure), and the create
-//! dialog making the next layer.
+//! linking a pull request to the one it is based on (also after a failure), fetching before a
+//! rebase, and the create dialog making the next layer.
 //!
 //! The stack fields are written from the vendored GraphQL schema and
 //! docs.github.com/en/rest/pulls/stacks (read 2026-12-22), on top of the fixtures of
@@ -12,13 +12,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, TestAppContext,
+    VisualTestContext, px, size,
+};
+use lycoris_app::Screen;
 use lycoris_app::branches::RebaseDialog;
 use lycoris_app::pull_requests::{CreatePullRequestDialog, OpenPullRequest};
+use lycoris_github::ReplayTransport;
 use lycoris_state::{MergeTone, SyncService};
+use lycoris_testkit::TestRepo;
 use serde_json::{Value, json};
 
-use crate::operations::{dialog, last_toast};
+use crate::operations::{dialog, last_toast, toasts};
 use crate::pull_merge::{
     Gate, MERGE, SHA, after_write, assert_all_served, bodies, click, drawn, headline, merge_put,
     merged, merged_answer, open_merge_box, open_pull, opened, ready, redraw, scroll_to_box,
@@ -27,7 +33,7 @@ use crate::pull_request_list::{
     REVIEW_SEARCH, github_repo, node, open_page, probe, search, widgets,
 };
 use crate::pull_requests::{
-    PR_HEAD, PULLS, checks, exchange, fixture, get, graphql, no_collaborators, no_rules,
+    ORIGIN, PR_HEAD, PULLS, checks, exchange, fixture, get, graphql, no_collaborators, no_rules,
     no_templates, pull, repository,
 };
 use crate::repositories::{open_app, sign_in, viewer};
@@ -122,7 +128,11 @@ fn a_stacked_pull_request_shows_its_layers_and_steps_between_them(cx: &mut TestA
 /// A pull request in no stack is drawn, and read, as before.
 #[gpui::test]
 fn a_pull_request_in_no_stack_has_no_sign_of_one(cx: &mut TestAppContext) {
-    let (app, gate, cx) = open_merge_box(opened(&ready("SQUASH")), cx);
+    let on_the_default_branch = |repository: &mut Value| {
+        ready("SQUASH")(repository);
+        repository["defaultBranchRef"] = json!({ "name": "main" });
+    };
+    let (app, gate, cx) = open_merge_box(opened(&on_the_default_branch), cx);
     assert!(!drawn("pull-stack-step", cx));
     scroll_to_box(&app, cx);
     assert!(drawn("pull-merge-button", cx));
@@ -320,10 +330,72 @@ fn a_pull_request_on_anothers_branch_can_be_stacked_on_it(cx: &mut TestAppContex
     assert_all_served(&gate);
 }
 
-/// Creates the pull request of a branch started from #12's, GitHub answering `linked` to the
-/// stack. Returns the toast's title.
-fn create_on_12(linked: u16, cx: &mut TestAppContext) -> String {
-    let (repo, _bare) = fixture(true);
+/// [`based_on_topic_12`]'s question to GitHub, and its answer: #12, still open.
+fn pull_of_topic_12() -> String {
+    let mut below = pull(12, false);
+    below["head"]["ref"] = json!("topic-12");
+    get(&PULLS.replace("feature", "topic-12"), json!([below]))
+}
+
+/// Ready to merge, on the branch of #12 in a repository whose default branch is `main`.
+fn based_on_topic_12(repository: &mut Value) {
+    ready("SQUASH")(repository);
+    repository["defaultBranchRef"] = json!({ "name": "main" });
+    repository["pullRequest"]["baseRefName"] = json!("topic-12");
+}
+
+/// While the list of open pull requests does not know the base, GitHub is asked about it,
+/// once however often the page is fed.
+#[gpui::test]
+fn github_is_asked_once_which_pull_request_the_base_belongs_to(cx: &mut TestAppContext) {
+    let mut rest = of_widgets(opened(&based_on_topic_12));
+    rest.extend([pull_of_topic_12(), listed("another", PR_HEAD)]);
+    let (app, gate, cx) = open_pull(&github_repo(), rest, cx);
+    scroll_to_box(&app, cx);
+    assert!(drawn("pull-stack-link", cx));
+    list_open_pulls(cx);
+    scroll_to_box(&app, cx);
+    assert!(drawn("pull-stack-link", cx), "the list does not know #12");
+    assert_all_served(&gate);
+}
+
+/// Opens the pull request on topic-12's branch, changed by `edit`: no question about its base
+/// goes out, and nothing is offered.
+fn asks_nothing(edit: impl Fn(&mut Value), cx: &mut TestAppContext) {
+    let cannot_join = |repository: &mut Value| {
+        based_on_topic_12(repository);
+        edit(repository);
+    };
+    let (app, gate, cx) = open_pull(&github_repo(), of_widgets(opened(&cannot_join)), cx);
+    scroll_to_box(&app, cx);
+    assert!(!drawn("pull-stack-offer", cx));
+    assert_all_served(&gate);
+}
+
+#[gpui::test]
+fn a_pull_request_from_a_fork_asks_nothing_about_its_base(cx: &mut TestAppContext) {
+    asks_nothing(
+        |repository| repository["pullRequest"]["isCrossRepository"] = json!(true),
+        cx,
+    );
+}
+
+#[gpui::test]
+fn a_viewer_who_may_not_write_asks_nothing_about_the_base(cx: &mut TestAppContext) {
+    asks_nothing(
+        |repository| repository["viewerPermission"] = json!("READ"),
+        cx,
+    );
+}
+
+/// The app on `second`, a branch started from `feature`, which #12 comes from. GitHub serves
+/// what creating its pull request (#13, on `feature`) asks, and `more` for the tip of
+/// `feature`.
+fn on_second(
+    more: impl FnOnce(&str) -> Vec<String>,
+    cx: &mut TestAppContext,
+) -> (OnSecond, &mut VisualTestContext) {
+    let (repo, bare) = fixture(true);
     let tip = repo.rev_parse("feature");
     repo.git(&["switch", "-q", "-c", "second"]);
     std::fs::write(repo.path().join("c.txt"), "three\n").unwrap();
@@ -334,7 +406,6 @@ fn create_on_12(linked: u16, cx: &mut TestAppContext) -> String {
     second["base"]["ref"] = json!("feature");
     let mut exchanges = vec![
         viewer(),
-        listed("feature", &tip),
         repository(),
         no_templates(),
         no_collaborators(),
@@ -350,19 +421,58 @@ fn create_on_12(linked: u16, cx: &mut TestAppContext) -> String {
             201,
             second.clone(),
         ),
-        no_stack_of_12(),
-        stack_on_12(13, linked),
         get(&PULLS.replace("feature", "second"), json!([second])),
         no_rules("second"),
     ];
     exchanges.extend(checks(Vec::new()));
+    exchanges.extend(more(&tip));
     let (app, transport, cx) = open_app(Some(repo), &exchanges, None, cx);
     sign_in(cx);
     cx.run_until_parked();
-    list_open_pulls(cx);
+    let second = OnSecond {
+        app,
+        transport,
+        _bare: bare,
+    };
+    (second, cx)
+}
+
+struct OnSecond {
+    app: TestApp,
+    transport: Arc<ReplayTransport>,
+    /// Where the branch is pushed.
+    _bare: TestRepo,
+}
+
+fn create_dialog(app: &TestApp, cx: &mut VisualTestContext) -> Entity<CreatePullRequestDialog> {
     cx.simulate_keystrokes("ctrl-r");
     cx.run_until_parked();
-    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    dialog::<CreatePullRequestDialog>(app, cx).expect("the create dialog opens")
+}
+
+/// Every request was served, and every stack request served was asked for.
+fn assert_stack_requests_served(transport: &ReplayTransport) {
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    let left = transport.unused();
+    assert!(
+        !left.iter().any(|line| line.contains("stacks")),
+        "linked once, after creating: {left:?}"
+    );
+}
+
+/// Creates the pull request of a branch started from #12's, GitHub answering `linked` to the
+/// stack. Returns the toast's title.
+fn create_on_12(linked: u16, cx: &mut TestAppContext) -> String {
+    let more = |tip: &str| {
+        vec![
+            listed("feature", tip),
+            no_stack_of_12(),
+            stack_on_12(13, linked),
+        ]
+    };
+    let (on_second, cx) = on_second(more, cx);
+    list_open_pulls(cx);
+    let form = create_dialog(&on_second.app, cx);
     assert!(!drawn("pr-stacked", cx), "main has no pull request");
     click("pr-stack-on", cx);
     let below = form.read_with(cx, |form, cx| {
@@ -372,13 +482,71 @@ fn create_on_12(linked: u16, cx: &mut TestAppContext) -> String {
     assert!(drawn("pr-stacked", cx));
     form.update_in(cx, CreatePullRequestDialog::submit);
     cx.run_until_parked();
-    assert_eq!(transport.unmatched(), Vec::<String>::new());
-    let left = transport.unused();
-    assert!(
-        !left.iter().any(|line| line.contains("stacks")),
-        "linked once, after creating: {left:?}"
-    );
+    assert_stack_requests_served(&on_second.transport);
     last_toast(cx).expect("a toast says so").title.to_string()
+}
+
+/// Picks #12's branch as the base and creates the pull request before GitHub has said whose
+/// branch that is; `lookup` answers that, `then` what follows. With `alone` the pull request
+/// is to be on its own. Returns the toast's title.
+fn create_before_the_answer(
+    lookup: String,
+    then: Vec<String>,
+    alone: bool,
+    cx: &mut TestAppContext,
+) -> String {
+    let more = |_: &str| [vec![lookup], then].concat();
+    let (on_second, cx) = on_second(more, cx);
+    let form = create_dialog(&on_second.app, cx);
+    form.update_in(cx, |form, window, cx| {
+        form.title_field()
+            .update(cx, |title, cx| title.set_text("Spin it faster", cx));
+        form.body_field()
+            .update(cx, |body, cx| body.set_text("", cx));
+        form.set_stacked(!alone, cx);
+        form.select_base_branch("feature".to_owned(), window, cx);
+        assert_eq!(form.stacks_on(cx), None, "not answered yet");
+        form.submit(window, cx);
+    });
+    cx.run_until_parked();
+    assert_stack_requests_served(&on_second.transport);
+    last_toast(cx).expect("a toast says so").title.to_string()
+}
+
+/// Creating waits for GitHub's answer about the base just picked, so the stack is made.
+#[gpui::test]
+fn creating_waits_for_what_the_base_belongs_to(cx: &mut TestAppContext) {
+    let lookup = get(PULLS, json!([pull(12, false)]));
+    let then = vec![no_stack_of_12(), stack_on_12(13, 201)];
+    assert_eq!(
+        create_before_the_answer(lookup, then, false, cx),
+        "Created #13"
+    );
+}
+
+/// An answer that never came keeps no pull request from being created, and no stack is
+/// claimed or asked for.
+#[gpui::test]
+fn a_failed_question_about_the_base_still_creates(cx: &mut TestAppContext) {
+    let lookup = exchange(
+        json!({ "method": "GET", "url": PULLS }),
+        404,
+        json!({ "message": "Not Found" }),
+    );
+    assert_eq!(
+        create_before_the_answer(lookup, Vec::new(), false, cx),
+        "Created #13"
+    );
+}
+
+/// One that is to be on its own stays so, whatever GitHub answers.
+#[gpui::test]
+fn one_on_its_own_is_not_stacked_by_a_late_answer(cx: &mut TestAppContext) {
+    let lookup = get(PULLS, json!([pull(12, false)]));
+    assert_eq!(
+        create_before_the_answer(lookup, Vec::new(), true, cx),
+        "Created #13"
+    );
 }
 
 #[gpui::test]
@@ -393,8 +561,110 @@ fn a_stack_that_fails_after_creating_is_said(cx: &mut TestAppContext) {
     assert_eq!(create_on_12(500, cx), "Created #13 without its stack");
 }
 
-/// A branch of the stack that lacks commits of the one below is said, with where to rebase it;
-/// from the top of the stack the rebase dialog opens on what that branch targets.
+/// The app on a stack whose bottom branch lacks commits of `main`, the branch checked out
+/// being its top, scrolled to "Rebase onto origin/main…". GitHub's `main` is one commit ahead
+/// of the clone's `origin/main`.
+fn behind_main(cx: &mut TestAppContext) -> (Behind, &mut VisualTestContext) {
+    let stale = |repository: &mut Value| {
+        stacked(layer(1346, "OPEN", "BEHIND"))(repository);
+        repository["pullRequest"]["stack"]["entries"]["nodes"][2]["pullRequest"]["headRefName"] =
+            json!("main");
+    };
+    let (app, gate, cx) = open_pull(&github_repo(), of_widgets(opened(&stale)), cx);
+    let bare = TestRepo::new_bare();
+    let repo = app.repo();
+    repo.git(&["branch", "-M", "main"]);
+    let address = bare.path().display().to_string();
+    repo.git(&["push", "-q", &address, "main"]);
+    repo.git(&["config", &format!("url.{address}.insteadOf"), ORIGIN]);
+    repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    TestRepo::clone_of(&bare).run("write b.txt two\ncommit Newer\ngit push -q origin HEAD:main");
+    scroll_to_box(&app, cx);
+    assert!(drawn("pull-stack-rebase", cx));
+    (Behind { app, gate, bare }, cx)
+}
+
+struct Behind {
+    app: TestApp,
+    gate: Arc<Gate>,
+    bare: TestRepo,
+}
+
+/// The rebase starts from what GitHub has now, not from the last fetch.
+#[gpui::test]
+fn rebasing_a_stack_fetches_first(cx: &mut TestAppContext) {
+    let (Behind { app, gate, bare }, cx) = behind_main(cx);
+    click("pull-stack-rebase", cx);
+    assert_eq!(
+        app.repo().rev_parse("origin/main"),
+        bare.rev_parse("main"),
+        "fetched"
+    );
+    let rebase = dialog::<RebaseDialog>(&app, cx).expect("the rebase dialog opens");
+    let ahead = rebase.read_with(cx, |rebase, _| {
+        rebase.preview().map(|preview| preview.onto_ahead)
+    });
+    assert_eq!(ahead, Some(1), "it counts the new commit");
+    assert_all_served(&gate);
+}
+
+/// A fetch that fails is said, and no dialog offers the old commit.
+#[gpui::test]
+fn a_failed_fetch_opens_no_rebase(cx: &mut TestAppContext) {
+    let (Behind { app, gate, bare }, cx) = behind_main(cx);
+    std::fs::remove_file(bare.path().join("HEAD")).unwrap();
+    click("pull-stack-rebase", cx);
+    assert!(dialog::<RebaseDialog>(&app, cx).is_none());
+    let said: Vec<String> = toasts(cx)
+        .iter()
+        .map(|toast| toast.title.to_string())
+        .collect();
+    assert!(
+        said.iter().any(|title| title.contains("Fetching origin")),
+        "{said:?}"
+    );
+    assert_all_served(&gate);
+}
+
+/// Someone who went to another screen during the fetch gets no dialog over it.
+#[gpui::test]
+fn no_rebase_opens_over_another_screen(cx: &mut TestAppContext) {
+    let (Behind { app, bare, .. }, cx) = behind_main(cx);
+    let button = cx
+        .debug_bounds("pull-stack-rebase")
+        .expect("drawn")
+        .center();
+    let shell = app.shell.clone();
+    // Dispatched in the window, not simulated: that would run the fetch to its end first.
+    cx.update(|window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: button,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: button,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        shell.update(cx, |shell, cx| shell.navigate(Screen::Changes, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        app.repo().rev_parse("origin/main"),
+        bare.rev_parse("main"),
+        "fetched"
+    );
+    assert!(dialog::<RebaseDialog>(&app, cx).is_none());
+}
+
+/// A branch of the stack that lacks commits of the one below is said, with where to rebase it:
+/// from the top of the stack, once the branch there is checked out.
 #[gpui::test]
 fn a_stack_out_of_date_is_rebased_from_its_top(cx: &mut TestAppContext) {
     let stale = |top: &str| {
@@ -425,8 +695,7 @@ fn a_stack_out_of_date_is_rebased_from_its_top(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_mins(1));
     redraw(cx);
     scroll_to_box(&app, cx);
-    click("pull-stack-rebase", cx);
-    assert!(dialog::<RebaseDialog>(&app, cx).is_some());
+    assert!(drawn("pull-stack-rebase", cx));
     assert_all_served(&gate);
 }
 

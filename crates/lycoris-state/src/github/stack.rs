@@ -357,7 +357,7 @@ pub async fn link_to_stack(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use lycoris_github::{CheckTally, MergeFacts, MergeMethod};
 
     use super::super::merge::tests::pull;
@@ -388,7 +388,7 @@ mod tests {
 
     /// The layer at `position` of a stack of three on `main`, everything ready, after
     /// `change`.
-    fn stacked(
+    pub(crate) fn stacked(
         position: u32,
         change: impl FnOnce(&mut PullDetail, &mut Vec<StackLayer>),
     ) -> PullDetail {

@@ -768,7 +768,7 @@ impl CreatePullRequestDialog {
         let reviewers = self.reviewers.read(cx).logins();
         let labels = self.metadata.read(cx).labels();
         let assignees = self.metadata.read(cx).assignees();
-        let below = self.stacks_on(cx).map(|below| below.number);
+        let below = self.settle_below(cx);
         let push = self.push_task(cx);
         if self.head.needs_push() && push.is_none() {
             self.error = Some(FormError::Other(
@@ -800,6 +800,7 @@ impl CreatePullRequestDialog {
                     }
                 }
             }
+            let below = below.await;
             let created = client.create_pull(&base_repo, &new).await;
             let pull = match created {
                 Ok(pull) => {

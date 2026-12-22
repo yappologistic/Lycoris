@@ -254,6 +254,7 @@ impl PullRequestDetail {
                 &stack_map,
                 window,
                 |this, _, event, window, cx| match *event {
+                    StackEvent::Answered => this.feed_stack_map(cx),
                     StackEvent::Linking => this.merge_box.update(cx, MergeBox::joining_stack),
                     StackEvent::Linked { changed } => {
                         // The answer is on GitHub, not in the value shown.
@@ -627,6 +628,8 @@ impl PullRequestDetail {
         let conversation = self.shown && self.tab == Tab::Conversation;
         self.merge_box
             .update(cx, |merge_box, cx| merge_box.set_shown(conversation, cx));
+        self.stack_map
+            .update(cx, |map, _| map.set_shown(conversation));
         let commits = self.shown && self.tab == Tab::Commits;
         self.commits
             .update(cx, |tab, cx| tab.set_shown(commits, cx));

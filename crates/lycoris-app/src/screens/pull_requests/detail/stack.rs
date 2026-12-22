@@ -5,33 +5,40 @@
 //! The map lists the stack as it stands, the top layer first and the branch it lands on last,
 //! each layer with its state; a click opens a layer. "Dissolve stack…" takes it apart after a
 //! confirmation. When a branch of the stack lacks commits of what it targets, a line says how to
-//! rebase the stack in the open clone, through the rebase dialog. For a pull request in no stack that is based on the branch of another open
-//! one, the map is one line that offers to link the two.
+//! rebase the stack in the open clone: its button fetches, then opens the rebase dialog. For a
+//! pull request in no stack that is based on the branch of another open one, the map is one
+//! line that offers to link the two.
 //!
 //! Everything draws from the detail's cached value and the open pull requests already listed
-//! for the branch switcher: nothing here asks GitHub until a button is used. A pull request
-//! that is in no stack and could not join one draws nothing.
+//! for the branch switcher. GitHub is asked before a button is used in one case only: that list
+//! does not know the base of a pull request that could join a stack, and the base is not the
+//! repository's default branch. Then its pull request is read, once per page and base. A pull
+//! request that is in no stack and could not join one draws nothing.
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
-use lycoris_git::RemoteRepo;
-use lycoris_github::{PullDetail, PullStack, PullState, StackLayer};
-use lycoris_state::{Blocker, PullChange, StackLink, link_to_stack};
+use lycoris_git::{FetchRequest, FetchTarget, RemoteRepo};
+use lycoris_github::{PullDetail, PullStack, PullState, RepoRef, StackLayer};
+use lycoris_state::{Blocker, PullChange, RefreshScope, RepositoryModel, StackLink, link_to_stack};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::{ItemState, StateIcon};
 use lycoris_ui::{Button, ButtonSize, Icon, IconButton, StyledExt as _};
 
 use super::PullRequestDetail;
 use super::merge::tone_color;
+use crate::git_jobs;
 use crate::operations::dialog::ConfirmDialog;
 use crate::pull_requests::context::clone_of;
-use crate::pull_requests::stack::{joinable, link_client, taken_words};
+use crate::pull_requests::stack::{
+    ask_pull_of_branch, can_join, link_client, pull_of_branch, taken_words,
+};
 use crate::pull_requests::{LinkToStack, OpenPullRequest, Unstack};
 use crate::screens::branches::RebaseDialog;
+use crate::sync::controller::network_access;
 
 /// What dissolving a stack does, in its confirmation.
 const UNSTACK_BODY: &str = "The pull requests stay open, each on its own, with the branches \
@@ -73,6 +80,15 @@ fn stale(stack: &PullStack) -> Option<(&StackLayer, bool)> {
         })
 }
 
+/// Whether `branch` is the one checked out in `model`'s repository.
+fn checked_out(model: &Entity<RepositoryModel>, branch: &str, cx: &App) -> bool {
+    model
+        .read(cx)
+        .snapshot()
+        .and_then(|snapshot| snapshot.head.branch_name())
+        .is_some_and(|name| name == branch)
+}
+
 /// The stack of the pull request shown, over its merge box.
 pub(super) struct StackMap {
     repo: RemoteRepo,
@@ -82,15 +98,24 @@ pub(super) struct StackMap {
     writes: bool,
     /// The open pull request below that this one could be linked to: its number.
     joins: Option<u64>,
+    /// The base GitHub was asked about, with the number of its open pull request once known.
+    asked: Option<(String, Option<u64>)>,
+    asking: Option<Task<()>>,
     /// The link on its way to GitHub.
     linking: Option<Task<()>>,
     /// Why the last link did not happen.
     message: Option<SharedString>,
+    /// The fetch before the rebase dialog opens.
+    fetching: Option<Task<()>>,
+    /// Whether the conversation, which holds the map, is on screen.
+    shown: bool,
 }
 
 /// What the map asks of the detail.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StackEvent {
+    /// GitHub said which pull request the base belongs to: hand the value over again.
+    Answered,
     /// The link is on its way to GitHub.
     Linking,
     /// It ended. `changed` when the pull request may be on a stack now, also after an error
@@ -120,8 +145,12 @@ impl StackMap {
             stack: None,
             writes: false,
             joins: None,
+            asked: None,
+            asking: None,
             linking: None,
             message: None,
+            fetching: None,
+            shown: false,
         }
     }
 
@@ -129,11 +158,70 @@ impl StackMap {
     pub(super) fn set_pull(&mut self, pull: &PullDetail, cx: &mut Context<'_, Self>) {
         self.stack.clone_from(&pull.stack);
         self.writes = pull.merge.viewer.merge;
-        self.joins = joinable(&self.repo, pull, cx);
+        self.joins = None;
+        if can_join(pull) {
+            let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
+            let listed = pull_of_branch(&self.repo.host, &repo, &pull.base, cx);
+            if listed.is_none() {
+                self.ask_below(pull, cx);
+            }
+            self.joins = listed
+                .map(|below| below.number)
+                .or_else(|| {
+                    let (asked, below) = self.asked.as_ref()?;
+                    below.filter(|_| *asked == pull.base)
+                })
+                .filter(|below| *below != pull.number);
+        }
         if self.joins.is_none() {
             self.message = None;
         }
         cx.notify();
+    }
+
+    /// Asks GitHub for the pull request `pull`'s base belongs to, once per base and never for
+    /// the default branch, or while that is not known. A failure is not repeated: the offer
+    /// then waits for the list of open pull requests.
+    fn ask_below(&mut self, pull: &PullDetail, cx: &mut Context<'_, Self>) {
+        let ordinary = pull
+            .default_branch
+            .as_ref()
+            .is_none_or(|default| *default == pull.base);
+        let known = self
+            .asked
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == pull.base);
+        if ordinary || known {
+            return;
+        }
+        let Some((client, repo)) = link_client(&self.repo, cx) else {
+            return;
+        };
+        let base = pull.base.clone();
+        self.asked = Some((base.clone(), None));
+        // A question about an earlier base ends here.
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let answer = ask_pull_of_branch(&client, &repo, &base).await;
+            this.update(cx, |this, cx| {
+                this.asking = None;
+                match answer {
+                    Ok(below) => {
+                        this.asked = Some((base, below.map(|below| below.number)));
+                        cx.emit(StackEvent::Answered);
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "reading the base's pull request failed");
+                    }
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Whether the conversation is on screen: a dialog opened from here never lands on
+    /// another page.
+    pub(super) fn set_shown(&mut self, shown: bool) {
+        self.shown = shown;
     }
 
     /// Whether the stack can be dissolved: it has a pull request that has not landed, and the
@@ -331,22 +419,65 @@ impl StackMap {
             .into_any_element()
     }
 
+    /// Fetches the remote of the open clone, then opens the rebase dialog on `base` there:
+    /// GitHub compares with a commit the clone may not have yet. A failed or cancelled fetch
+    /// is reported by the queue and opens nothing, nor does one that ends after the user went
+    /// to another page or repository, or checked out another branch than `top`.
+    fn fetch_and_rebase(&mut self, base: String, top: String, cx: &mut Context<'_, Self>) {
+        if self.fetching.is_some() {
+            return;
+        }
+        let Some((model, github)) = clone_of(&self.repo, cx) else {
+            return;
+        };
+        let remote = github.remote;
+        let (access, runtime) = network_access(cx);
+        let request = FetchRequest {
+            target: FetchTarget::Remote(remote.clone()),
+            prune: true,
+        };
+        let job = git_jobs::network_job(
+            format!("Fetching {remote}"),
+            access,
+            runtime,
+            move |job, net| {
+                let progress = |progress| job.report(progress);
+                job.repository()
+                    .fetch(&request, net, progress, job.interrupt())
+            },
+        )
+        .refreshes(RefreshScope::REFS)
+        .beside_writes();
+        let fetched = model.update(cx, |model, cx| model.enqueue(job, cx));
+        self.fetching = Some(cx.spawn(async move |this, cx| {
+            let fetched = fetched.await.is_ok();
+            this.update(cx, |this, cx| {
+                this.fetching = None;
+                cx.notify();
+                let still_here = this.shown
+                    && clone_of(&this.repo, cx).is_some_and(|(active, _)| active == model)
+                    && checked_out(&model, &top, cx);
+                if fetched && still_here {
+                    RebaseDialog::open(model, Some(format!("{remote}/{base}")), cx);
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     /// What to do in the open clone when a branch of the stack lacks commits of what it
     /// targets: from the top layer's branch, the rebase dialog moves every branch of the stack
     /// with it. Below the top it would leave the branches above behind, so the top is named
     /// instead. Nothing is pushed from here.
-    fn render_stale(&self, stack: &PullStack, cx: &App) -> Option<AnyElement> {
+    fn render_stale(&self, stack: &PullStack, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         let (layer, conflicts) = stale(stack)?;
         let (model, github) = clone_of(&self.repo, cx)?;
         let top = stack
             .layers
             .iter()
             .rfind(|layer| layer.state == PullState::Open)?;
-        let on_top = model
-            .read(cx)
-            .snapshot()
-            .and_then(|snapshot| snapshot.head.branch_name())
-            .is_some_and(|branch| branch == top.head.as_str());
+        let on_top = checked_out(&model, &top.head, cx);
         let what = if conflicts {
             format!("#{} conflicts with {}.", layer.number, layer.base)
         } else {
@@ -360,6 +491,7 @@ impl StackMap {
         let colors = cx.theme().colors;
         let typography = cx.theme().typography.clone();
         let onto = format!("{}/{}", github.remote, layer.base);
+        let (base, top) = (layer.base.clone(), top.head.clone());
         Some(
             div()
                 .debug_selector(|| "pull-stack-stale".into())
@@ -375,9 +507,11 @@ impl StackMap {
                     line.child(
                         Button::new("pull-stack-rebase", format!("Rebase onto {onto}…"))
                             .size(ButtonSize::Sm)
-                            .on_click(move |_, _, cx| {
-                                RebaseDialog::open(model.clone(), Some(onto.clone()), cx);
-                            }),
+                            .loading(self.fetching.is_some())
+                            .disabled(self.fetching.is_some())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.fetch_and_rebase(base.clone(), top.clone(), cx);
+                            })),
                     )
                 })
                 .into_any_element(),

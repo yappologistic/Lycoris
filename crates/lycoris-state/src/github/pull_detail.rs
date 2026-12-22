@@ -162,11 +162,15 @@ impl GitHubScope for PullDetailScope {
     }
 
     /// The probe is the pull request's own resource, which a change to another layer of its
-    /// stack leaves as it was. The merge box says what lands with it, so while other layers
-    /// are open the detail is read every time.
+    /// stack leaves as it was. The detail shows every layer, and the merge box says what lands
+    /// and whether a layer above keeps the branch, also once this one is merged or closed: so
+    /// while other layers are open the detail is read every time.
     fn probe_covers(&self, value: &PullConversation) -> bool {
-        let pull = value.pull();
-        pull.state != PullState::Open || pull.stack.as_ref().is_none_or(PullStack::is_last_open)
+        value
+            .pull()
+            .stack
+            .as_ref()
+            .is_none_or(PullStack::is_last_open)
     }
 
     fn fetch(
@@ -925,6 +929,39 @@ mod tests {
         let offer = MergeStatus::of(&value.pull).offer;
         assert_eq!(offer.route, None);
         assert!(!offer.bypass && !offer.enable_auto_merge);
+    }
+
+    /// The stack stays on the page of a merged or closed pull request, whose own probe no
+    /// longer changes: only once every other layer has landed does that vouch for all of it.
+    #[test]
+    fn a_probe_covers_a_stack_only_once_the_other_layers_have_landed() {
+        use crate::github::stack::tests::stacked;
+
+        let scope = PullDetailScope::new(
+            RemoteRepo {
+                host: "github.com".to_owned(),
+                owner: "octocat".to_owned(),
+                name: "Hello-World".to_owned(),
+            },
+            1347,
+        );
+        let covers = |state, above| {
+            let mut value = conversation();
+            value.pull = stacked(1, |pull, layers| {
+                pull.state = state;
+                layers[0].state = state;
+                layers[1].state = PullState::Merged;
+                layers[2].state = above;
+            });
+            scope.probe_covers(&PullConversation {
+                conversation: value,
+                body: Bytes::new(),
+            })
+        };
+        for state in [PullState::Open, PullState::Merged, PullState::Closed] {
+            assert!(!covers(state, PullState::Open), "{state:?}, one open above");
+            assert!(covers(state, PullState::Merged), "{state:?}, all landed");
+        }
     }
 
     /// Applies `change` twice: the second time must change nothing.

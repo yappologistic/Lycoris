@@ -111,6 +111,9 @@ pub struct PullDetail {
     /// changed" is the head against their merge base. Empty in bodies cached before it was
     /// read.
     pub base_oid: String,
+    /// The repository's default branch; `None` from a server without stacks, in bodies cached
+    /// before it was read and for an empty repository.
+    pub default_branch: Option<String>,
     /// Where it comes from; `head.repo` is `None` when the fork was deleted.
     pub head: PullHead,
     /// Whether the head lives in another repository (a fork).
@@ -561,6 +564,7 @@ fn conversation(body: ConversationBody) -> Result<Conversation, ApiError> {
     Ok(Conversation {
         pull: PullDetail {
             merge,
+            default_branch: repository.default_branch_ref.map(|branch| branch.name),
             ..pull.into()
         },
         timeline,
@@ -578,9 +582,15 @@ struct DetailData {
 #[serde(rename_all = "camelCase")]
 struct DetailRepository {
     pull_request: Option<WireDetail>,
+    default_branch_ref: Option<WireBranchRef>,
     /// The repository's merge settings and the viewer's permission there.
     #[serde(flatten)]
     merge: WireMergeRepository,
+}
+
+#[derive(Deserialize)]
+struct WireBranchRef {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -928,6 +938,7 @@ impl From<WireDetail> for PullDetail {
             // The repository's half comes from outside the pull request: `conversation`
             // builds the facts and sets them.
             merge: MergeFacts::default(),
+            default_branch: None,
             stack,
         }
     }
