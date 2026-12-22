@@ -14,9 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
-use lycoris_app::Screen;
 use lycoris_app::issues::{IssueBranchDialog, IssuesScreen};
 use lycoris_app::pull_request_list::PullRequestsScreen;
+use lycoris_app::{Screen, Shell};
 use lycoris_github::{ApiError, ReplayTransport, TransportError};
 use lycoris_store::AccountKey;
 use lycoris_testkit::TestRepo;
@@ -811,6 +811,117 @@ fn github_makes_the_linked_branch_and_the_clone_tracks_it(cx: &mut TestAppContex
             .all(|notice| notice.detail.as_deref() != Some(LOCAL_NOTE)),
         "no local-only note"
     );
+}
+
+#[gpui::test]
+fn closing_the_dialog_while_github_makes_the_branch_still_brings_it_here(cx: &mut TestAppContext) {
+    let (repo, _bare, _head) = linked_clone();
+    let path = repo.path().to_owned();
+    let (app, transport, cx) = signed_in(
+        repo,
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            linkable_detail(),
+            linked_branch_write(200),
+        ],
+        cx,
+    );
+    open_12(cx);
+    cx.dispatch_action(lycoris_app::issues::CreateBranch);
+    redraw(cx);
+    let open = dialog::<IssueBranchDialog>(&app, cx).expect("the branch dialog");
+    // Closed before GitHub's answer arrives.
+    open.update_in(cx, IssueBranchDialog::create);
+    drop(open);
+    app.shell.update_in(cx, Shell::close_dialog);
+    redraw(cx);
+
+    assert_eq!(operations(&transport, "CreateLinkedBranch").len(), 1);
+    let git = |args: &[&str]| lycoris_testkit::git_in(&path, args).trim().to_owned();
+    assert_eq!(git(&["symbolic-ref", "--short", "HEAD"]), BRANCH);
+    let switched = format!("Switched to {BRANCH}, for #12");
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| notice.title.as_ref() == switched),
+        "a notice says so"
+    );
+}
+
+/// GitHub refusing after the dialog closed leaves the clone alone: the user has left, and
+/// no branch exists anywhere to bring here.
+#[gpui::test]
+fn a_refusal_after_the_dialog_closed_switches_nothing(cx: &mut TestAppContext) {
+    let (repo, _bare, _head) = linked_clone();
+    let path = repo.path().to_owned();
+    let (app, transport, cx) = signed_in(
+        repo,
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            linkable_detail(),
+            linked_branch_write(403),
+        ],
+        cx,
+    );
+    open_12(cx);
+    cx.dispatch_action(lycoris_app::issues::CreateBranch);
+    redraw(cx);
+    let open = dialog::<IssueBranchDialog>(&app, cx).expect("the branch dialog");
+    open.update_in(cx, IssueBranchDialog::create);
+    drop(open);
+    app.shell.update_in(cx, Shell::close_dialog);
+    redraw(cx);
+
+    assert_eq!(operations(&transport, "CreateLinkedBranch").len(), 1);
+    let git = |args: &[&str]| lycoris_testkit::git_in(&path, args).trim().to_owned();
+    assert_eq!(git(&["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(git(&["branch", "--list", BRANCH]), "");
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| notice.title.as_ref() == "Couldn't create the branch for #12"),
+        "a notice says so"
+    );
+}
+
+/// When the fetch fails after the dialog closed, the notice says how to get the branch GitHub
+/// made without the dialog: a new one would ask GitHub for a second branch.
+#[gpui::test]
+fn a_fetch_that_fails_after_the_dialog_closed_says_to_fetch(cx: &mut TestAppContext) {
+    let (repo, bare, _head) = linked_clone();
+    bare.git(&["branch", "-q", "-D", BRANCH]);
+    repo.git(&["update-ref", "-d", &format!("refs/remotes/origin/{BRANCH}")]);
+    let (app, _transport, cx) = signed_in(
+        repo,
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            linkable_detail(),
+            linked_branch_write(200),
+        ],
+        cx,
+    );
+    open_12(cx);
+    cx.dispatch_action(lycoris_app::issues::CreateBranch);
+    redraw(cx);
+    let open = dialog::<IssueBranchDialog>(&app, cx).expect("the branch dialog");
+    open.update_in(cx, IssueBranchDialog::create);
+    drop(open);
+    app.shell.update_in(cx, Shell::close_dialog);
+    redraw(cx);
+
+    let notice = all_notices(cx)
+        .into_iter()
+        .find(|notice| notice.title.as_ref() == "Couldn't create the branch for #12")
+        .expect("the failure is announced");
+    let text = format!("{notice:?}");
+    assert!(text.contains("Fetch, then switch to it."), "{text}");
+    assert!(!text.contains("Create branch again"), "{text}");
 }
 
 /// The note a branch made only here carries (`screens/issues/branch.rs`).

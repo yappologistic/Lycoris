@@ -17,7 +17,7 @@
 //!
 //! Everything here is pure; the screen derives it off the UI thread when the status is large.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use bstr::{BStr, BString, ByteSlice as _};
 use gpui::SharedString;
@@ -195,7 +195,36 @@ pub(crate) struct ChangeList {
 impl ChangeList {
     /// The file rows in display order.
     pub(crate) fn file_rows(&self) -> impl Iterator<Item = &FileRow> {
-        self.rows.iter().filter_map(Row::file)
+        let rows = self.rows.iter().filter_map(Row::file);
+        #[cfg(test)]
+        let rows = rows.inspect(|_| tests::WALKED.set(tests::WALKED.get() + 1));
+        rows
+    }
+
+    /// Drops the keys without a row from `selection`. One walk over the rows, however many
+    /// keys there are: Ctrl+A selects every file, and every refresh asks this.
+    pub(crate) fn retain_listed(&self, selection: &mut BTreeSet<RowKey>) {
+        if selection.is_empty() {
+            return;
+        }
+        let listed = self.file_rows().map(|row| &row.key);
+        *selection = listed
+            .filter(|key| selection.contains(*key))
+            .cloned()
+            .collect();
+    }
+
+    /// The file row the cursor moves to when `gone` leave the list: the one after the last of
+    /// them, else the nearest one before it.
+    pub(crate) fn beside(&self, gone: &[FileRow]) -> Option<&RowKey> {
+        let gone: HashSet<&RowKey> = gone.iter().map(|row| &row.key).collect();
+        let keys: Vec<&RowKey> = self.file_rows().map(|row| &row.key).collect();
+        let last = keys.iter().rposition(|key| gone.contains(key))?;
+        let after = keys.iter().skip(last + 1).find(|key| !gone.contains(*key));
+        let before = keys.iter().take(last).rev();
+        after
+            .or_else(|| before.into_iter().find(|key| !gone.contains(*key)))
+            .copied()
     }
 
     /// The file row with `key`.
@@ -536,6 +565,11 @@ mod tests {
 
     use super::*;
 
+    thread_local! {
+        /// How many file rows this test's thread has walked over.
+        pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     fn entry(path: &str, index: Option<Change>, worktree: Option<Change>) -> StatusEntry {
         StatusEntry {
             path: path.into(),
@@ -582,6 +616,43 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    /// `count` modified files.
+    fn modified(count: usize) -> ChangeList {
+        let entries = (0..count)
+            .map(|file| entry(&format!("{file:04}"), None, Some(Change::Modified)))
+            .collect();
+        build(&status(entries), &[], &simple())
+    }
+
+    #[test]
+    fn a_refresh_with_every_file_selected_walks_the_list_once() {
+        let mut selection: BTreeSet<RowKey> = modified(600)
+            .file_rows()
+            .map(|row| row.key.clone())
+            .collect();
+        let now = modified(500);
+        WALKED.set(0);
+        now.retain_listed(&mut selection);
+        assert_eq!(WALKED.get(), 500, "rows walked for 600 selected files");
+        assert_eq!(selection.len(), 500, "files that left the list are dropped");
+        assert!(selection.iter().all(|key| now.find(key).is_some()));
+    }
+
+    #[test]
+    fn the_cursor_moves_past_the_rows_that_go() {
+        let list = modified(5);
+        let rows: Vec<FileRow> = list.file_rows().cloned().collect();
+        let beside = |gone: &[usize]| {
+            let gone: Vec<FileRow> = gone.iter().map(|&row| rows[row].clone()).collect();
+            list.beside(&gone).map(|key| key.path.to_string())
+        };
+        assert_eq!(beside(&[1]).as_deref(), Some("0002"));
+        assert_eq!(beside(&[0, 2]).as_deref(), Some("0003"));
+        assert_eq!(beside(&[2, 3, 4]).as_deref(), Some("0001"), "none after");
+        assert_eq!(beside(&[0, 1, 2, 3, 4]), None, "nothing stays");
+        assert_eq!(beside(&[]), None);
     }
 
     #[test]

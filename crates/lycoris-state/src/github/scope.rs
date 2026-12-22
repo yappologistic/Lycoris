@@ -809,6 +809,9 @@ pub struct ScopeSync<S: GitHubScope> {
     fetch: Option<Task<()>>,
     /// The next poll.
     timer: Option<Task<()>>,
+    /// The account whose client asked last: when another one takes over the scope, what is
+    /// shown is that account's no more.
+    asked_as: Option<AccountKey>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -923,6 +926,7 @@ impl<S: GitHubScope> ScopeSync<S> {
             load: None,
             fetch: None,
             timer: None,
+            asked_as: None,
             _subscriptions: subscriptions,
         }
     }
@@ -1181,6 +1185,7 @@ impl<S: GitHubScope> ScopeSync<S> {
             Asked::User | Asked::AfterWrite => client,
             Asked::Background => client.background(),
         };
+        self.asked_as = scope_account(session, &self.scope);
         let scope = self.scope.clone();
         let validators = self.validators.clone();
         // Validators vouch for the value they came with: without that value, a 304 would leave
@@ -1441,6 +1446,12 @@ impl<S: GitHubScope> ScopeSync<S> {
                 self.set_problem(Some(ScopeProblem::SignedOut), cx);
             }
             SessionEvent::AccountsChanged => {
+                // The account that asked signed out and the host has another one.
+                let account = scope_account(self.context.session.read(cx), &self.scope);
+                if self.asked_as.is_some() && account.is_some() && account != self.asked_as {
+                    self.rebound(cx);
+                    return;
+                }
                 let waiting = matches!(
                     self.problem,
                     Some(ScopeProblem::SignedOut | ScopeProblem::NoAccount)

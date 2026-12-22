@@ -36,6 +36,7 @@
 //!   another screen the scope asks nothing.
 //! - Notes are parsed in the background, once per release body; the titles, marks and
 //!   assets never wait for them.
+//! - A frame draws the releases in view and a screenful around them (`places`).
 //! - Older pages are read only when asked for ("Show older releases"), one request each.
 //!   They continue the first page from its last release: a refresh that ends the first
 //!   page with another release drops them, so no release is left out or listed twice.
@@ -48,7 +49,7 @@ use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable,
     Global, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
     Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
 use lycoris_git::RemoteRepo;
@@ -71,6 +72,7 @@ use crate::{AppState, Refresh, Screen, Shell, notices};
 
 mod downloads;
 pub mod editor;
+mod places;
 mod uploads;
 
 pub use downloads::DownloadFolder;
@@ -272,6 +274,16 @@ struct Older {
     read: bool,
 }
 
+/// A release's notes, ready to draw.
+struct Notes {
+    /// The text they were rendered from.
+    text: String,
+    rendered: Rendered,
+    /// Whether they stay drawn out of view: an opened `<details>` would close, and a picture
+    /// still loading changes the height.
+    stay: bool,
+}
+
 /// The screen (module docs).
 pub struct ReleasesScreen {
     focus_handle: FocusHandle,
@@ -280,8 +292,8 @@ pub struct ReleasesScreen {
     shown: bool,
     older: Older,
     loading_older: Option<Task<()>>,
-    /// The notes of each release, rendered: by tag, with the text they were rendered from.
-    notes: HashMap<String, (String, Rendered)>,
+    /// The notes of each release, rendered: by tag.
+    notes: HashMap<String, Notes>,
     rendering: HashMap<String, Task<()>>,
     /// The keyboard's cursor: an index into [`releases`](Self::releases). `None` until a
     /// key puts it somewhere.
@@ -292,6 +304,10 @@ pub struct ReleasesScreen {
     /// Holds the skeleton back on a first visit until loading has taken a while.
     skeleton: SkeletonDelay,
     scroll: gpui::ScrollHandle,
+    /// Which releases the next frame can leave out.
+    places: places::Places,
+    /// How many releases have been drawn so far.
+    drawn: usize,
     /// A release's menu, open at a window position.
     row_menu: Option<(Point<Pixels>, Entity<Menu>)>,
     _sync_events: Option<Subscription>,
@@ -330,6 +346,7 @@ impl ReleasesScreen {
         }
         let downloads = crate::screens::actions::artifacts::downloads(cx);
         subscriptions.push(cx.observe(&downloads, |this, _, cx| {
+            this.places.changed();
             if this.shown {
                 cx.notify();
             }
@@ -347,6 +364,8 @@ impl ReleasesScreen {
             cursor_release: None,
             skeleton: SkeletonDelay::default(),
             scroll: gpui::ScrollHandle::new(),
+            places: places::Places::default(),
+            drawn: 0,
             row_menu: None,
             _sync_events: None,
             _subscriptions: subscriptions,
@@ -363,6 +382,11 @@ impl ReleasesScreen {
     /// The releases listed, newest first: the first page and the older ones read so far.
     pub fn releases(&self, cx: &App) -> Vec<Release> {
         self.listed(cx)
+    }
+
+    /// How many releases have been drawn so far, summed over the frames.
+    pub fn releases_drawn(&self) -> usize {
+        self.drawn
     }
 
     /// The open release menu, if any.
@@ -531,7 +555,7 @@ impl ReleasesScreen {
 
     /// Every release read so far, newest first.
     fn listed(&self, cx: &App) -> Vec<Release> {
-        let mut releases = self.page(cx).map_or_default(|page| page.releases);
+        let mut releases = self.page(cx).map_or_default(|page| page.releases.clone());
         releases.extend(self.older.releases.iter().cloned());
         releases
     }
@@ -564,6 +588,7 @@ impl ReleasesScreen {
         self.cursor_release = releases.get(next).map(ReleaseKey::of);
         // A release can be taller than the window: its head is what the cursor marks.
         self.scroll.scroll_to_top_of_item(next);
+        self.places.scroll_to(next);
         cx.notify();
     }
 
@@ -638,9 +663,9 @@ impl ReleasesScreen {
     }
 
     /// The scope's first page, when the cache or GitHub has answered.
-    fn page(&self, cx: &App) -> Option<ReleasesPage> {
+    fn page<'a>(&self, cx: &'a App) -> Option<&'a ReleasesPage> {
         let sync = self.sync.as_ref()?;
-        sync.read(cx).latest().map(|value| value.page.clone())
+        sync.read(cx).latest().map(|value| &value.page)
     }
 
     /// The cursor "Show older releases" continues from.
@@ -648,7 +673,7 @@ impl ReleasesScreen {
         if self.older.read {
             self.older.next.clone()
         } else {
-            self.page(cx).and_then(|page| page.next)
+            self.page(cx).and_then(|page| page.next.clone())
         }
     }
 
@@ -672,10 +697,12 @@ impl ReleasesScreen {
         self.loading_older = None;
         self.notes.clear();
         self.rendering.clear();
+        self.places.changed();
         self.sync = self.repo.clone().map(|repo| releases_of(&repo, cx));
         self._sync_events = self.sync.as_ref().map(|sync| {
             cx.subscribe(sync, |this, _, event, cx| {
                 if matches!(event, ScopeEvent::Changed) {
+                    this.places.changed();
                     this.drop_stale_older(cx);
                     this.keep_cursor(cx);
                     this.render_notes(cx);
@@ -721,7 +748,7 @@ impl ReleasesScreen {
             let current = self
                 .notes
                 .get(&release.tag)
-                .is_some_and(|(rendered_from, _)| *rendered_from == text);
+                .is_some_and(|notes| notes.text == text);
             if current || self.rendering.contains_key(&release.tag) {
                 continue;
             }
@@ -733,7 +760,16 @@ impl ReleasesScreen {
                     let rendered = rendering.await;
                     this.update(cx, |this, cx| {
                         this.rendering.remove(&tag);
-                        this.notes.insert(tag, (text, rendered));
+                        let stay = ["<details", "<img", "!["]
+                            .iter()
+                            .any(|kept| text.contains(kept));
+                        let notes = Notes {
+                            text,
+                            rendered,
+                            stay,
+                        };
+                        this.notes.insert(tag, notes);
+                        this.places.changed();
                         cx.notify();
                     })
                     .ok();
@@ -775,6 +811,7 @@ impl ReleasesScreen {
                         this.older.read = true;
                         this.older.next = page.next;
                         this.older.releases.extend(page.releases);
+                        this.places.changed();
                         this.render_notes(cx);
                     }
                     Err(error) => {
@@ -865,8 +902,9 @@ impl ReleasesScreen {
             .child(Age::sentence(("release-date", index), release.date()))
             .children(release.author.clone().map(|author| format!("by {author}")));
         let notes = match (&release.notes, self.notes.get(&release.tag)) {
-            (Some(_), Some((_, rendered))) => Some(
-                MarkdownView::new(("release-notes", index), rendered.clone()).into_any_element(),
+            (Some(_), Some(notes)) => Some(
+                MarkdownView::new(("release-notes", index), notes.rendered.clone())
+                    .into_any_element(),
             ),
             // Being parsed: nothing yet; the head and the assets are already drawn.
             (Some(_), None) | (None, _) => None,
@@ -994,7 +1032,7 @@ impl Focusable for ReleasesScreen {
 }
 
 impl Render for ReleasesScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         // Drawn means shown (the observer of the shell tells when it is hidden again).
         if !self.shown {
             let entity = cx.entity();
@@ -1006,7 +1044,35 @@ impl Render for ReleasesScreen {
         let retry = move |_: &mut Window, cx: &mut App| {
             screen.update(cx, ReleasesScreen::refresh).ok();
         };
-        let releases = self.releases(cx);
+        // Shared, not copied: the notes of every release are in it.
+        let first = self
+            .sync
+            .as_ref()
+            .and_then(|sync| sync.read(cx).latest_arc());
+        let loaded = first.is_some();
+        let count =
+            first.as_ref().map_or(0, |first| first.page.releases.len()) + self.older.releases.len();
+        // Focus inside a release needs that release drawn. Tab moves nothing outside dialogs;
+        // the arrow keys reach every release, drawn or not.
+        let focus_within =
+            self.focus_handle.contains_focused(window, cx) && !self.focus_handle.is_focused(window);
+        if focus_within {
+            self.places.changed();
+        }
+        let left_out = self.places.left_out(count, &self.scroll, window, cx);
+        let problem = self
+            .sync
+            .as_ref()
+            .and_then(|sync| sync.read(cx).problem().cloned());
+        // A first visit with nothing cached: skeleton rows, but only once the answer has
+        // taken a while (a warm cache answers within a frame or two and flashes nothing).
+        let waiting = self.repo.is_some() && !loaded && problem.is_none();
+        let skeleton = self.skeleton.visible(waiting, cx);
+        let releases: Vec<&Release> = first
+            .iter()
+            .flat_map(|first| &first.page.releases)
+            .chain(&self.older.releases)
+            .collect();
         let editable = self
             .cursor
             .and_then(|cursor| releases.get(cursor))
@@ -1015,15 +1081,7 @@ impl Render for ReleasesScreen {
             .cursor
             .and_then(|cursor| releases.get(cursor))
             .is_some_and(|release| !release.assets.is_empty());
-        let problem = self
-            .sync
-            .as_ref()
-            .and_then(|sync| sync.read(cx).problem().cloned());
-        let loaded = self.page(cx).is_some();
-        // A first visit with nothing cached: skeleton rows, but only once the answer has
-        // taken a while (a warm cache answers within a frame or two and flashes nothing).
-        let waiting = self.repo.is_some() && !loaded && problem.is_none();
-        let skeleton = self.skeleton.visible(waiting, cx);
+        let mut drawn = 0;
         let body: AnyElement = match (&self.repo, problem) {
             (None, _) => github_status::empty(
                 "releases-no-remote",
@@ -1063,9 +1121,18 @@ impl Render for ReleasesScreen {
                 });
                 let rows: Vec<AnyElement> = releases
                     .iter()
+                    .zip(left_out)
                     .enumerate()
-                    .map(|(index, release)| self.release(index, release, repo, &weak, cx))
+                    .map(|(index, (release, left_out))| {
+                        let stays = self.notes.get(&release.tag).is_some_and(|it| it.stay);
+                        if let Some(height) = left_out.filter(|_| !stays) {
+                            return div().flex_none().h(height).into_any_element();
+                        }
+                        drawn += 1;
+                        self.release(index, release, repo, &weak, cx)
+                    })
                     .collect();
+                let (width, view) = (self.scroll.bounds().size.width, cx.entity_id());
                 div()
                     .relative()
                     .size_full()
@@ -1083,6 +1150,19 @@ impl Render for ReleasesScreen {
                             .children(rows)
                             .children(older),
                     )
+                    // Another width wraps the notes differently: the next frame draws all.
+                    .child(
+                        canvas(
+                            move |list, window, _| {
+                                if list.size.width != width {
+                                    window.on_next_frame(move |_, cx| cx.notify(view));
+                                }
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(ScrollbarOverlay::new(
                         "releases-scrollbar",
                         self.scroll.clone(),
@@ -1090,6 +1170,7 @@ impl Render for ReleasesScreen {
                     .into_any_element()
             }
         };
+        self.drawn += drawn;
         div()
             .id("releases")
             .key_context(CONTEXT)

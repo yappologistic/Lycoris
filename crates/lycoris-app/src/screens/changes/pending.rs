@@ -40,11 +40,16 @@ pub(super) enum Pending {
 
 impl Changes {
     /// Whether the active repository's working tree has not been read yet, and whether that
-    /// is because its read failed. `None` once a status is in.
+    /// is because its read failed. A status whose list is still being worked out counts as
+    /// being read; `None` once there is a list.
     pub(super) fn pending(&self, cx: &App) -> Option<Pending> {
         let model = self.repository.model(cx)?.read(cx);
         if !model.snapshot()?.status_pending {
-            return None;
+            return self
+                .derived
+                .generation
+                .is_none()
+                .then_some(Pending::Reading);
         }
         Some(if model.unread_parts().contains(RefreshScope::STATUS) {
             Pending::Failed
@@ -60,6 +65,17 @@ impl Changes {
         model: &Entity<RepositoryModel>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.forget_list(cx);
+        self.summary.update(cx, |summary, cx| {
+            summary.set_text(SharedString::default(), cx);
+        });
+        self.update_composer_context(model, cx);
+        self.load_last_commit(model, cx);
+    }
+
+    /// Drops the file list with its selection, and a list still being worked out: nothing on
+    /// screen may act on the files of a status, or a repository, that is no longer shown.
+    pub(super) fn forget_list(&mut self, cx: &mut Context<'_, Self>) {
         self.derived = Derived::default();
         self.derive_task = None;
         self.selection.clear();
@@ -67,11 +83,6 @@ impl Changes {
         self.anchor = None;
         self.staged_side = false;
         self.diff.update(cx, DiffPane::clear);
-        self.summary.update(cx, |summary, cx| {
-            summary.set_text(SharedString::default(), cx);
-        });
-        self.update_composer_context(model, cx);
-        self.load_last_commit(model, cx);
     }
 
     /// The file column's body while the status is pending. The list's focus lives here while

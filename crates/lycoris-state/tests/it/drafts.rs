@@ -182,6 +182,7 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
                 summary: "Fix the parser".into(),
                 description: "It skipped tabs.".into(),
                 amend: true,
+                amend_of: Some("0123456789012345678901234567890123456789".into()),
                 co_authors: vec!["Ada <ada@example.com>".into()],
             }),
         ),

@@ -150,6 +150,10 @@ pub struct CommitDraft {
     /// Amend was checked.
     #[serde(default)]
     pub amend: bool,
+    /// The commit whose message Amend loaded, as hex: the only one the amend may replace.
+    /// `None` without Amend, and in a draft an older version kept.
+    #[serde(default)]
+    pub amend_of: Option<String>,
     /// Co-authors as `Name <email>`.
     #[serde(default)]
     pub co_authors: Vec<String>,

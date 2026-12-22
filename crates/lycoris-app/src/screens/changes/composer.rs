@@ -34,7 +34,8 @@
 //!   `behaviour.ask_before_committing_hidden` turns the question off.
 //! - **Committing** is a job on the repository's queue, recorded for undo. A rejecting hook,
 //!   failing signing or an empty index shows inline under the button with Details (git's
-//!   output); nothing is committed and the draft stays. Success clears the fields and emits
+//!   output); nothing is committed and the draft stays. The fields stay editable meanwhile:
+//!   success clears what was committed, keeps what was typed since, and emits
 //!   [`ComposerEvent::Committed`]; there is no toast.
 //! - **Bound to its repository**: a commit belongs to the repository it started in. When the
 //!   user switches repositories before it ends, its result updates that repository's saved
@@ -111,6 +112,11 @@ const SUGGESTIONS_SHOWN: usize = 6;
 const AMEND_TARGET_MOVED: &str = "The last commit changed after Amend was turned on, so the \
     message shown belongs to an older commit. Nothing was amended; turn Amend off and on again \
     to amend the new last commit.";
+
+/// Shown when its repository comes back: another one was opened while a commit waited for the
+/// size of the staged files.
+const COMMIT_DROPPED: &str = "Nothing was committed: another repository was opened while the \
+    staged files were being checked. Commit again.";
 
 /// What the composer needs to know about the repository; the screen sets it from the
 /// snapshot with [`Composer::set_context`].
@@ -293,9 +299,11 @@ struct RepoFacts {
 #[derive(Clone, Debug)]
 pub(crate) enum ComposerEvent {
     /// A commit was made in `model`'s repository, which may no longer be the active one;
-    /// `push` when the user asked to push it right after.
+    /// `push` when the user asked to push it right after, `typing` when the fields on screen
+    /// hold text typed while it ran.
     Committed {
         push: bool,
+        typing: bool,
         model: Entity<RepositoryModel>,
     },
 }
@@ -309,6 +317,8 @@ struct SavedDraft {
     before_amend: Option<Draft>,
     /// The commit whose message Amend loaded (`Composer::amend_of`).
     amend_of: Option<Oid>,
+    /// How many hidden staged files the user agreed to commit there.
+    confirmed_hidden: Option<usize>,
     /// Why its last commit made no commit, also when that commit ended after the switch.
     problem: Option<Problem>,
     /// The commit its composer made last, for the Undo row, also when that commit ended
@@ -347,8 +357,17 @@ fn stored_draft(repo: Option<RepoId>, cx: &App) -> SavedDraft {
             amend: kept.amend,
             ..Options::default()
         },
+        amend_of: kept.amend_of.and_then(|oid| oid.parse().ok()),
         ..SavedDraft::default()
     }
+}
+
+/// A commit running.
+struct Committing {
+    /// The fields it was made from. A field edited since so that it no longer starts with what
+    /// was sent is empty here: all of it was typed since ([`Draft::without`]).
+    sent: Draft,
+    _work: Task<()>,
 }
 
 /// The composer view.
@@ -371,8 +390,8 @@ pub(crate) struct Composer {
     before_amend: Option<Draft>,
     /// The commit whose message Amend loaded: the only commit the amend may replace, so a
     /// commit made since (in a terminal, by a queued job) never gets this message. `None`
-    /// while Amend is unchecked, and for a draft kept across a restart, which amends `HEAD`
-    /// as the repository was last read.
+    /// while Amend is unchecked, and for a draft an older version kept across a restart,
+    /// which amends `HEAD` as the repository was last read.
     amend_of: Option<Oid>,
     facts: RepoFacts,
     facts_task: Option<Task<()>>,
@@ -381,7 +400,7 @@ pub(crate) struct Composer {
     collaborators_task: Option<Task<()>>,
     problem: Option<Problem>,
     /// The commits running, by the repository each started in.
-    committing: HashMap<RepoId, Task<()>>,
+    committing: HashMap<RepoId, Committing>,
     /// The commit an Alt+↑ loaded last (index into `facts.history`).
     recalled: Option<usize>,
     recall_task: Option<Task<()>>,
@@ -530,12 +549,22 @@ impl Composer {
         let head_changed = context.head != self.context.head;
         let mut reload_amend = false;
         if repo_changed {
+            // A commit waiting for the size check was asked of the repository just left: it
+            // must not run in the one coming on screen.
+            self.measured_waiters.clear();
+            if self.commit_waiting.take().is_some() {
+                self.problem = Some(Problem {
+                    warning: true,
+                    ..Problem::failed(COMMIT_DROPPED, SharedString::default())
+                });
+            }
             if let Some(old) = self.context.repo {
                 let saved = SavedDraft {
                     draft: self.draft(cx),
                     options: self.options,
                     before_amend: self.before_amend.take(),
                     amend_of: self.amend_of.take(),
+                    confirmed_hidden: self.confirmed_hidden.take(),
                     problem: self.problem.take(),
                     committed: self.committed.take(),
                     amend_pending: self.amend_task.take().is_some(),
@@ -549,6 +578,7 @@ impl Composer {
             self.options = saved.options;
             self.before_amend = saved.before_amend;
             self.amend_of = saved.amend_of;
+            self.confirmed_hidden = saved.confirmed_hidden;
             self.problem = saved.problem;
             self.committed = saved.committed;
             reload_amend = saved.amend_pending;
@@ -829,6 +859,19 @@ impl Composer {
 
     fn edited(&mut self, cx: &mut Context<'_, Self>) {
         self.recalled = None;
+        let now = self.draft(cx);
+        let running = self.context.repo.as_ref();
+        if let Some(running) = running.and_then(|repo| self.committing.get_mut(repo)) {
+            let sent = &mut running.sent;
+            for (now, sent) in [
+                (&now.summary, &mut sent.summary),
+                (&now.description, &mut sent.description),
+            ] {
+                if !now.starts_with(sent.as_str()) {
+                    sent.clear();
+                }
+            }
+        }
         self.keep_draft(cx);
         cx.notify();
     }
@@ -836,24 +879,38 @@ impl Composer {
     /// Keeps what the user typed in the draft store (in memory now, on disk once typing
     /// stops). Untouched fields (empty, or only the template) keep nothing.
     fn keep_draft(&self, cx: &mut Context<'_, Self>) {
-        let (Some(repo), Some(state)) = (self.context.repo, cx.try_global::<AppState>()) else {
+        let Some(repo) = self.context.repo else {
             return;
         };
-        let store = state.drafts.clone();
-        let draft = self.draft(cx);
+        let mut draft = self.draft(cx);
         let only_template = self
             .facts
             .template
             .as_deref()
             .is_some_and(|template| template.trim() == draft.description.trim());
+        if only_template {
+            draft.description.clear();
+        }
+        Self::store_draft(repo, draft, self.options.amend, self.amend_of, cx);
+    }
+
+    /// Puts `draft` into the draft store as `repo`'s.
+    fn store_draft(
+        repo: RepoId,
+        draft: Draft,
+        amend: bool,
+        amend_of: Option<Oid>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(state) = cx.try_global::<AppState>() else {
+            return;
+        };
+        let store = state.drafts.clone();
         let kept = KeptDraft::Commit(CommitDraft {
             summary: draft.summary,
-            description: if only_template {
-                String::new()
-            } else {
-                draft.description
-            },
-            amend: self.options.amend,
+            description: draft.description,
+            amend,
+            amend_of: amend_of.map(|oid| oid.to_string()),
             co_authors: draft.co_authors.iter().map(co_authors::display).collect(),
         });
         store.update(cx, |store, cx| store.set(DraftKey::Commit(repo), kept, cx));
@@ -873,6 +930,7 @@ impl Composer {
             return;
         }
         self.options.amend = saved.options.amend && self.context.head.is_some();
+        self.amend_of = saved.amend_of.filter(|_| self.options.amend);
         self.set_draft(&saved.draft, cx);
     }
 
@@ -1161,7 +1219,8 @@ impl Composer {
             return;
         }
         if amend {
-            if self.context.amend_blocked.is_some() {
+            // The checkbox is off while a commit runs, too: the last commit is about to change.
+            if self.context.amend_blocked.is_some() || self.is_committing() {
                 return;
             }
             let Some(head) = self.context.head else {
@@ -1675,8 +1734,11 @@ impl Composer {
             self.measured_waiters.push(sender);
             self.commit_waiting = Some(cx.spawn_in(window, async move |this, cx| {
                 if receiver.await.is_ok() {
-                    this.update_in(cx, |this, window, cx| this.commit(push, window, cx))
-                        .ok();
+                    this.update_in(cx, |this, window, cx| {
+                        this.commit_waiting = None;
+                        this.commit(push, window, cx);
+                    })
+                    .ok();
                 }
             }));
             return;
@@ -1786,24 +1848,29 @@ impl Composer {
         let target = model.read(cx).id;
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         self.problem = None;
-        let committing = cx.spawn_in(window, async move |this, cx| {
+        let sent = self.draft(cx);
+        let work = cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.committing.remove(&target);
-                this.finish_commit(&model, result, push, cx);
+                if let Some(Committing { sent, .. }) = this.committing.remove(&target) {
+                    this.finish_commit(&model, result, &sent, push, cx);
+                }
             })
             .ok();
         });
-        self.committing.insert(target, committing);
+        self.committing
+            .insert(target, Committing { sent, _work: work });
         cx.notify();
     }
 
     /// Shows how the commit started in `model`'s repository ended. When that repository is
-    /// no longer on screen, only its saved draft changes.
+    /// no longer on screen, only its saved draft changes. Of the fields, a commit takes away
+    /// what it was made from (`sent`): what was typed while it ran is the next message.
     fn finish_commit(
         &mut self,
         model: &Entity<RepositoryModel>,
         result: Result<JobOutcome<(CommitOutcome, bool)>, JobError>,
+        sent: &Draft,
         push: bool,
         cx: &mut Context<'_, Self>,
     ) {
@@ -1819,22 +1886,27 @@ impl Composer {
         let problem = match value {
             CommitOutcome::Committed { oid, .. } => {
                 Self::forget_draft(target, cx);
+                let typing;
                 if shown {
-                    self.clear(cx);
+                    let next = self.draft(cx).without(sent);
+                    typing = !next.is_empty();
+                    self.start_next(&next, cx);
                     self.committed = Some(oid);
                 } else {
-                    // Its saved draft is the message just committed.
-                    let signoff = self
-                        .drafts
-                        .get(&target)
-                        .is_some_and(|saved| saved.options.signoff);
+                    typing = false;
+                    let saved = self.drafts.remove(&target).unwrap_or_default();
+                    let draft = saved.draft.without(sent);
+                    if !draft.is_empty() {
+                        Self::store_draft(target, draft.clone(), false, None, cx);
+                    }
                     let options = Options {
-                        signoff,
+                        signoff: saved.options.signoff,
                         ..Options::default()
                     };
                     self.drafts.insert(
                         target,
                         SavedDraft {
+                            draft,
                             options,
                             committed: Some(oid),
                             ..SavedDraft::default()
@@ -1858,6 +1930,7 @@ impl Composer {
                 cx.emit(ComposerEvent::Committed {
                     // Cancelling "Commit and push" must at least stop the push.
                     push: push && !cancelled,
+                    typing,
                     model: model.clone(),
                 });
                 None
@@ -1888,8 +1961,9 @@ impl Composer {
         cx.notify();
     }
 
-    /// Empties the fields after a commit; the template comes back.
-    fn clear(&mut self, cx: &mut Context<'_, Self>) {
+    /// Starts the message after a commit with `next`, what was typed while it ran; the template
+    /// comes back into an empty description. A field that stays as it is keeps its caret.
+    fn start_next(&mut self, next: &Draft, cx: &mut Context<'_, Self>) {
         self.options = Options {
             signoff: self.options.signoff,
             ..Options::default()
@@ -1898,8 +1972,27 @@ impl Composer {
         self.amend_of = None;
         self.recalled = None;
         self.confirmed_hidden = None;
-        self.set_draft(&Draft::default(), cx);
-        self.fill_template(cx);
+        if self.draft(cx) != *next {
+            self.completion.close();
+        }
+        self.summary.update(cx, |summary, cx| {
+            if summary.text() != next.summary {
+                summary.set_text(&next.summary, cx);
+            }
+        });
+        self.description.update(cx, |description, cx| {
+            if description.text() != next.description {
+                description.set_text(&next.description, cx);
+            }
+        });
+        self.co_authors.clone_from(&next.co_authors);
+        if next.description.is_empty() {
+            self.fill_template(cx);
+        }
+        if !next.is_empty() {
+            self.keep_draft(cx);
+        }
+        cx.notify();
     }
 
     // Rendering.

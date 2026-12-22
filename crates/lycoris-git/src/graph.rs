@@ -495,6 +495,26 @@ impl HybridGraph {
         }
     }
 
+    /// The first parent of `node`, or `None` for a root commit, without allocating.
+    pub(crate) fn first_parent(&self, node: u32) -> Result<Option<u32>, Unusable> {
+        if node < self.graph_len {
+            let Some(parent) = self.graph.commit_at(Position(node)).iter_parents().next() else {
+                return Ok(None);
+            };
+            let Position(pos) = parent.map_err(|_| Unusable)?;
+            if pos >= self.graph_len {
+                return Err(Unusable);
+            }
+            Ok(Some(pos))
+        } else {
+            let extra = self
+                .extra
+                .get((node - self.graph_len) as usize)
+                .ok_or(Unusable)?;
+            Ok(extra.parents.first().copied())
+        }
+    }
+
     /// Fills `parents` with the parent node indices of `node`, first parent first.
     pub(crate) fn parents(&self, node: u32, parents: &mut Vec<u32>) -> Result<(), Unusable> {
         parents.clear();

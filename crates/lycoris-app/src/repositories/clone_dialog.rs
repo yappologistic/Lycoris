@@ -3,10 +3,10 @@
 //!
 //! The GitHub tab lists the signed-in account's repositories, cached ones first while the
 //! fresh list streams in, filtered as you type. The URL tab takes an HTTPS or SSH URL, a local
-//! path, or `owner/name`. "Local path" starts as the clone folder plus the repository's
-//! name and follows the selection until the user edits it. "Branch" checks out another
-//! branch than the remote's default (left empty, the default), and "Include submodules"
-//! (on by default) clones and checks out the submodules too.
+//! path, or `owner/name`. "Local path" starts as the clone folder (or the one "Browse…"
+//! chooses) plus the repository's name and follows the selection until the user edits it.
+//! "Branch" checks out another branch than the remote's default (left empty, the default), and
+//! "Include submodules" (on by default) clones and checks out the submodules too.
 //!
 //! Clone shows the progress in place; "Run in background" closes the dialog and the status
 //! bar carries on (the clone belongs to [`Clones`], not to this view). Failures come back
@@ -42,6 +42,8 @@
 //! background executor, as does the clone itself ([`Clones`]).
 
 use chrono::Utc;
+use std::path::PathBuf;
+
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -151,6 +153,8 @@ pub struct CloneDialog {
     selected: Option<RepoSummary>,
     /// The user typed a path: stop filling it from the selection.
     path_edited: bool,
+    /// The folder "Browse…" chose to clone into, instead of the clone folder.
+    parent: Option<PathBuf>,
     /// Why the destination can't be used, shown on the path field.
     path_error: Option<SharedString>,
     browse: Option<Task<()>>,
@@ -262,6 +266,7 @@ impl CloneDialog {
             list,
             selected: None,
             path_edited: running.is_some(),
+            parent: None,
             path_error: None,
             browse: None,
             fork: ForkStep::Form,
@@ -650,13 +655,16 @@ impl CloneDialog {
         self.path.update(cx, |path, cx| path.set_error(error, cx));
     }
 
-    /// The folder the selection suggests: the clone folder plus the repository's name. Left
-    /// alone once the user typed a path.
+    /// The folder the selection suggests: the clone folder, or the one "Browse…" chose, plus
+    /// the repository's name. Left alone once the user typed a path.
     fn suggest_path(&mut self, cx: &mut Context<'_, Self>) {
         if self.path_edited {
             return;
         }
-        let folder = folders::clone_folder(cx);
+        let folder = self
+            .parent
+            .clone()
+            .unwrap_or_else(|| folders::clone_folder(cx));
         let name = match self.source {
             Source::GitHub => self
                 .selected
@@ -762,12 +770,18 @@ impl CloneDialog {
                 return;
             };
             let _ = this.update(cx, |dialog, cx| {
-                let name = dialog
-                    .request(cx)
-                    .and_then(|request| request.dest.file_name().map(ToOwned::to_owned));
-                let dest = name.map_or_else(|| parent.clone(), |name| parent.join(name));
-                dialog.path_edited = true;
-                dialog.set_path_text(&dest, cx);
+                // A folder name typed by hand is kept, also before there is a URL.
+                let typed = dialog.path.read(cx).text().trim().to_owned();
+                let typed = (dialog.path_edited && !typed.is_empty())
+                    .then(|| folders::destination(&typed, cx))
+                    .and_then(|dest| dest.file_name().map(ToOwned::to_owned));
+                if let Some(name) = typed {
+                    dialog.set_path_text(&parent.join(name), cx);
+                } else {
+                    dialog.parent = Some(parent);
+                    dialog.path_edited = false;
+                    dialog.suggest_path(cx);
+                }
                 dialog.set_path_error(None, cx);
                 cx.notify();
             });

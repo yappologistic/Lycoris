@@ -31,6 +31,7 @@
 //!
 //! Immutable after [`BloomChain::open`]; `Send + Sync`.
 
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use bstr::ByteSlice as _;
@@ -256,42 +257,60 @@ fn probe_layer(bloom: &LayerBloom, index: usize, key: &BloomKey) -> bool {
 /// The first and last commit ids of a layer (`OIDL`), to check it lines up with the graph.
 type LayerEnds = Option<(Vec<u8>, Vec<u8>)>;
 
+/// Reads `len` bytes from `file` at `offset`.
+fn read_exact_at(file: &mut std::fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut buf = vec![0_u8; len];
+    file.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
 /// Parses one commit-graph file's `OIDF` commit count, the first and last ids of its `OIDL`
-/// (none for an empty layer) and its optional `BIDX`/`BDAT` chunks.
+/// (none for an empty layer) and its optional `BIDX`/`BDAT` chunks, reading only the TOC and
+/// those chunks from disk (never `OIDL`/`CDAT`/`GDA2`).
 fn parse_layer(path: &Path) -> Option<(Layer, LayerEnds)> {
-    let data = std::fs::read(path).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let file_len = usize::try_from(file.metadata().ok()?.len()).ok()?;
     // Header: 4-byte magic ("CGPH"), 1-byte version (1), 1-byte hash version,
     // 1-byte num_chunks, 1-byte base_graph_count.
-    if data.len() < 8 || data.get(0..4)? != b"CGPH" || *data.get(4)? != 1 {
+    if file_len < 8 {
         return None;
     }
-    let num_chunks = usize::from(*data.get(6)?);
+    let mut header = [0_u8; 8];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..4] != b"CGPH" || header[4] != 1 {
+        return None;
+    }
+    let num_chunks = usize::from(header[6]);
     // Chunk TOC has (num_chunks + 1) entries of 12 bytes each (including terminating sentinel).
-    let toc_end = 8_usize.checked_add(num_chunks.checked_add(1)?.checked_mul(12)?)?;
-    if toc_end > data.len() {
+    let toc_len = num_chunks.checked_add(1)?.checked_mul(12)?;
+    let toc_end = 8_usize.checked_add(toc_len)?;
+    if toc_end > file_len {
         return None;
     }
-    let hash_len = match *data.get(5)? {
+    let hash_len = match header[5] {
         1 => 20_usize,
         2 => 32,
         _ => return None,
     };
+    let mut toc = vec![0_u8; toc_len];
+    file.read_exact(&mut toc).ok()?;
     let mut oidf_range = None;
     let mut oidl_range = None;
     let mut bidx_range = None;
     let mut bdat_range = None;
     for i in 0..num_chunks {
-        let off = 8 + i * 12;
-        let id = data.get(off..off + 4)?;
+        let off = i * 12;
+        let id = toc.get(off..off + 4)?;
         let start = usize::try_from(u64::from_be_bytes(
-            data.get(off + 4..off + 12)?.try_into().ok()?,
+            toc.get(off + 4..off + 12)?.try_into().ok()?,
         ))
         .ok()?;
         let end = usize::try_from(u64::from_be_bytes(
-            data.get(off + 16..off + 24)?.try_into().ok()?,
+            toc.get(off + 16..off + 24)?.try_into().ok()?,
         ))
         .ok()?;
-        if start > end || end > data.len() {
+        if start > end || end > file_len {
             return None;
         }
         match id {
@@ -302,51 +321,69 @@ fn parse_layer(path: &Path) -> Option<(Layer, LayerEnds)> {
             _ => {}
         }
     }
-    let oidf = data.get(oidf_range?)?;
-    if oidf.len() < 256 * 4 {
+    let oidf = oidf_range?;
+    if oidf.end.checked_sub(oidf.start)? < 256 * 4 {
         return None;
     }
-    let num_commits = u32::from_be_bytes(oidf.get(255 * 4..256 * 4)?.try_into().ok()?);
-    let oidl = data.get(oidl_range?)?;
-    if oidl.len() != usize::try_from(num_commits).ok()?.checked_mul(hash_len)? {
-        return None;
-    }
-    let ends = (num_commits > 0).then(|| {
-        let first = oidl.get(..hash_len).unwrap_or_default().to_vec();
-        let last = oidl
-            .get(oidl.len().saturating_sub(hash_len)..)
-            .unwrap_or_default()
-            .to_vec();
-        (first, last)
-    });
+    let count_off = u64::try_from(oidf.start.checked_add(255 * 4)?).ok()?;
+    file.seek(SeekFrom::Start(count_off)).ok()?;
+    let mut count_bytes = [0_u8; 4];
+    file.read_exact(&mut count_bytes).ok()?;
+    let num_commits = u32::from_be_bytes(count_bytes);
 
-    let bloom = parse_bloom_chunks(&data, num_commits, bidx_range, bdat_range);
+    let oidl = oidl_range?;
+    let expected_oidl = usize::try_from(num_commits).ok()?.checked_mul(hash_len)?;
+    if oidl.end.checked_sub(oidl.start)? != expected_oidl {
+        return None;
+    }
+    let ends = if num_commits > 0 {
+        let first = read_exact_at(&mut file, u64::try_from(oidl.start).ok()?, hash_len)?;
+        let last = if num_commits == 1 {
+            first.clone()
+        } else {
+            let last_off = u64::try_from(oidl.end.checked_sub(hash_len)?).ok()?;
+            read_exact_at(&mut file, last_off, hash_len)?
+        };
+        Some((first, last))
+    } else {
+        None
+    };
+
+    let bloom = parse_bloom_chunks(&mut file, num_commits, bidx_range, bdat_range);
     Some((Layer { num_commits, bloom }, ends))
 }
 
 fn parse_bloom_chunks(
-    data: &[u8],
+    file: &mut std::fs::File,
     num_commits: u32,
     bidx_range: Option<std::ops::Range<usize>>,
     bdat_range: Option<std::ops::Range<usize>>,
 ) -> Option<LayerBloom> {
-    let bidx_raw = data.get(bidx_range?)?;
-    let bdat_raw = data.get(bdat_range?)?;
+    let bidx_range = bidx_range?;
+    let bdat_range = bdat_range?;
     let expected_bidx = usize::try_from(num_commits).ok()?.checked_mul(4)?;
-    if bidx_raw.len() != expected_bidx || bdat_raw.len() < 12 {
+    let bdat_len = bdat_range.end.checked_sub(bdat_range.start)?;
+    if bidx_range.end.checked_sub(bidx_range.start)? != expected_bidx || bdat_len < 12 {
         return None;
     }
-    let hash_version = u32::from_be_bytes(bdat_raw.get(0..4)?.try_into().ok()?);
-    let num_hashes = u32::from_be_bytes(bdat_raw.get(4..8)?.try_into().ok()?);
+    let bdat_off = u64::try_from(bdat_range.start).ok()?;
+    file.seek(SeekFrom::Start(bdat_off)).ok()?;
+    let mut bdat_hdr = [0_u8; 12];
+    file.read_exact(&mut bdat_hdr).ok()?;
+    let hash_version = u32::from_be_bytes([bdat_hdr[0], bdat_hdr[1], bdat_hdr[2], bdat_hdr[3]]);
+    let num_hashes = u32::from_be_bytes([bdat_hdr[4], bdat_hdr[5], bdat_hdr[6], bdat_hdr[7]]);
     if !matches!(hash_version, 1 | 2) || num_hashes == 0 {
         return None;
     }
+    let mut bdat = vec![0_u8; bdat_len - 12];
+    file.read_exact(&mut bdat).ok()?;
+
+    let bidx_raw = read_exact_at(file, u64::try_from(bidx_range.start).ok()?, expected_bidx)?;
     let (chunks, rem) = bidx_raw.as_chunks::<4>();
     if !rem.is_empty() {
         return None;
     }
     let bidx: Vec<u32> = chunks.iter().map(|c| u32::from_be_bytes(*c)).collect();
-    let bdat = bdat_raw.get(12..)?.to_vec();
     Some(LayerBloom {
         hash_version,
         num_hashes,

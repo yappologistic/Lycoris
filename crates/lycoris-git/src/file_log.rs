@@ -41,7 +41,7 @@
 //! [`GitError::Cancelled`]; commits already handed to the sink stay valid.
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::ops::RangeInclusive;
 use std::os::unix::ffi::OsStrExt as _;
@@ -1199,28 +1199,55 @@ struct FollowTarget<'a> {
 
 /// One rename source of git's `--find-copies-harder`: a regular file of the parent.
 struct Source {
-    path: BString,
+    /// Byte range inside [`SourceList::paths`].
+    path: std::ops::Range<usize>,
     oid: gix::ObjectId,
     /// Gone from (or a directory in) the commit: git's "deleted" source, the only kind a
     /// rename (rather than a copy) can come from.
     deleted: bool,
 }
 
-/// Owned decoded entry from one tree object, so recursive walks don't hold ODB buffers open.
+/// All regular files of a parent tree in git's tree order, with paths stored contiguously in
+/// one byte arena to avoid tens of thousands of per-file heap allocations.
+#[derive(Default)]
+struct SourceList {
+    paths: Vec<u8>,
+    sources: Vec<Source>,
+    files: usize,
+}
+
+impl SourceList {
+    fn path_of(&self, source: &Source) -> &[u8] {
+        self.paths.get(source.path.clone()).unwrap_or_default()
+    }
+
+    fn push_file(&mut self, path: &[u8], oid: gix::ObjectId, deleted: bool) {
+        let start = self.paths.len();
+        self.paths.extend_from_slice(path);
+        let end = self.paths.len();
+        self.sources.push(Source {
+            path: start..end,
+            oid,
+            deleted,
+        });
+    }
+}
+
+/// Owned decoded entry from one tree object, used only when diffing two differing trees.
 struct OwnedEntry {
     name: Vec<u8>,
     kind: gix::objs::tree::EntryKind,
     oid: gix::ObjectId,
 }
 
-/// The entries of tree `id`, in tree order; `Err` when it cannot be read.
-fn read_tree(
+/// The entries of tree `id`, in tree order, reusing `buf`; `Err` when it cannot be read.
+fn read_tree_into(
     odb: &gix::OdbHandle,
     object_hash: gix::hash::Kind,
     id: gix::ObjectId,
+    buf: &mut Vec<u8>,
 ) -> Result<Vec<OwnedEntry>, ()> {
-    let mut buf = Vec::new();
-    let data = odb.try_find(&id, &mut buf).map_err(|_| ())?.ok_or(())?;
+    let data = odb.try_find(&id, buf).map_err(|_| ())?.ok_or(())?;
     if data.kind != gix::object::Kind::Tree {
         return Err(());
     }
@@ -1236,42 +1263,77 @@ fn read_tree(
     Ok(entries)
 }
 
-/// Adds every file under tree `id` (at `prefix`) to `out`.
-fn all_files(
+/// Every regular file under tree `id` (at `prefix`) in tree order, each marked `deleted` or not
+/// as given, with one buffer per recursion depth (`bufs`).
+fn collect_all_sources(
     odb: &gix::OdbHandle,
     object_hash: gix::hash::Kind,
     id: gix::ObjectId,
+    deleted: bool,
     prefix: &mut Vec<u8>,
-    out: &mut HashSet<BString>,
+    bufs: &mut Vec<Vec<u8>>,
+    depth: usize,
+    out: &mut SourceList,
 ) -> Result<(), ()> {
-    for entry in read_tree(odb, object_hash, id)? {
-        let saved = prefix.len();
-        push_segment(prefix, &entry.name);
-        if entry.kind == gix::objs::tree::EntryKind::Tree {
-            all_files(odb, object_hash, entry.oid, prefix, out)?;
-        } else {
-            out.insert(BString::from(prefix.as_slice()));
-        }
-        prefix.truncate(saved);
+    if bufs.len() <= depth {
+        bufs.resize_with(depth + 1, Vec::new);
     }
-    Ok(())
+    let mut buf = std::mem::take(bufs.get_mut(depth).ok_or(())?);
+    let result = (|| -> Result<(), ()> {
+        let data = odb.try_find(&id, &mut buf).map_err(|_| ())?.ok_or(())?;
+        if data.kind != gix::object::Kind::Tree {
+            return Err(());
+        }
+        for entry in gix::objs::TreeRefIter::from_bytes(data.data, object_hash) {
+            let entry = entry.map_err(|_| ())?;
+            let saved = prefix.len();
+            push_segment(prefix, entry.filename.as_bytes());
+            let kind = entry.mode.kind();
+            if kind == gix::objs::tree::EntryKind::Tree {
+                let child = entry.oid.to_owned();
+                collect_all_sources(
+                    odb,
+                    object_hash,
+                    child,
+                    deleted,
+                    prefix,
+                    bufs,
+                    depth + 1,
+                    out,
+                )?;
+            } else {
+                out.files += 1;
+                if is_regular(kind) {
+                    out.push_file(prefix, entry.oid.to_owned(), deleted);
+                }
+            }
+            prefix.truncate(saved);
+        }
+        Ok(())
+    })();
+    if let Some(slot) = bufs.get_mut(depth) {
+        *slot = buf;
+    }
+    result
 }
 
-/// The files of `old` (at `prefix`) that git's tree diff to `new` lists as deleted: gone,
-/// or replaced by a directory. Identical subtrees are skipped unread.
-fn deleted_files(
+/// Every regular file of `old` (at `prefix`) in tree order, marking those git lists as deleted
+/// in the diff to `new`: gone, or replaced by a directory.
+fn collect_sources_diff(
     odb: &gix::OdbHandle,
     object_hash: gix::hash::Kind,
     old: gix::ObjectId,
     new: gix::ObjectId,
     prefix: &mut Vec<u8>,
-    out: &mut HashSet<BString>,
+    bufs: &mut Vec<Vec<u8>>,
+    scratch: &mut Vec<u8>,
+    out: &mut SourceList,
 ) -> Result<(), ()> {
     if old == new {
-        return Ok(());
+        return collect_all_sources(odb, object_hash, old, false, prefix, bufs, 0, out);
     }
-    let a_entries = read_tree(odb, object_hash, old)?;
-    let b_entries = read_tree(odb, object_hash, new)?;
+    let a_entries = read_tree_into(odb, object_hash, old, scratch)?;
+    let b_entries = read_tree_into(odb, object_hash, new, scratch)?;
     let is_tree = |entry: &OwnedEntry| entry.kind == gix::objs::tree::EntryKind::Tree;
     let mut b_iter = b_entries.iter().peekable();
     for a in &a_entries {
@@ -1289,44 +1351,24 @@ fn deleted_files(
             .filter(|b| cmp_tree_name(&a.name, is_tree(a), &b.name, is_tree(b)).is_eq());
         match same_name {
             // Both directories (a name is equal only when both are or both are not).
-            Some(b) if is_tree(a) => deleted_files(odb, object_hash, a.oid, b.oid, prefix, out)?,
-            // A file in both (maybe of another type): modified or unmodified, not deleted.
-            Some(_) => {}
-            None if is_tree(a) => all_files(odb, object_hash, a.oid, prefix, out)?,
-            None => {
-                out.insert(BString::from(prefix.as_slice()));
+            Some(b) if is_tree(a) => {
+                collect_sources_diff(odb, object_hash, a.oid, b.oid, prefix, bufs, scratch, out)?;
             }
-        }
-        prefix.truncate(saved);
-    }
-    Ok(())
-}
-
-/// Every regular file of tree `id` (at `prefix`) in git's order (byte order of the full
-/// paths, which is tree order), marking those in `deleted`; counts all files in `files`.
-fn collect_sources(
-    odb: &gix::OdbHandle,
-    object_hash: gix::hash::Kind,
-    id: gix::ObjectId,
-    deleted: &HashSet<BString>,
-    prefix: &mut Vec<u8>,
-    sources: &mut Vec<Source>,
-    files: &mut usize,
-) -> Result<(), ()> {
-    for entry in read_tree(odb, object_hash, id)? {
-        let saved = prefix.len();
-        push_segment(prefix, &entry.name);
-        if entry.kind == gix::objs::tree::EntryKind::Tree {
-            collect_sources(odb, object_hash, entry.oid, deleted, prefix, sources, files)?;
-        } else {
-            *files += 1;
-            if is_regular(entry.kind) {
-                let path = BString::from(prefix.as_slice());
-                sources.push(Source {
-                    deleted: deleted.contains(&path),
-                    path,
-                    oid: entry.oid,
-                });
+            // A file in both (maybe of another type): modified or unmodified, not deleted.
+            Some(_) => {
+                out.files += 1;
+                if is_regular(a.kind) {
+                    out.push_file(prefix, a.oid, false);
+                }
+            }
+            None if is_tree(a) => {
+                collect_all_sources(odb, object_hash, a.oid, true, prefix, bufs, 0, out)?;
+            }
+            None => {
+                out.files += 1;
+                if is_regular(a.kind) {
+                    out.push_file(prefix, a.oid, true);
+                }
             }
         }
         prefix.truncate(saved);
@@ -1419,34 +1461,23 @@ fn follow_in_process(
     if dst_size == 0 {
         return Ok(Follow::AskGit);
     }
-    let mut deleted = HashSet::new();
-    if deleted_files(
+    let mut list = SourceList::default();
+    if collect_sources_diff(
         odb,
         object_hash,
         target.p0_tree,
         target.cur_tree,
         &mut Vec::new(),
-        &mut deleted,
-    )
-    .is_err()
-    {
-        return Ok(Follow::AskGit);
-    }
-    let mut sources = Vec::new();
-    let mut files = 0_usize;
-    if collect_sources(
-        odb,
-        object_hash,
-        target.p0_tree,
-        &deleted,
         &mut Vec::new(),
-        &mut sources,
-        &mut files,
+        &mut Vec::new(),
+        &mut list,
     )
     .is_err()
     {
         return Ok(Follow::AskGit);
     }
+    let sources = &list.sources;
+    let files = list.files;
     if interrupt.is_interrupted() {
         return Err(GitError::Cancelled {
             what: "file history".to_owned(),
@@ -1461,7 +1492,8 @@ fn follow_in_process(
         .filter(|source| source.oid == target.oid)
         .take(IDENTICAL_ALTERNATIVES)
     {
-        let score = u8::from(source.deleted) + u8::from(basename(&source.path) == target_name);
+        let score =
+            u8::from(source.deleted) + u8::from(basename(list.path_of(source)) == target_name);
         if best.is_none_or(|(_, best_score)| score > best_score) {
             best = Some((source, score));
             if score == 2 {
@@ -1475,22 +1507,19 @@ fn follow_in_process(
         } else {
             FileStatus::Copied
         };
-        return Ok(Follow::Decided(Some((source.path.clone(), status))));
+        return Ok(Follow::Decided(Some((
+            BString::from(list.path_of(source)),
+            status,
+        ))));
     }
 
     // 2. Similar files.
     if settings.rename_limit_set || files > DEFAULT_RENAME_SOURCES {
         return Ok(Follow::AskGit);
     }
-    let mut sized = Vec::new();
-    for (index, source) in sources.iter().enumerate() {
-        let Some(size) = blob_size(odb, source.oid) else {
-            return Ok(Follow::AskGit);
-        };
-        if size_can_reach_50pct(size, dst_size) {
-            sized.push((index, size));
-        }
-    }
+    let Some(sized) = collect_sized_sources(odb, sources, dst_size, interrupt)? else {
+        return Ok(Follow::AskGit);
+    };
     let mut dst_buf = Vec::new();
     let Ok(Some(dst_data)) = odb.try_find(&target.oid, &mut dst_buf) else {
         return Ok(Follow::AskGit);
@@ -1504,20 +1533,26 @@ fn follow_in_process(
         if scored.len() + indices.len() > MAX_IN_PROCESS_CANDIDATES {
             return Ok(false);
         }
-        let oids: Vec<gix::ObjectId> = indices
+        let mut oids: Vec<gix::ObjectId> = indices
             .iter()
             .filter_map(|&index| sources.get(index).map(|source| source.oid))
             .collect();
+        // A blob at several paths (vendored copies) is scored once.
+        oids.sort_unstable();
+        oids.dedup();
         let Some(scores) = score_blob_oids(odb, &table, &oids, interrupt)? else {
             return Ok(false);
         };
-        for (&index, (score, high)) in indices.iter().zip(scores) {
-            if let Some(source) = sources.get(index) {
+        let scores: HashMap<gix::ObjectId, (u32, u32)> = oids.into_iter().zip(scores).collect();
+        for index in indices {
+            if let Some(source) = sources.get(index)
+                && let Some(&(score, high)) = scores.get(&source.oid)
+            {
                 scored.push(Scored {
                     index,
                     score,
                     high,
-                    same_name: basename(&source.path) == target_name,
+                    same_name: basename(list.path_of(source)) == target_name,
                     deleted: source.deleted,
                 });
             }
@@ -1572,7 +1607,7 @@ fn follow_in_process(
     };
     let source_of = |winner: &Scored, status| {
         sources.get(winner.index).map_or(Follow::AskGit, |source| {
-            Follow::Decided(Some((source.path.clone(), status)))
+            Follow::Decided(Some((BString::from(list.path_of(source)), status)))
         })
     };
     // First pass: the best deleted source, if it reached 50 % and stayed in the best four.
@@ -1626,6 +1661,71 @@ impl Scored {
     }
 }
 
+/// Sources by index with their blob sizes; `None` when a blob cannot be read.
+type SizedBatch = Result<Option<Vec<(usize, u64)>>, GitError>;
+
+/// Finds `(source_index, blob_size)` for every source within the 50 % size bound of
+/// `dst_size`, reading headers in parallel across threads on large trees; `None` when a source
+/// blob cannot be read.
+fn collect_sized_sources(
+    odb: &gix::OdbHandle,
+    sources: &[Source],
+    dst_size: u64,
+    interrupt: &Interrupt,
+) -> SizedBatch {
+    let scan_slice = |local_odb: &gix::OdbHandle, base: usize, slice: &[Source]| -> SizedBatch {
+        let mut out = Vec::new();
+        for (offset, source) in slice.iter().enumerate() {
+            if offset.is_multiple_of(1_024) && interrupt.is_interrupted() {
+                return Err(GitError::Cancelled {
+                    what: "file history".to_owned(),
+                });
+            }
+            let Some(size) = blob_size(local_odb, source.oid) else {
+                return Ok(None);
+            };
+            if size_can_reach_50pct(size, dst_size) {
+                out.push((base + offset, size));
+            }
+        }
+        Ok(Some(out))
+    };
+    let workers = if sources.len() >= 1_024 {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .clamp(1, 8)
+    } else {
+        1
+    };
+    if workers == 1 {
+        return scan_slice(odb, 0, sources);
+    }
+    let chunk_size = sources.len().div_ceil(workers);
+    let results: Vec<SizedBatch> = std::thread::scope(|scope| {
+        let handles: Vec<_> = sources
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(chunk_idx, chunk)| {
+                let local_odb = odb.clone();
+                let base = chunk_idx * chunk_size;
+                scope.spawn(move || scan_slice(&local_odb, base, chunk))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or(Ok(None)))
+            .collect()
+    });
+    let mut sized = Vec::new();
+    for part in results {
+        let Some(entries) = part? else {
+            return Ok(None);
+        };
+        sized.extend(entries);
+    }
+    Ok(Some(sized))
+}
+
 /// The size of blob `oid`, or `None` when it is missing or not a blob.
 fn blob_size(odb: &gix::OdbHandle, oid: gix::ObjectId) -> Option<u64> {
     odb.try_header(&oid)
@@ -1638,7 +1738,7 @@ fn blob_size(odb: &gix::OdbHandle, oid: gix::ObjectId) -> Option<u64> {
 /// Whether `data` holds a `\r\n`, which git's `diffcore-delta` skips the `\r` of in text
 /// (attributes decide what is text), so the score depends on them.
 fn has_crlf(data: &[u8]) -> bool {
-    data.windows(2).any(|pair| pair == b"\r\n")
+    data.find(b"\r\n").is_some()
 }
 
 /// Dense hash-count table matching git's `diffcore-delta.c::hash_chars` for one destination
@@ -1747,7 +1847,7 @@ fn score_blob_oids(
     let workers = if oids.len() >= 2 && dst.size >= 32_768 {
         std::thread::available_parallelism()
             .map_or(1, std::num::NonZeroUsize::get)
-            .clamp(1, 4)
+            .clamp(1, 8)
             .min(oids.len())
     } else {
         1

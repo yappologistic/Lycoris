@@ -61,7 +61,18 @@ pub(crate) fn init(cx: &mut App) {
     register_commands(cx);
     notices::register(
         HandlerKind::Custom(rejection::PULL_ACTION.into()),
-        |_, _, _, cx| with_controller(cx, |c, cx| c.pull(PullMode::Configured, cx)),
+        // A toast stays up when another repository is opened. It pulls the one it is about, on
+        // screen: the pull may ask how to go on, or stop on conflicts.
+        |notice, _, _, cx| {
+            if let Some(repo) = notice.scope {
+                let workspace = crate::AppState::global(cx).workspace.clone();
+                if workspace.read(cx).repository(repo, cx).is_none() {
+                    return;
+                }
+                workspace.update(cx, |workspace, cx| workspace.activate(repo, cx));
+            }
+            with_controller(cx, |c, cx| c.pull(PullMode::Configured, cx));
+        },
         cx,
     );
     notices::register(
@@ -152,7 +163,7 @@ fn open_force_push(start: Start, cx: &mut App) {
     };
     in_main_window(cx, move |window, cx| {
         Shell::open_dialog(window, cx, |window, cx| {
-            ForcePushDialog::new(plan, start, &model, controller, window, cx)
+            ForcePushDialog::new(plan, start, model, controller, window, cx)
         });
     });
 }

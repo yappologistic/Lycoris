@@ -147,6 +147,8 @@ enum Check {
 /// The confirmation dialog.
 pub struct ForcePushDialog {
     plan: Plan,
+    /// The repository the plan is about, which need not stay the active one.
+    model: Entity<RepositoryModel>,
     controller: Entity<SyncController>,
     focus: FocusHandle,
     /// The replaced commits' subjects, once read; `None` while reading or when they cannot be
@@ -177,7 +179,7 @@ impl ForcePushDialog {
     pub(crate) fn new(
         plan: Plan,
         start: Start,
-        model: &Entity<RepositoryModel>,
+        model: Entity<RepositoryModel>,
         controller: Entity<SyncController>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -235,6 +237,7 @@ impl ForcePushDialog {
         ForcePushDialog {
             replaced: plan.replaced,
             plan,
+            model,
             controller,
             focus,
             subjects: None,
@@ -279,7 +282,15 @@ impl ForcePushDialog {
             Vec::new()
         };
         self.controller.update(cx, |controller, cx| {
-            controller.force_push(&branch, &remote, &destination, lease, &replacing, cx);
+            controller.force_push(
+                &self.model,
+                &branch,
+                &remote,
+                &destination,
+                lease,
+                &replacing,
+                cx,
+            );
         });
     }
 
@@ -287,7 +298,7 @@ impl ForcePushDialog {
     fn pull(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         close_dialog(window, cx);
         self.controller.update(cx, |controller, cx| {
-            controller.pull(PullMode::Configured, cx);
+            controller.pull_repository(&self.model, PullMode::Configured, cx);
         });
     }
 

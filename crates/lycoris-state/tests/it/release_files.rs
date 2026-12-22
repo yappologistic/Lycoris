@@ -1024,3 +1024,78 @@ fn a_release_file_that_is_gone_says_so_and_leaves_nothing(cx: &mut TestAppContex
     assert_eq!(fixture.saved_files(), []);
     fixture.assert_finished();
 }
+
+/// A file that changed before its first attempt, was re-read on retry, and then lost its
+/// upload answer must settle as already uploaded on the next retry instead of being rejected
+/// as someone else's file of the same name.
+#[gpui::test]
+fn a_retried_file_that_changed_and_lost_its_answer_settles_on_next_retry(cx: &mut TestAppContext) {
+    let updated_bytes = "updated-bytes";
+    let arrived = json!({
+        "id": 1,
+        "name": "a.zip",
+        "size": updated_bytes.len(),
+        "state": "uploaded",
+    });
+    let fixture = Fixture::new(
+        vec![
+            created(),
+            // Retry 1: settle sees nothing, then upload loses its answer (504).
+            listed(vec![]),
+            exchange("POST", &format!("{UPLOADS}?name=a.zip"), 504, json!({})),
+            // Retry 2: settle finds the updated file whole, then check_and_publish verifies & publishes.
+            listed(vec![arrived.clone()]),
+            listed(vec![arrived]),
+            publish(),
+        ],
+        cx,
+    );
+    let files = fixture.files(&["a.zip"]);
+    std::fs::write(fixture.folder.path().join("a.zip"), updated_bytes).unwrap();
+    let new = NewReleaseJob {
+        repo: repo(),
+        account: account(),
+        sync_key: None,
+        tag: "v1.0".to_owned(),
+        release: None,
+        save: SaveWrite {
+            label: "Create release v1.0".to_owned(),
+            request: form().create(&reference()),
+        },
+        remove: Vec::new(),
+        files,
+        publish: true,
+    };
+    let job = fixture
+        .uploads
+        .update(cx, |uploads, cx| uploads.start(new, cx));
+    settle(cx);
+    assert!(
+        matches!(&fixture.states(job, cx)[..], [ReleaseFileState::Failed(why)]
+            if why.contains("changed after it was added")),
+        "{:?}",
+        fixture.states(job, cx)
+    );
+
+    let file = fixture.file_id(job, 0, cx);
+    // Retry 1: sends the updated file, loses the answer (504).
+    fixture
+        .uploads
+        .update(cx, |uploads, cx| uploads.retry_file(job, file, cx));
+    settle(cx);
+    assert!(!fixture.published());
+
+    // Retry 2: the updated file is already whole on GitHub and must settle, then publish.
+    fixture
+        .uploads
+        .update(cx, |uploads, cx| uploads.retry_file(job, file, cx));
+    settle(cx);
+    assert!(
+        fixture.published(),
+        "expected settle + publish; states={:?}",
+        fixture
+            .uploads
+            .read_with(cx, |u, _| u.job(job).map(|j| j.files().to_vec()))
+    );
+    fixture.assert_finished();
+}

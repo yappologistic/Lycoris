@@ -403,7 +403,21 @@ impl SyncController {
 
     /// Pulls the current branch of the active repository with `mode`.
     pub(crate) fn pull(&mut self, mode: PullMode, cx: &mut Context<'_, Self>) {
-        let Some(target) = self.target(cx) else {
+        if let Some(model) = self.active_model(cx) {
+            self.pull_repository(&model, mode, cx);
+        }
+    }
+
+    /// Pulls the current branch of `model` with `mode`. `model` need not be the active
+    /// repository: a pull that follows other work ("Stash and retry", checking out a pull
+    /// request) stays in its repository when the user switched away meanwhile.
+    pub(crate) fn pull_repository(
+        &mut self,
+        model: &Entity<RepositoryModel>,
+        mode: PullMode,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(target) = target_of(model.clone(), cx) else {
             return;
         };
         let Some((branch, _)) = tracked_branch(&target.snapshot) else {
@@ -512,9 +526,12 @@ impl SyncController {
                 };
                 let model = model.clone();
                 // "Stash and retry" pulls again the same way once the changes are stashed.
+                let pulled = model.clone();
                 let rerun: crate::operations::Rerun = std::rc::Rc::new(move |_, cx| {
                     if let Some(controller) = SyncController::global(cx) {
-                        controller.update(cx, |controller, cx| controller.pull(mode, cx));
+                        controller.update(cx, |controller, cx| {
+                            controller.pull_repository(&pulled, mode, cx);
+                        });
                     }
                 });
                 in_main_window(cx, move |window, cx| {
@@ -799,16 +816,18 @@ impl SyncController {
         self.run_push(target, SyncOp::Publish, &branch, request, None, cx);
     }
 
-    /// Force-pushes `branch` to the branch `destination` on `remote`, but only while that
-    /// branch is still at `lease` (what the confirmation dialog showed). Only the dialog
-    /// calls it, with the branches it named: the confirmation was about them, so neither a
-    /// checkout nor a change of the push configuration in between redirects the push.
+    /// Force-pushes `branch` of `model` to the branch `destination` on `remote`, but only while
+    /// that branch is still at `lease` (what the confirmation dialog showed). Only the dialog
+    /// calls it, with the repository and the branches it named: the confirmation was about them,
+    /// so neither opening another repository, a checkout nor a change of the push configuration
+    /// in between redirects the push.
     ///
     /// `replacing` are the never-integrated commits the user confirmed replacing by name;
     /// empty, the engine refuses to replace any. After a push that replaced some, a toast
     /// lists their ids: Undo cannot restore a remote, the ids can.
     pub(crate) fn force_push(
         &mut self,
+        model: &Entity<RepositoryModel>,
         branch: &str,
         remote: &str,
         destination: &str,
@@ -816,7 +835,7 @@ impl SyncController {
         replacing: &[UnintegratedCommit],
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(target) = self.target(cx) else {
+        let Some(target) = target_of(model.clone(), cx) else {
             return;
         };
         let request = PushRequest {

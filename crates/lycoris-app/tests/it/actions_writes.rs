@@ -922,3 +922,97 @@ fn an_inbox_run_of_a_repository_never_added_opens_here_and_names_it(cx: &mut Tes
         "a hidden run is not asked for"
     );
 }
+
+/// Run controls act on the run as it stands now, whichever attempt is shown: while an
+/// earlier attempt is on screen and the latest one runs, "Cancel run" cancels it, and nothing
+/// offers to re-run what is running.
+#[gpui::test]
+fn run_controls_judge_the_latest_attempt_while_an_earlier_one_is_shown(cx: &mut TestAppContext) {
+    let mut second = run(32, 5, "in_progress", None);
+    second["run_attempt"] = json!(2);
+    let run_url = format!("{API}/actions/runs/32");
+    let running = || {
+        let mut exchanges = running_run("in_progress", None);
+        exchanges[0] = get(&run_url, second.clone());
+        exchanges
+    };
+    let mut exchanges = vec![
+        runs_on_main(std::slice::from_ref(&second)),
+        workflows(),
+        repository_access(true),
+    ];
+    exchanges.extend(running());
+    exchanges.push(step_log());
+    let attempt = format!("{run_url}/attempts/1");
+    exchanges.push(get(&attempt, run(32, 5, "completed", Some("failure"))));
+    exchanges.push(get(
+        &format!("{attempt}/jobs?per_page=100"),
+        json!({ "total_count": 1, "jobs": [
+            job(39, 32, "test", "completed", Some("failure"), &[
+                step(1, "Set up job", "completed", Some("failure")),
+            ]),
+        ] }),
+    ));
+    exchanges.push(text_exchange(
+        &format!("{API}/actions/jobs/39/logs"),
+        "2026-12-03T14:20:10.0000000Z Current runner version: '2.330.0'\n",
+    ));
+    exchanges.push(posted("actions/runs/32/cancel", 202));
+    // The confirmed cancel refreshes the list and the run.
+    exchanges.push(runs_on_main(std::slice::from_ref(&second)));
+    exchanges.extend(running());
+    let (app, transport, cx) = signed_in(exchanges, cx);
+    press("ctrl-5", cx);
+    let detail = detail(&app, cx);
+    detail.update(cx, |detail, cx| detail.show_attempt(1, cx));
+    cx.run_until_parked();
+    assert_eq!(shown_run(&app, cx), Some((32, Some(RunState::Failure))));
+
+    cx.dispatch_action(lycoris_app::actions_screen::RerunFailed);
+    redraw(cx);
+    assert!(
+        dialog::<RerunDialog>(&app, cx).is_none(),
+        "the run is running"
+    );
+    cx.dispatch_action(lycoris_app::actions_screen::CancelRun);
+    redraw(cx);
+    assert_eq!(
+        count(&transport, "POST", &format!("{run_url}/cancel")),
+        1,
+        "the running attempt is cancelled"
+    );
+}
+
+/// A log that could not be read (GitHub down for a moment, no connection) is asked for again
+/// when the user refreshes, and its error goes once it arrives.
+#[gpui::test]
+fn refreshing_reads_a_log_that_failed_again(cx: &mut TestAppContext) {
+    let runs = [run(30, 5, "completed", Some("failure"))];
+    let mut exchanges = vec![
+        runs_on_main(&runs),
+        workflows(),
+        repository_access(true),
+        exchange(
+            json!({ "method": "GET", "url": format!("{API}/actions/jobs/40/logs") }),
+            502,
+            json!({ "message": "Server Error" }),
+        ),
+    ];
+    exchanges.extend(failed_run());
+    // What F5 asks again.
+    exchanges.push(runs_on_main(&runs));
+    exchanges.push(workflows());
+    exchanges.extend(failed_run());
+    exchanges.extend(failed_job_log());
+    let (app, transport, cx) = signed_in(exchanges, cx);
+    transport.allow_unused("which parts of the run a refresh reads again is not checked here");
+    press("ctrl-5", cx);
+    let detail = detail(&app, cx);
+    assert!(drawn("actions-log-error", cx), "the log failed");
+
+    press("f5", cx);
+    wait(Duration::from_secs(1), cx);
+    let log = detail.read_with(cx, |detail, _| detail.log().clone());
+    assert_eq!(log.read_with(cx, |log, _| log.errors().to_vec()), [3]);
+    assert!(!drawn("actions-log-error", cx));
+}

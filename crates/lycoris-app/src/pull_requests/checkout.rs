@@ -209,7 +209,9 @@ pub(crate) fn checkout(
                     if is_current(&model, &local, cx) {
                         // Moving the checked-out branch moves files: that is a pull.
                         if let Some(controller) = SyncController::global(cx) {
-                            controller.update(cx, |c, cx| c.pull(PullMode::Configured, cx));
+                            controller.update(cx, |c, cx| {
+                                c.pull_repository(&model, PullMode::Configured, cx);
+                            });
                         }
                     } else {
                         fast_forward(&model, &local, head, cx);

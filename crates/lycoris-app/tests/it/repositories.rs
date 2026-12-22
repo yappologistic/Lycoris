@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    div,
 };
 use lycoris_app::Shell;
 use lycoris_app::repositories::{
@@ -1432,4 +1433,144 @@ fn without_a_folder_chooser_the_folder_is_typed(cx: &mut TestAppContext) {
         "Open closes it"
     );
     assert_eq!(*answer.borrow(), Some(Some(repo.path().to_owned())));
+}
+
+/// Browse… before the name is typed chooses where the new folder goes, not the folder that
+/// becomes the repository: the chosen folder itself, with everything in it, is never
+/// turned into one.
+#[gpui::test]
+fn a_repository_named_after_browsing_goes_into_its_own_folder(cx: &mut TestAppContext) {
+    let (app, _transport, cx) = open_app(None, &[], None, cx);
+    let parent = app.dirs.home().join("work");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(parent.join("taxes.txt"), "private\n").unwrap();
+    cx.simulate_keystrokes("ctrl-n");
+    cx.run_until_parked();
+    let create = dialog::<CreateDialog>(&app, cx).expect("Ctrl+N opens it");
+    let path = |cx: &mut VisualTestContext| {
+        create.read_with(cx, |create, cx| {
+            create.path_input().read(cx).text().to_owned()
+        })
+    };
+
+    click("create-browse", cx);
+    choose(&parent, cx);
+    assert_eq!(path(cx), "~/work");
+    let name = create.read_with(cx, |create, _| create.name_input().clone());
+    cx.update(|window, cx| window.focus(&name.focus_handle(cx), cx));
+    cx.simulate_input("tools");
+    cx.run_until_parked();
+    assert_eq!(path(cx), "~/work/tools");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    assert!(
+        !parent.join(".git").exists(),
+        "the chosen folder is no repository"
+    );
+    assert_eq!(
+        active_path(cx),
+        Some(std::fs::canonicalize(parent.join("tools")).unwrap())
+    );
+}
+
+/// The clone dialog's Browse… chooses the parent folder too, also before there is a URL to
+/// name the clone's own folder after.
+#[gpui::test]
+fn a_url_pasted_after_browsing_clones_below_the_chosen_folder(cx: &mut TestAppContext) {
+    let (_source, remote) = bare_remote();
+    let url = remote.path().to_string_lossy().into_owned();
+    let (app, cx) = TestApp::new(cx);
+    let parent = app.dirs.home().join("work");
+    std::fs::create_dir_all(&parent).unwrap();
+    cx.simulate_keystrokes("ctrl-shift-o");
+    cx.run_until_parked();
+    let clone = dialog::<CloneDialog>(&app, cx).expect("Ctrl+Shift+O opens the clone dialog");
+
+    click("clone-browse", cx);
+    choose(&parent, cx);
+    let field = clone.read_with(cx, |clone, _| clone.url_input().clone());
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    cx.simulate_input(&url);
+    cx.run_until_parked();
+
+    let name = remote.path().file_stem().unwrap();
+    assert_eq!(
+        clone
+            .read_with(cx, CloneDialog::request)
+            .map(|request| request.dest),
+        Some(parent.join(name))
+    );
+}
+
+/// A folder name typed by hand stays when Browse… chooses the parent, also while there is no
+/// URL yet, and the URL pasted then does not replace it.
+#[gpui::test]
+fn a_typed_folder_name_survives_browsing_before_the_url(cx: &mut TestAppContext) {
+    let (_source, remote) = bare_remote();
+    let url = remote.path().to_string_lossy().into_owned();
+    let (app, cx) = TestApp::new(cx);
+    let parent = app.dirs.home().join("work");
+    std::fs::create_dir_all(&parent).unwrap();
+    cx.simulate_keystrokes("ctrl-shift-o");
+    cx.run_until_parked();
+    let clone = dialog::<CloneDialog>(&app, cx).expect("Ctrl+Shift+O opens the clone dialog");
+    let (path, url_field) = clone.read_with(cx, |clone, _| {
+        (clone.path_input().clone(), clone.url_input().clone())
+    });
+    cx.update(|window, cx| window.focus(&path.focus_handle(cx), cx));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("~/elsewhere/mine");
+
+    click("clone-browse", cx);
+    choose(&parent, cx);
+    cx.update(|window, cx| window.focus(&url_field.focus_handle(cx), cx));
+    cx.simulate_input(&url);
+    cx.run_until_parked();
+
+    assert_eq!(
+        clone
+            .read_with(cx, CloneDialog::request)
+            .map(|request| request.dest),
+        Some(parent.join("mine"))
+    );
+}
+
+/// A push that fails after GitHub made the repository says so: the repository is there, and
+/// publishing again could only fail.
+#[gpui::test]
+fn a_push_that_fails_after_the_repository_was_created_says_it_exists(cx: &mut TestAppContext) {
+    let nowhere = tempfile::tempdir().unwrap();
+    let url = nowhere
+        .path()
+        .join("gone.git")
+        .to_string_lossy()
+        .into_owned();
+    let created = format!(
+        r#"{{
+            "request": {{ "method": "POST", "url": "https://api.github.com/user/repos",
+                          "body": {{ "name": "hello", "private": true }} }},
+            "response": {{ "status": 201, "body": {} }}
+        }}"#,
+        repo_json("hello", &url)
+    );
+    let missing = lookup("hello", 404, r#"{ "message": "Not Found" }"#);
+    let (app, _transport, publish, cx) = publish_dialog(&[missing, created], cx);
+
+    publish.update_in(cx, PublishDialog::publish);
+    cx.run_until_parked();
+
+    assert!(
+        dialog::<PublishDialog>(&app, cx).is_none(),
+        "there is nothing left to publish"
+    );
+    let notice = all_notices(cx)
+        .into_iter()
+        .find(|notice| notice.title == "Created ada/hello on GitHub, but the push failed")
+        .expect("the outcome is announced");
+    assert!(
+        notice
+            .actions
+            .contains(&NoticeAction::Open("https://github.com/ada/hello".into()))
+    );
 }

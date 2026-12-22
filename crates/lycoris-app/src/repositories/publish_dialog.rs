@@ -6,8 +6,9 @@
 //! goes through `lycoris_state::publish`: the name is checked on GitHub before anything
 //! changes (a taken name shows on the name field), then the repository is created, `origin`
 //! added and the current branch pushed with its upstream. Success closes the dialog with a
-//! toast that opens the new repository. Closing the dialog while it publishes does not stop
-//! it (half a publish is worse than none); the outcome then arrives as a notice.
+//! toast that opens the new repository; a push that fails closes it too, with a notice that the
+//! repository exists. Closing the dialog while it publishes does not stop it (half a publish is
+//! worse than none); the outcome then arrives as a notice.
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
@@ -118,12 +119,7 @@ pub(crate) fn publish_new(id: RepoId, owner: Owner, repo: NewRepo, branch: Strin
         let result = task.await;
         cx.update(|cx| match result {
             Ok(published) => report_published(&published, cx),
-            Err(error) => {
-                post(
-                    NewNotice::error(format!("Couldn't publish {name}")).caused_by(&error),
-                    cx,
-                );
-            }
+            Err(error) => report_failed(&name, &error, cx),
         });
     })
     .detach();
@@ -159,6 +155,21 @@ fn report_published(published: &Published, cx: &mut App) {
             );
         }
     }
+}
+
+/// Says why publishing `name` failed; when GitHub already made the repository, that it is
+/// there without the push, with a link to it.
+fn report_failed(name: &str, error: &PublishError, cx: &mut App) {
+    let notice = match error {
+        PublishError::Push { repo, error } => NewNotice::error(format!(
+            "Created {} on GitHub, but the push failed",
+            repo.full_name
+        ))
+        .caused_by(error)
+        .action(NoticeAction::Open(repo.html_url.clone().into())),
+        error => NewNotice::error(format!("Couldn't publish {name}")).caused_by(error),
+    };
+    post(notice, cx);
 }
 
 /// Why a push was refused, in a sentence.
@@ -367,15 +378,15 @@ impl PublishDialog {
                     close_if_showing(dialog, cx);
                     report_published(&published, cx);
                 }
+                // The repository exists: nothing in the form can be tried again.
+                Err(error @ PublishError::Push { .. }) => {
+                    close_if_showing(dialog, cx);
+                    report_failed(&name, &error, cx);
+                }
                 Err(error) if is_showing(dialog, cx) => {
                     this.update(cx, |dialog, cx| dialog.failed(&error, cx)).ok();
                 }
-                Err(error) => {
-                    post(
-                        NewNotice::error(format!("Couldn't publish {name}")).caused_by(&error),
-                        cx,
-                    );
-                }
+                Err(error) => report_failed(&name, &error, cx),
             });
         })
         .detach();
@@ -401,7 +412,10 @@ impl PublishDialog {
                 self.error =
                     Some(format!("This repository already has a remote named {remote}.").into());
             }
-            PublishError::Api(_) | PublishError::Git(_) | PublishError::Job(_) => {
+            PublishError::Api(_)
+            | PublishError::Git(_)
+            | PublishError::Job(_)
+            | PublishError::Push { .. } => {
                 self.error = Some(format!("Couldn't publish: {error}").into());
             }
         }

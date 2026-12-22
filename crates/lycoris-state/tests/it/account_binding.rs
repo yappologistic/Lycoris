@@ -18,7 +18,7 @@ use lycoris_git::{GitEnv, RemoteRepo};
 use lycoris_github::{ApiError, Client, Host, ReplayTransport, Secret};
 use lycoris_state::{
     AccountStatus, Capabilities, FetchContext, GitAccess, GitHubContext, GitHubScope, GitHubWrites,
-    RepositoryBinding, ScopeAnswer, ScopeSync, Session, SessionEvent, WindowActivity,
+    Inbox, RepositoryBinding, ScopeAnswer, ScopeSync, Session, SessionEvent, WindowActivity,
 };
 use lycoris_store::{AccountKey, CacheDb, CachedDetail, DataDb, MemoryStore, RepoId, StoreError};
 use serde_json::{Value, json};
@@ -444,6 +444,121 @@ fn rebinding_keeps_the_shown_value_and_revalidates_with_the_new_account(cx: &mut
     });
     cx.run_until_parked();
     assert_eq!(shown(cx).as_deref(), Some("as seen by hubot"));
+    assert_eq!(transport.unused(), Vec::<String>::new());
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// Signs `key` out over `cache`, as Settings › Accounts does.
+fn sign_out(
+    cx: &mut TestAppContext,
+    session: &Entity<Session>,
+    key: &AccountKey,
+    cache: &Arc<CacheDb>,
+) {
+    let done = session.update(cx, |session, cx| {
+        session.sign_out(key, Some(cache.clone()), cx)
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(done);
+}
+
+/// Signing out the account a host's screens use hands them to the host's other account at
+/// once: what the first account could see does not stay on screen until the next poll.
+#[gpui::test]
+fn signing_out_the_default_account_rereads_what_is_shown_with_the_other_one(
+    cx: &mut TestAppContext,
+) {
+    let (session, transport) = two_accounts_over(
+        cx,
+        vec![
+            issue_text(FIRST, "as seen by octocat"),
+            issue_text(SECOND, "as seen by hubot"),
+        ],
+    );
+    let (_root, paths) = temp_paths();
+    let cache = Arc::new(CacheDb::open(&paths).unwrap());
+    let data = Arc::new(DataDb::open(&paths).unwrap());
+    let context = GitHubContext {
+        writes: cx.new(|_| GitHubWrites::new(session.clone(), data)),
+        session: session.clone(),
+        cache: cache.clone(),
+        activity: cx.new(|_| WindowActivity::new()),
+        capabilities: cx.new(|_| Capabilities::new()),
+    };
+    let scope = cx.new(|cx| ScopeSync::new(IssueText, context, cx));
+    scope.update(cx, |scope, cx| scope.set_shown(true, cx));
+    cx.run_until_parked();
+    let shown = |cx: &mut TestAppContext| scope.read_with(cx, |scope, _| scope.value().cloned());
+    assert_eq!(shown(cx).as_deref(), Some("as seen by octocat"));
+
+    sign_out(cx, &session, &octocat(), &cache);
+    assert_eq!(shown(cx).as_deref(), Some("as seen by hubot"));
+    assert_eq!(transport.unused(), Vec::<String>::new());
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// A notifications listing answered with one unread thread when asked with `token`.
+fn listing(token: &str, id: &str) -> Value {
+    json!({
+        "request": {
+            "method": "GET",
+            "url": "https://api.github.com/notifications?all=true&is_done=false&per_page=50",
+            "headers": { "authorization": format!("Bearer {token}") }
+        },
+        "response": {
+            "status": 200,
+            "headers": { "etag": format!("W/\"{id}\""), "x-poll-interval": "60" },
+            "body": [{
+                "id": id,
+                "repository": { "name": "widgets", "full_name": "octo/widgets" },
+                "subject": {
+                    "title": format!("Thread {id}"),
+                    "url": format!("https://api.github.com/repos/octo/widgets/issues/{id}"),
+                    "latest_comment_url": null,
+                    "type": "Issue"
+                },
+                "reason": "comment",
+                "unread": true,
+                "updated_at": "2026-12-04T15:00:00Z",
+                "last_read_at": null
+            }]
+        }
+    })
+}
+
+/// The Inbox of the account that takes over a host starts empty: the threads cached for the
+/// account that signed out are never listed, nor merged, as the other account's.
+#[gpui::test(iterations = 8)]
+fn signing_out_the_default_account_leaves_none_of_its_threads_in_the_inbox(
+    cx: &mut TestAppContext,
+) {
+    let (session, transport) =
+        two_accounts_over(cx, vec![listing(FIRST, "31"), listing(SECOND, "41")]);
+    let (_root, paths) = temp_paths();
+    let cache = Arc::new(CacheDb::open(&paths).unwrap());
+    let data = Arc::new(DataDb::open(&paths).unwrap());
+    let context = GitHubContext {
+        writes: cx.new(|_| GitHubWrites::new(session.clone(), data.clone())),
+        session: session.clone(),
+        cache: cache.clone(),
+        activity: cx.new(|_| WindowActivity::new()),
+        capabilities: cx.new(|_| Capabilities::new()),
+    };
+    let inbox = cx.new(|cx| Inbox::new(context, data, cx));
+    cx.run_until_parked();
+    let threads = |cx: &mut TestAppContext| {
+        inbox.read_with(cx, |inbox, _| {
+            inbox
+                .threads()
+                .iter()
+                .map(|thread| thread.thread.id.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(threads(cx), ["31"]);
+
+    sign_out(cx, &session, &octocat(), &cache);
+    assert_eq!(threads(cx), ["41"]);
     assert_eq!(transport.unused(), Vec::<String>::new());
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }

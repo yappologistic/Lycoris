@@ -468,6 +468,15 @@ impl IssueDetailView {
         });
     }
 
+    /// Says whether the issue belongs to the active repository now: a detail is kept while
+    /// repositories are switched.
+    pub(crate) fn set_in_active_repo(&mut self, here: bool, cx: &mut Context<'_, Self>) {
+        if self.in_active_repo != here {
+            self.in_active_repo = here;
+            cx.notify();
+        }
+    }
+
     /// What "Create branch for this issue" needs, while the issue is in the active
     /// repository.
     pub(crate) fn branch_target(&self, cx: &App) -> Option<BranchTarget> {
@@ -699,6 +708,7 @@ impl IssueDetailView {
         };
         let request = update.write(&self.repo_ref(), self.number);
         let state = change.result();
+        let before = self.detail(cx).map(|detail| detail.summary.state);
         let Some(task) = self.send(
             write_label(self.number, change),
             request,
@@ -707,13 +717,11 @@ impl IssueDetailView {
         ) else {
             return;
         };
-        // The outcome shows through the scope (`WriteFailed` rolls the edit back).
-        task.detach();
         cx.emit(DetailEvent::StateChanged {
             number: self.number,
             state,
         });
-        if change != StateChange::Reopen {
+        let toast = (change != StateChange::Reopen).then(|| {
             let view = cx.entity().downgrade();
             crate::undo::post_with_undo(
                 NewNotice::success(closed_text(self.number, change)),
@@ -721,8 +729,29 @@ impl IssueDetailView {
                     let _ = view.update(cx, |view, cx| view.change_state(StateChange::Reopen, cx));
                 },
                 cx,
-            );
-        }
+            )
+        });
+        // The scope rolls its own edit back and says why (`WriteFailed`); the list's row and
+        // the toast are taken back here.
+        cx.spawn(async move |this, cx| {
+            if task.await.is_ok() {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                if let Some(state) = before {
+                    cx.emit(DetailEvent::StateChanged {
+                        number: this.number,
+                        state,
+                    });
+                }
+                if let Some(toast) = toast {
+                    let notices = AppState::global(cx).notices.clone();
+                    notices.update(cx, |notices, cx| notices.dismiss(toast, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The composer's Comment or one of its close or reopen buttons: posts `body` (when

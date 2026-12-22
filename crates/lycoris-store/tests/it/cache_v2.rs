@@ -6,9 +6,9 @@ use std::fs;
 
 use chrono::{DateTime, Duration, Utc};
 use lycoris_store::{
-    AccountKey, CacheDb, CachedDetail, CachedIssue, CachedJob, CachedNotification, CachedRepo,
-    CachedRepoId, CachedResponse, CachedRun, DETAIL_MAX_AGE, DataDb, JobLogKey, Paths,
-    RESPONSE_MAX_AGE, RUNS_KEPT, SyncState,
+    AccountKey, CacheDb, CachedDetail, CachedIssue, CachedNotification, CachedRepo, CachedRepoId,
+    CachedResponse, CachedRun, DETAIL_MAX_AGE, DataDb, JobLogKey, Paths, RESPONSE_MAX_AGE,
+    RUNS_KEPT, SyncState,
 };
 
 fn open() -> (tempfile::TempDir, Paths, CacheDb) {
@@ -190,16 +190,6 @@ fn issues_notifications_details_and_runs_round_trip() {
         .map(|run| run.id)
         .collect();
     assert_eq!(runs, [101, 100]);
-    let job = CachedJob {
-        id: 9,
-        attempt: 1,
-        status: "completed".to_owned(),
-        conclusion: Some("failure".to_owned()),
-        json: "{}".to_owned(),
-    };
-    db.replace_jobs(a, 101, std::slice::from_ref(&job)).unwrap();
-    db.replace_jobs(a, 101, &[]).unwrap();
-    assert_eq!(db.jobs(a, 101).unwrap(), [], "replacing drops the old jobs");
 }
 
 #[test]
@@ -249,11 +239,33 @@ fn eviction_follows_the_age_rules_as_of_now() {
     assert_eq!(DETAIL_MAX_AGE.as_secs(), 90 * 24 * 3600);
 }
 
+/// Stores a job of `run_id` in `repo` the way earlier versions did (nothing writes jobs now).
+fn put_job(paths: &Paths, repo: &str, run_id: i64, id: i64) {
+    rusqlite::Connection::open(paths.cache_db_file())
+        .unwrap()
+        .execute(
+            "INSERT INTO jobs (repo_id, run_id, id, attempt, status, conclusion, json)
+             SELECT repos.id, ?2, ?3, 1, 'completed', 'success', '{}' FROM repos WHERE name = ?1",
+            rusqlite::params![repo, run_id, id],
+        )
+        .unwrap();
+}
+
+/// The ids of every job stored.
+fn job_ids(paths: &Paths) -> Vec<i64> {
+    let raw = rusqlite::Connection::open(paths.cache_db_file()).unwrap();
+    let mut jobs = raw.prepare("SELECT id FROM jobs ORDER BY id").unwrap();
+    jobs.query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
 /// Workflow runs and sync states used to stay for ever: every run ever listed kept its row and
 /// jobs, every scope ever synced its validators.
 #[test]
 fn eviction_drops_old_workflow_runs_with_their_jobs_and_old_sync_states() {
-    let (_root, _paths, db) = open();
+    let (_root, paths, db) = open();
     let now = at(0) + days(200);
     let seconds = |time: DateTime<Utc>| (time - at(0)).num_seconds();
     let a = repo(&db, "github.com", "a");
@@ -265,15 +277,8 @@ fn eviction_drops_old_workflow_runs_with_their_jobs_and_old_sync_states() {
         .map(|n| run(a, 1000 + i64::try_from(n).unwrap(), seconds(now - days(1))))
         .collect();
     db.upsert_runs(&newer).unwrap();
-    let job = |id| CachedJob {
-        id,
-        attempt: 1,
-        status: "completed".to_owned(),
-        conclusion: Some("success".to_owned()),
-        json: "{}".to_owned(),
-    };
-    db.replace_jobs(a, 1, &[job(10)]).unwrap();
-    db.replace_jobs(a, 2, &[job(20)]).unwrap();
+    put_job(&paths, "a", 1, 10);
+    put_job(&paths, "a", 2, 20);
     let state = |synced_at| SyncState {
         cursor: Some("c".to_owned()),
         etag: Some("W/\"e\"".to_owned()),
@@ -299,16 +304,7 @@ fn eviction_drops_old_workflow_runs_with_their_jobs_and_old_sync_states() {
         kept.contains(&2) && !kept.contains(&1),
         "of the two, only the run updated within 90 days stays"
     );
-    assert_eq!(
-        db.jobs(a, 1).unwrap(),
-        [],
-        "the old run's jobs went with it"
-    );
-    assert_eq!(
-        db.jobs(a, 2).unwrap(),
-        [job(20)],
-        "the recent run keeps its jobs"
-    );
+    assert_eq!(job_ids(&paths), [20], "the old run's job went with it");
     assert_eq!(db.sync_state("pull:old").unwrap(), None);
     assert_eq!(
         db.sync_state("pull:recent").unwrap(),
@@ -326,7 +322,7 @@ fn eviction_drops_old_workflow_runs_with_their_jobs_and_old_sync_states() {
 /// came back with a shorter list (or only its newest runs) and GitHub confirmed it with a 304.
 #[test]
 fn eviction_keeps_the_runs_a_list_is_read_back_from_however_old() {
-    let (_root, _paths, db) = open();
+    let (_root, paths, db) = open();
     let now = at(0) + days(400);
     let seconds = |time: DateTime<Utc>| (time - at(0)).num_seconds();
     let quiet = repo(&db, "github.com", "quiet");
@@ -346,15 +342,7 @@ fn eviction_keeps_the_runs_a_list_is_read_back_from_however_old() {
         })
         .collect();
     db.upsert_runs(&old).unwrap();
-    let job = CachedJob {
-        id: 7,
-        attempt: 1,
-        status: "completed".to_owned(),
-        conclusion: Some("success".to_owned()),
-        json: "{}".to_owned(),
-    };
-    db.replace_jobs(quiet, 1, std::slice::from_ref(&job))
-        .unwrap();
+    put_job(&paths, "quiet", 1, 7);
 
     let evicted = db.evict(now).unwrap();
 
@@ -371,11 +359,7 @@ fn eviction_keeps_the_runs_a_list_is_read_back_from_however_old() {
         [3, 2, 1],
         "the quiet repository's list is whole"
     );
-    assert_eq!(
-        db.jobs(quiet, 1).unwrap(),
-        [job],
-        "with the jobs read for it"
-    );
+    assert_eq!(job_ids(&paths), [7], "with the jobs read for it");
     let busy_ids = ids(busy);
     assert_eq!(busy_ids.len(), RUNS_KEPT);
     assert_eq!(

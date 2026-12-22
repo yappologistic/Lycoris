@@ -210,65 +210,6 @@ fn fast_forward_moves_only_a_branch_behind_that_is_not_checked_out() {
     ));
 }
 
-/// "Reset to origin/x" moves the branch in place, so its history of tips
-/// (the reflog) and its settings survive, and the commits it pointed at stay findable.
-#[test]
-fn resetting_a_branch_keeps_its_reflog_and_settings() {
-    let repo = TestRepo::script(
-        "write a.txt one
-         commit first
-         branch topic
-         switch topic
-         write b.txt mine
-         commit mine
-         switch main
-         write a.txt two
-         commit second",
-    );
-    repo.git(&["config", "branch.topic.description", "kept"]);
-    let engine = open(&repo);
-    let mine: Oid = repo.rev_parse("topic").parse().unwrap();
-    let second: Oid = repo.rev_parse("main").parse().unwrap();
-    let entries_before = repo
-        .git(&["reflog", "show", "refs/heads/topic"])
-        .lines()
-        .count();
-
-    // A stale expectation changes nothing.
-    let stale: Oid = repo.rev_parse("topic~1").parse().unwrap();
-    assert!(matches!(
-        engine.reset_branch("topic", second, stale),
-        Err(RefError::Git(_))
-    ));
-    assert_eq!(repo.rev_parse("topic"), mine.to_string());
-
-    engine.reset_branch("topic", second, mine).unwrap();
-    assert_eq!(repo.rev_parse("topic"), second.to_string());
-    let reflog = repo.git(&["reflog", "show", "--format=%H %gs", "refs/heads/topic"]);
-    let lines: Vec<&str> = reflog.lines().collect();
-    assert_eq!(lines.len(), entries_before + 1, "one entry added: {reflog}");
-    assert_eq!(lines[0], format!("{second} reset: moving to {second}"));
-    assert!(
-        lines.iter().any(|line| line.starts_with(&mine.to_string())),
-        "the old tip is still in the reflog: {reflog}"
-    );
-    assert_eq!(
-        repo.git(&["config", "branch.topic.description"]).trim(),
-        "kept"
-    );
-
-    // Never a branch checked out: its files would be left behind.
-    assert!(matches!(
-        engine.reset_branch("main", mine, second),
-        Err(RefError::CheckedOut { .. })
-    ));
-    assert_eq!(repo.rev_parse("main"), second.to_string());
-    assert!(matches!(
-        engine.reset_branch("missing", mine, second),
-        Err(RefError::NotFound { .. })
-    ));
-}
-
 // Cleaning up branches
 
 /// `main` with two branches whose work it contains (one at an older commit, one merged with

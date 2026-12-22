@@ -541,3 +541,80 @@ fn a_shallow_clones_first_commit_is_not_taken_for_a_root() {
     );
     assert_eq!(clone.rev_parse("HEAD"), before);
 }
+
+mod proptests {
+    use std::fmt::Write as _;
+
+    use lycoris_git::SplitOutcome;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+
+        /// For any subset of files changed in a commit and any number of commits above it:
+        /// - empty or full subsets refuse cleanly with `EmptyFirst`/`EmptySecond` and leave `HEAD` untouched;
+        /// - proper non-empty subsets produce `second` whose tree equals the original commit's tree,
+        ///   a new `HEAD` whose tree equals the old `HEAD`'s tree, and increase commit count by 1.
+        #[test]
+        fn split_commit_preserves_trees_and_above_commits_for_any_subset(
+            mask in 0u8..16,
+            above_count in 0usize..=3,
+        ) {
+            let mut script = String::from("write base.txt base\ncommit base\n");
+            // Target commit changes 4 files: add f0, add f1, add f2, modify base.txt.
+            script.push_str(
+                "write f0.txt zero\nwrite f1.txt one\nwrite f2.txt two\nwrite base.txt changed\ncommit target\n",
+            );
+            for i in 0..above_count {
+                writeln!(script, "write top{i}.txt top{i}\ncommit top{i}").unwrap();
+            }
+            let repo = TestRepo::script(&script);
+            let head_before = oid(&repo, "HEAD");
+            let head_tree_before = repo.rev_parse("HEAD^{tree}");
+            let target_rev = if above_count == 0 {
+                "HEAD".to_owned()
+            } else {
+                format!("HEAD~{above_count}")
+            };
+            let target = oid(&repo, &target_rev);
+            let target_tree = repo.rev_parse(&format!("{target}^{{tree}}"));
+            let count_before: usize = repo.git(&["rev-list", "--count", "HEAD"]).trim().parse().unwrap();
+
+            let mut parts = Vec::new();
+            if mask & 1 != 0 {
+                parts.push(whole(None, Some("f0.txt")));
+            }
+            if mask & 2 != 0 {
+                parts.push(whole(None, Some("f1.txt")));
+            }
+            if mask & 4 != 0 {
+                parts.push(whole(None, Some("f2.txt")));
+            }
+            if mask & 8 != 0 {
+                parts.push(whole(Some("base.txt"), Some("base.txt")));
+            }
+
+            let outcome = open(&repo).split_commit(&request(target, parts)).unwrap();
+            if mask == 0 {
+                prop_assert_eq!(outcome, SplitOutcome::EmptyFirst);
+                prop_assert_eq!(oid(&repo, "HEAD"), head_before);
+            } else if mask == 15 {
+                prop_assert_eq!(outcome, SplitOutcome::EmptySecond);
+                prop_assert_eq!(oid(&repo, "HEAD"), head_before);
+            } else {
+                let SplitOutcome::Done { first, second, head } = outcome else {
+                    prop_assert!(false, "expected Done, got {outcome:?}");
+                    return Ok(());
+                };
+                prop_assert_eq!(oid(&repo, "HEAD"), head);
+                prop_assert_eq!(repo.rev_parse(&format!("{second}^{{tree}}")), target_tree);
+                prop_assert_eq!(repo.rev_parse("HEAD^{tree}"), head_tree_before);
+                prop_assert_eq!(repo.rev_parse(&format!("{second}^")), first.to_string());
+                let count_after: usize = repo.git(&["rev-list", "--count", "HEAD"]).trim().parse().unwrap();
+                prop_assert_eq!(count_after, count_before + 1);
+            }
+        }
+    }
+}

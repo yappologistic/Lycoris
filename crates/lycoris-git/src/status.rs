@@ -48,14 +48,6 @@ pub struct StatusEntry {
     pub submodule: Option<SubmoduleChanges>,
 }
 
-impl StatusEntry {
-    /// Whether the change is entirely staged: something in the index, nothing left in the
-    /// working directory and no conflict. Drives the checkbox in simple staging mode.
-    pub fn is_fully_staged(&self) -> bool {
-        self.index.is_some() && self.worktree.is_none() && self.conflict.is_none()
-    }
-}
-
 /// The kind of a change on one side of the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Change {

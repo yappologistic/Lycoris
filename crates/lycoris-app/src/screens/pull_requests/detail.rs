@@ -1417,6 +1417,10 @@ impl PullRequestDetail {
     /// and checks tabs read so far (a tab never opened is read when it first shows).
     pub(crate) fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.sync.update(cx, ScopeSync::refresh);
+        if let Some(value) = &self.value {
+            self.stack_map
+                .update(cx, |map, cx| map.refresh(&value.conversation.pull, cx));
+        }
         // The threads change without the conversation changing (a reply, a resolve): asked
         // too, as the conversation's read would not ask for them when GitHub answers that
         // nothing changed.

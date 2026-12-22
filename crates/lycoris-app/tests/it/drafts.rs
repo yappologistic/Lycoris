@@ -831,3 +831,78 @@ fn an_issue_written_while_the_last_one_is_sent_keeps_its_draft(cx: &mut TestAppC
         "{left:?}"
     );
 }
+
+/// The new-issue sheet, while it is open.
+fn issue_sheet(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+) -> Entity<lycoris_app::issues::IssueCreateView> {
+    shell
+        .read_with(cx, |shell, _| {
+            shell
+                .screen_view(lycoris_app::Screen::Issues)
+                .and_then(|view| view.downcast::<lycoris_app::issues::IssuesScreen>().ok())
+        })
+        .and_then(|screen| screen.read_with(cx, |screen, _| screen.create_sheet().cloned()))
+        .expect("the new-issue sheet is open")
+}
+
+/// The new-issue sheet's body as it stands.
+fn issue_body(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    issue_sheet(shell, cx).read_with(cx, |sheet, cx| {
+        sheet.body_field().read(cx).text().to_owned()
+    })
+}
+
+/// The text of a blank issue comes back with its sheet where the repository's first template
+/// is a form, and survives a look at that template: nothing the sheet does by itself
+/// replaces typed text, nor the kept draft with it.
+#[gpui::test]
+fn a_blank_issues_text_survives_a_repository_with_an_issue_form(cx: &mut TestAppContext) {
+    let key = github_key(widgets(), DraftItem::NewIssue, DraftSlot::Comment);
+    let dirs = Dirs::new();
+    let repo = crate::issues::widgets();
+    // The list is read again when the sheet closes.
+    let mut served = vec![
+        crate::issues::probe(),
+        crate::issues::open_page(&[crate::issues::row(12, "The widget squeaks")], true),
+        crate::issues::probe(),
+        crate::issues::open_page(&[crate::issues::row(12, "The widget squeaks")], true),
+    ];
+    // The sheet opens twice.
+    served.extend(crate::issues::templates());
+    served.extend(crate::issues::templates());
+    let (shell, _, cx) = launch_serving(&dirs, Some(&repo), true, &served, cx);
+    assert_eq!(open_new_issue(&shell, cx), "");
+    cx.simulate_input("Spin");
+    // The form comes first; "Blank issue" is the entry after it.
+    click("issue-template", cx);
+    keys(cx, "down enter");
+    let body = issue_sheet(&shell, cx).read_with(cx, |sheet, _| sheet.body_field().clone());
+    cx.update(|window, cx| window.focus(&body.focus_handle(cx), cx));
+    cx.run_until_parked();
+    cx.simulate_input("It stops after an hour.");
+    cx.run_until_parked();
+    assert_eq!(issue_body(&shell, cx), "It stops after an hour.");
+    click("issue-create-cancel", cx);
+
+    // Opened again, a word more in the title leaves the text alone.
+    assert_eq!(open_new_issue(&shell, cx), "Spin");
+    assert_eq!(issue_body(&shell, cx), "It stops after an hour.");
+    keys(cx, "end");
+    cx.simulate_input("ning");
+    cx.run_until_parked();
+    let left = kept(&key, cx);
+    assert!(
+        matches!(&left, Some(Draft::Titled { title, body })
+            if title == "Spinning" && body == "It stops after an hour."),
+        "{left:?}"
+    );
+
+    // A look at the form and back.
+    click("issue-template", cx);
+    keys(cx, "up enter");
+    click("issue-template", cx);
+    keys(cx, "down enter");
+    assert_eq!(issue_body(&shell, cx), "It stops after an hour.");
+}

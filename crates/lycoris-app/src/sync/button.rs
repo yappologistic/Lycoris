@@ -51,8 +51,13 @@ impl SyncButton {
         let tasks = crate::AppState::global(cx).tasks.clone();
         let subscriptions = vec![
             cx.observe(&controller, |_, _, cx| cx.notify()),
-            // git's progress arrives through the task centre.
-            cx.observe(&tasks, |_, _, cx| cx.notify()),
+            // git's progress arrives through the task centre, which also reports work the
+            // button does not show, such as a command that prints for hours.
+            cx.observe(&tasks, |button, _, cx| {
+                if button.controller.read(cx).running(cx).is_some() {
+                    cx.notify();
+                }
+            }),
         ];
         SyncButton {
             controller,

@@ -24,6 +24,25 @@ impl Draft {
             && self.description.trim().is_empty()
             && self.co_authors.is_empty()
     }
+
+    /// What is left of these fields once `sent` was committed: a field `sent` still starts keeps
+    /// what follows it, any other field stays whole, and so do the co-authors `sent` lacks.
+    pub(crate) fn without(&self, sent: &Draft) -> Draft {
+        let rest = |now: &str, sent: &str| match now.strip_prefix(sent) {
+            Some(rest) if !sent.is_empty() => rest.trim_start().to_owned(),
+            _ => now.to_owned(),
+        };
+        Draft {
+            summary: rest(&self.summary, &sent.summary),
+            description: rest(&self.description, &sent.description),
+            co_authors: self
+                .co_authors
+                .iter()
+                .filter(|co_author| !sent.co_authors.contains(co_author))
+                .cloned()
+                .collect(),
+        }
+    }
 }
 
 /// The message `git commit` receives for `summary` and `description`: the summary, then a

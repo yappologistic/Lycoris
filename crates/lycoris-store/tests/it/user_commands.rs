@@ -98,3 +98,112 @@ fn saving_another_setting_leaves_every_entry_as_written() {
     let text = fs::read_to_string(paths.settings_file()).unwrap();
     assert_eq!(text, MIXED.replace("tab_width = 2", "tab_width = 8"));
 }
+
+mod proptests {
+    use std::collections::HashSet;
+
+    use lycoris_store::{Paths, Settings, UserCommand, load_settings, save_settings};
+    use proptest::prelude::*;
+
+    #[derive(Clone, Debug)]
+    struct RawEntry {
+        name: Option<String>,
+        run: Option<String>,
+        confirm: Option<bool>,
+        extra_key: Option<String>,
+    }
+
+    fn raw_entry() -> impl Strategy<Value = RawEntry> {
+        let name_val = prop_oneof![
+            Just(String::new()),
+            Just("   ".to_owned()),
+            "[A-Za-z0-9 _-]{1,20}",
+            "[A-Za-z]{61,68}",
+            Just("two\nlines".to_owned()),
+        ];
+        let run_val = prop_oneof![
+            Just(String::new()),
+            Just("  ".to_owned()),
+            "[a-z]{1,10}( [a-z0-9-]{1,8}){0,3}",
+            Just("echo \0 bad".to_owned()),
+        ];
+        (
+            prop::option::of(name_val),
+            prop::option::of(run_val),
+            prop::option::of(any::<bool>()),
+            prop::option::of(Just("confrim".to_owned())),
+        )
+            .prop_map(|(name, run, confirm, extra_key)| RawEntry {
+                name,
+                run,
+                confirm,
+                extra_key,
+            })
+    }
+
+    fn to_toml_table(entries: &[RawEntry]) -> String {
+        let mut arr = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let mut table = toml::Table::new();
+            if let Some(name) = &entry.name {
+                table.insert("name".to_owned(), toml::Value::String(name.clone()));
+            }
+            if let Some(run) = &entry.run {
+                table.insert("run".to_owned(), toml::Value::String(run.clone()));
+            }
+            if let Some(confirm) = entry.confirm {
+                table.insert("confirm".to_owned(), toml::Value::Boolean(confirm));
+            }
+            if let Some(extra) = &entry.extra_key {
+                table.insert(extra.clone(), toml::Value::Boolean(true));
+            }
+            arr.push(toml::Value::Table(table));
+        }
+        let mut root = toml::Table::new();
+        root.insert("commands".to_owned(), toml::Value::Array(arr));
+        toml::to_string_pretty(&root).unwrap()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        /// Every `[[commands]]` entry is either usable or reported as a problem, every usable
+        /// command upholds its palette/shell invariants, and saving another setting preserves
+        /// the exact raw `commands` value (unusable entries included).
+        #[test]
+        fn user_commands_partition_and_round_trip_invariants(
+            entries in prop::collection::vec(raw_entry(), 0..=8),
+            new_tab_width in 1u32..=8,
+        ) {
+            let text = to_toml_table(&entries);
+            let root = tempfile::tempdir().unwrap();
+            let paths = Paths::under(root.path());
+            std::fs::create_dir_all(&paths.config).unwrap();
+            std::fs::write(paths.settings_file(), &text).unwrap();
+
+            let (mut settings, _) = load_settings(&paths);
+            let usable = settings.commands.usable();
+            let problems = settings.commands.problems();
+            prop_assert_eq!(usable.len() + problems.len(), entries.len());
+
+            let mut seen_names = HashSet::new();
+            for cmd in usable {
+                prop_assert!(!cmd.name.is_empty());
+                prop_assert_eq!(cmd.name.as_str(), cmd.name.trim());
+                prop_assert!(cmd.name.chars().count() <= UserCommand::MAX_NAME_CHARS);
+                prop_assert!(!cmd.name.chars().any(char::is_control));
+                prop_assert!(seen_names.insert(cmd.name.clone()), "duplicate usable name");
+                prop_assert!(!cmd.run.trim().is_empty());
+                prop_assert!(!cmd.run.contains('\0'));
+            }
+
+            let before_commands = settings.commands.clone();
+            settings.diff.tab_width = new_tab_width;
+            save_settings(&paths, &settings).unwrap();
+            let (reloaded, _) = load_settings(&paths);
+            prop_assert_eq!(reloaded.commands, before_commands);
+            prop_assert_eq!(reloaded.diff.tab_width, new_tab_width);
+            prop_assert_eq!(reloaded.version, Settings::default().version);
+        }
+    }
+}

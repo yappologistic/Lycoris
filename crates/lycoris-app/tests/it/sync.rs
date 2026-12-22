@@ -259,6 +259,24 @@ fn force_push_with_lease_replaces_the_remote_branch_after_confirming(cx: &mut Te
     assert_eq!(origin.rev_parse("main"), app.repo().rev_parse("HEAD"));
 }
 
+/// The confirmation is about the repository it was opened in: another clone of the same remote
+/// opened under it (from the command line, say) is not what gets pushed.
+#[gpui::test]
+fn a_confirmed_force_push_pushes_the_repository_it_was_opened_for(cx: &mut TestAppContext) {
+    let (origin, _seed, repo) = rewritten_history();
+    let other = TestRepo::clone_of(&origin);
+    other.run("write c.txt unfinished\ncommit not to be pushed");
+    let (app, cx) = TestApp::with(repo, cx);
+
+    open_force_push(&app, cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    assert!(dialog::<ForcePushDialog>(&app, cx).is_some());
+    press(cx, "enter");
+
+    assert_eq!(origin.rev_parse("main"), app.repo().rev_parse("HEAD"));
+}
+
 #[gpui::test]
 fn force_push_is_refused_when_the_remote_moved_since_the_last_fetch(cx: &mut TestAppContext) {
     let (origin, seed, repo) = rewritten_history();
