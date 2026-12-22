@@ -2,11 +2,11 @@
 //! published to GitHub in the same step.
 //!
 //! The location starts as the clone folder plus the name and follows the name until the
-//! user edits it. The default branch comes from the `git.default_branch` setting. `.gitignore`
-//! templates and licenses come from GitHub, so they are offered only while an account is
-//! signed in (the lists are fetched once per run), in pickers that filter as you type
-//! ([`TemplatePicker`]); otherwise the pickers say "None" with a one-line note. "Publish to
-//! GitHub" is on when an account is signed in.
+//! user edits it; "Browse…" chooses another folder for it to go into. The default branch comes
+//! from the `git.default_branch` setting. `.gitignore` templates and licenses come from GitHub,
+//! so they are offered only while an account is signed in (the lists are fetched once per run),
+//! in pickers that filter as you type ([`TemplatePicker`]); otherwise the pickers say "None"
+//! with a one-line note. "Publish to GitHub" is on when an account is signed in.
 //!
 //! Creating checks everything it can before touching the disk: a free repository name on
 //! GitHub when publishing (shown on the name field), then the starter texts are fetched,
@@ -88,6 +88,8 @@ pub struct CreateDialog {
     branch: Entity<TextInput>,
     /// The user typed a location: stop deriving it from the name.
     path_edited: bool,
+    /// The folder "Browse…" chose to create in, instead of the clone folder.
+    parent: Option<PathBuf>,
     readme: bool,
     /// Index into the gitignore list (0 is "None").
     gitignore: usize,
@@ -177,6 +179,7 @@ impl CreateDialog {
             path,
             branch,
             path_edited: folder.is_some(),
+            parent: None,
             readme: true,
             gitignore: 0,
             license: 0,
@@ -591,7 +594,10 @@ impl CreateDialog {
             return;
         }
         let name = self.name.read(cx).text().trim().to_owned();
-        let folder = folders::clone_folder(cx);
+        let folder = self
+            .parent
+            .clone()
+            .unwrap_or_else(|| folders::clone_folder(cx));
         let dest = if name.is_empty() {
             folder
         } else {
@@ -615,14 +621,10 @@ impl CreateDialog {
                 return;
             };
             let _ = this.update(cx, |dialog, cx| {
-                let name = dialog.name.read(cx).text().trim().to_owned();
-                let dest = if name.is_empty() {
-                    parent
-                } else {
-                    parent.join(name)
-                };
-                dialog.path_edited = true;
-                dialog.set_path_text(&dest, cx);
+                // Named now or later, the repository goes below the chosen folder.
+                dialog.parent = Some(parent);
+                dialog.path_edited = false;
+                dialog.suggest_path(cx);
                 dialog.path.update(cx, |path, cx| path.set_error(None, cx));
                 cx.notify();
             });

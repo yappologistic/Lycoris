@@ -333,6 +333,12 @@ impl RunDetailView {
         }
     }
 
+    /// The latest attempt, whichever is shown: what the run controls act on, so what they
+    /// judge the run by.
+    pub(crate) fn latest<'a>(&self, cx: &'a App) -> Option<&'a RunDetail> {
+        self.sync.read(cx).latest()
+    }
+
     /// The earlier attempt shown instead of the latest, if one is.
     pub fn earlier_attempt(&self) -> Option<u32> {
         self.attempts.detail().and(self.attempts.earlier())
@@ -415,6 +421,10 @@ impl RunDetailView {
     /// Asks GitHub now.
     pub(crate) fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.sync.update(cx, ScopeSync::refresh);
+        // A log that failed is read again too.
+        self.log_errors.clear();
+        self.update_log(cx);
+        cx.notify();
     }
 
     /// The run's panes for F6 once it is loaded: the jobs, then the log.
@@ -662,7 +672,7 @@ impl RunDetailView {
     pub(crate) fn rerun_failed(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.may_write(cx)
             && self
-                .detail(cx)
+                .latest(cx)
                 .is_some_and(|detail| detail.has_failures() && !detail.is_running())
         {
             Self::ask_rerun(RerunTarget::Failed(self.run_id), window, cx);
@@ -671,14 +681,14 @@ impl RunDetailView {
 
     /// Re-runs every job (after the dialog), when nothing runs.
     pub(crate) fn rerun_all(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.may_write(cx) && self.detail(cx).is_some_and(|detail| !detail.is_running()) {
+        if self.may_write(cx) && self.latest(cx).is_some_and(|detail| !detail.is_running()) {
             Self::ask_rerun(RerunTarget::All(self.run_id), window, cx);
         }
     }
 
     /// Cancels the run while it runs, and starts counting towards "Force cancel…".
     pub(crate) fn cancel(&mut self, cx: &mut Context<'_, Self>) {
-        if self.detail(cx).is_some_and(RunDetail::is_running) {
+        if self.latest(cx).is_some_and(RunDetail::is_running) {
             self.send_cancel(cx);
         }
     }
@@ -686,7 +696,7 @@ impl RunDetailView {
     /// Cancels the run from the runs list's menu, which saw it running: as [`Self::cancel`],
     /// also before this detail has read the run itself.
     pub(crate) fn cancel_from_list(&mut self, cx: &mut Context<'_, Self>) {
-        if self.detail(cx).is_none_or(RunDetail::is_running) {
+        if self.latest(cx).is_none_or(RunDetail::is_running) {
             self.send_cancel(cx);
         }
     }
@@ -738,7 +748,7 @@ impl RunDetailView {
     pub(crate) fn approve(&mut self, cx: &mut Context<'_, Self>) {
         if self.may_write(cx)
             && self
-                .detail(cx)
+                .latest(cx)
                 .is_some_and(|detail| detail.run.state == RunState::ActionRequired)
         {
             self.submit(

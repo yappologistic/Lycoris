@@ -222,6 +222,24 @@ struct KnownPaths {
 }
 
 impl KnownPaths {
+    /// The paths of `status`.
+    fn of(status: &Status) -> KnownPaths {
+        let mut known = KnownPaths::default();
+        for entry in status
+            .entries
+            .iter()
+            .filter(|entry| entry.conflict.is_none())
+        {
+            if entry.index.is_some() {
+                known.index.insert(entry.path.clone(), entry.index_oid);
+            }
+            if entry.worktree.is_some() {
+                known.worktree.insert(entry.path.clone());
+            }
+        }
+        known
+    }
+
     /// The paths with a working-tree change now that had none in `previous`, except those
     /// whose staged change was rewritten at the same time: an unstage, whole or one hunk (here
     /// or with `git reset -p` in a terminal), moves a change from the index to the working
@@ -550,6 +568,15 @@ impl Changes {
             return;
         };
         let repo = model.read(cx).id;
+        if self
+            .derived
+            .generation
+            .is_some_and(|(shown, _)| shown != repo)
+        {
+            // Another repository's files: gone at once, not when the new list is ready, so
+            // nothing pressed meanwhile acts on them in this repository.
+            self.forget_list(cx);
+        }
         let Some(snapshot) = model.read(cx).snapshot().cloned() else {
             cx.notify();
             return;
@@ -562,17 +589,6 @@ impl Changes {
             return;
         }
         let generation = (repo, snapshot.status_generation);
-        if self
-            .derived
-            .generation
-            .is_some_and(|(shown, _)| shown != repo)
-        {
-            // Another repository: its own selection and filter state start fresh.
-            self.selection.clear();
-            self.cursor = None;
-            self.anchor = None;
-            self.staged_side = false;
-        }
         self.update_composer_context(&model, cx);
         self.load_last_commit(&model, cx);
         if self.derived.generation != Some(generation) || self.derive_task.is_some() {
@@ -605,7 +621,7 @@ impl Changes {
         let guard = interrupt.on_drop();
         self.derive_task = Some(cx.spawn(async move |this, cx| {
             let _interrupt_on_drop = guard;
-            let (dirs, list) = cx
+            let (dirs, list, known) = cx
                 .background_spawn(async move {
                     let dirs = match known_dirs {
                         Some(dirs) => dirs,
@@ -616,17 +632,21 @@ impl Changes {
                         None => Arc::default(),
                     };
                     let list = rows::build(&status, &dirs, &options);
-                    (dirs, list)
+                    (dirs, list, KnownPaths::of(&status))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.derive_task = None;
+                if this.repo_id(cx) != Some(generation.0) {
+                    // Another repository was opened meanwhile: this list is not its.
+                    return;
+                }
                 this.untracked_dirs = (Some(generation), dirs);
                 this.derived = Derived {
                     list,
                     generation: Some(generation),
                 };
-                this.stage_new_changes(cx);
+                this.stage_new_changes(known, cx);
                 this.after_derive(cx);
                 cx.notify();
             })
@@ -654,7 +674,7 @@ impl Changes {
     /// to its neighbour), lets the diff follow, and updates the counts shown elsewhere.
     fn after_derive(&mut self, cx: &mut Context<'_, Self>) {
         let list = &self.derived.list;
-        self.selection.retain(|key| list.find(key).is_some());
+        list.retain_listed(&mut self.selection);
         if let Some(cursor) = &self.cursor
             && list.find(cursor).is_none()
         {
@@ -749,7 +769,7 @@ impl Changes {
         }));
     }
 
-    /// Stages paths whose working tree started changing since the last status, when
+    /// Stages paths whose working tree started changing between the last status and `now`, when
     /// `behaviour.stage_new_changes` is on. The first status of a repository only
     /// records what is there.
     ///
@@ -757,28 +777,11 @@ impl Changes {
     /// the user unstages, wholly or one hunk, gains one too, but its staged blob changes (or
     /// disappears) in the same status (the change moved from the index to the working tree):
     /// that is not new work, so it stays unstaged.
-    fn stage_new_changes(&mut self, cx: &mut Context<'_, Self>) {
+    fn stage_new_changes(&mut self, now: KnownPaths, cx: &mut Context<'_, Self>) {
         let Some(model) = self.model(cx) else {
             return;
         };
         let repo = model.read(cx).id;
-        let Some(snapshot) = model.read(cx).snapshot().cloned() else {
-            return;
-        };
-        let entries = snapshot
-            .status
-            .entries
-            .iter()
-            .filter(|entry| entry.conflict.is_none());
-        let mut now = KnownPaths::default();
-        for entry in entries {
-            if entry.index.is_some() {
-                now.index.insert(entry.path.clone(), entry.index_oid);
-            }
-            if entry.worktree.is_some() {
-                now.worktree.insert(entry.path.clone());
-            }
-        }
         let enabled = AppState::global(cx)
             .settings
             .read(cx)
@@ -788,12 +791,10 @@ impl Changes {
         let new = self
             .known_paths
             .get(&repo)
+            .filter(|_| enabled)
             .map(|previous| now.started_changing_since(previous));
         self.known_paths.insert(repo, now);
-        let Some(new) = new else {
-            return;
-        };
-        if enabled && !new.is_empty() {
+        if let Some(new) = new.filter(|new| !new.is_empty()) {
             self.staging_task = Some(staging::stage_new(&model, new, cx));
         }
     }
@@ -860,7 +861,7 @@ impl Changes {
     }
 
     /// A commit was made: the focus returns to the list when that repository is still on
-    /// screen, and Commit and Push pushes the repository that committed, whichever is active
+    /// screen and the next message was not begun meanwhile, and Commit and Push pushes the repository that committed, whichever is active
     /// now.
     fn on_composer_event(
         &mut self,
@@ -868,8 +869,12 @@ impl Changes {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let ComposerEvent::Committed { push, model } = event;
-        if self.model(cx).as_ref() == Some(model) {
+        let ComposerEvent::Committed {
+            push,
+            typing,
+            model,
+        } = event;
+        if !typing && self.model(cx).as_ref() == Some(model) {
             window.focus(&self.list_focus, cx);
         }
         if *push && let Some(controller) = crate::sync::SyncController::global(cx) {
@@ -1245,19 +1250,12 @@ impl Changes {
 
     /// Moves the cursor to the file row after the last of `gone` that is not itself in
     /// `gone`, else the nearest one before it; with none left, clears it (the refresh then
-    /// picks the first row).
+    /// picks the first row). Rows that left the list already move nothing.
     fn step_past(&mut self, gone: &[FileRow], cx: &mut Context<'_, Self>) {
-        let is_gone = |key: &RowKey| gone.iter().any(|row| &row.key == key);
-        let keys = self.derived.list.file_rows().map(|row| &row.key);
-        let keys: Vec<&RowKey> = keys.collect();
-        let Some(last) = keys.iter().rposition(|key| is_gone(key)) else {
-            return;
-        };
-        let after = keys.iter().skip(last + 1).find(|key| !is_gone(key));
-        let before = keys.iter().take(last).rev().find(|key| !is_gone(key));
-        if let Some(key) = after.or(before).map(|key| (*key).clone()) {
+        let list = &self.derived.list;
+        if let Some(key) = list.beside(gone).cloned() {
             self.select(key, false, cx);
-        } else {
+        } else if gone.iter().any(|row| list.find(&row.key).is_some()) {
             self.cursor = None;
             self.selection.clear();
             cx.notify();

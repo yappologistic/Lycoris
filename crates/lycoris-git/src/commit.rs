@@ -126,7 +126,8 @@ impl Repository {
     /// started get what Ctrl+C sends (SIGTERM and SIGKILL follow for those that do not listen),
     /// and the call returns once they are gone. [`GitError::Cancelled`] then means that there is
     /// no commit: `HEAD` and the index are as they were before the call, whatever a hook had
-    /// staged. Files a hook had already rewritten stay rewritten, as after Ctrl+C in a terminal.
+    /// staged (only an index made during the call, where there was none, stays). Files a hook had
+    /// already rewritten stay rewritten, as after Ctrl+C in a terminal.
     /// When git had already made the commit (a `post-commit` hook was running, say), it stays
     /// and the outcome is [`CommitOutcome::Committed`], without the hook output.
     pub fn create_commit_reporting(
@@ -275,8 +276,13 @@ impl Repository {
             Some(before) if request.amend => commit.parents == self.commit(before)?.parents,
             before => commit.parents.first().copied() == before,
         };
-        let summary = request.message.lines().next().unwrap_or_default().trim();
-        if !follows || !commit.message.contains_str(summary) {
+        let summary = request
+            .message
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        if !follows || summary.is_empty() || !commit.message.contains_str(summary) {
             return Ok(None);
         }
         if commit.parents.len() > 1 && matches!(self.operation()?, Operation::Merge { .. }) {
@@ -339,7 +345,8 @@ impl IndexFile {
 
     /// Writes the bytes back the way git writes an index, through `index.lock`, so that a git
     /// running elsewhere never sees half of it. While another git holds the lock the index is
-    /// that one's to write, and stays.
+    /// that one's to write, and stays. So does an index made since where there was none: it may
+    /// hold what the user staged elsewhere meanwhile, not only what a hook did.
     fn put_back(self) -> Result<(), GitError> {
         let Some((bytes, modified, permissions)) = self.contents else {
             return Ok(());

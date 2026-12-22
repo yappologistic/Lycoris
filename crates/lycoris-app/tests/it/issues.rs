@@ -35,7 +35,7 @@ use crate::pull_requests::{
     ORIGIN, exchange, fixture, get, graphql, no_collaborators, no_templates, repository,
 };
 use crate::repositories::{open_app, sign_in, viewer};
-use crate::support::TestApp;
+use crate::support::{TestApp, active_model, app_state};
 
 /// The list's probe: the most recently updated issue of any state.
 const PROBE: &str = "https://api.github.com/repos/ada/widgets/issues?state=all&sort=updated&direction=desc&per_page=1";
@@ -397,6 +397,45 @@ pub(crate) fn list_after_creating_13() -> Vec<String> {
         ),
         open_page(&first_page, true),
     ]
+}
+
+/// A second repository with one commit, whose `origin` names ada/gadgets.
+fn gadgets() -> TestRepo {
+    let repo = TestRepo::script("write a.txt one\ncommit First");
+    repo.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/ada/gadgets.git",
+    ]);
+    repo
+}
+
+/// What ada/gadgets' list asks when shown: its probe and its first page, one issue.
+fn gadgets_list() -> [String; 2] {
+    let probe = get(
+        "https://api.github.com/repos/ada/gadgets/issues?state=all&sort=updated&direction=desc&per_page=1",
+        json!([{ "number": 3, "state": "open", "updated_at": "2026-12-03T10:00:00Z" }]),
+    );
+    let mut gadget = row(3, "The gadget hums");
+    gadget["url"] = json!("https://github.com/ada/gadgets/issues/3");
+    let page = graphql(
+        "IssueList",
+        json!({ "owner": "ada", "name": "gadgets", "states": ["OPEN"], "after": null }),
+        json!({
+            "rateLimit": rate_limit(),
+            "repository": {
+                "hasIssuesEnabled": true,
+                "viewerPermission": "WRITE",
+                "issues": {
+                    "totalCount": 1,
+                    "pageInfo": { "endCursor": null, "hasNextPage": false },
+                    "nodes": [gadget]
+                }
+            }
+        }),
+    );
+    [probe, page]
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1519,28 +1558,7 @@ fn the_issue_metadata_column_sits_beside_the_timeline_at_any_width(cx: &mut Test
 #[gpui::test]
 fn issues_follow_a_repository_opened_while_hidden(cx: &mut TestAppContext) {
     // Shown again over ada/gadgets, the list probes and reads that repository's first page.
-    let gadgets_probe = get(
-        "https://api.github.com/repos/ada/gadgets/issues?state=all&sort=updated&direction=desc&per_page=1",
-        json!([{ "number": 3, "state": "open", "updated_at": "2026-12-03T10:00:00Z" }]),
-    );
-    let mut gadget = row(3, "The gadget hums");
-    gadget["url"] = json!("https://github.com/ada/gadgets/issues/3");
-    let gadgets_page = graphql(
-        "IssueList",
-        json!({ "owner": "ada", "name": "gadgets", "states": ["OPEN"], "after": null }),
-        json!({
-            "rateLimit": rate_limit(),
-            "repository": {
-                "hasIssuesEnabled": true,
-                "viewerPermission": "WRITE",
-                "issues": {
-                    "totalCount": 1,
-                    "pageInfo": { "endCursor": null, "hasNextPage": false },
-                    "nodes": [gadget]
-                }
-            }
-        }),
-    );
+    let [gadgets_probe, gadgets_page] = gadgets_list();
     let (app, _transport, cx) = signed_in(
         widgets(),
         vec![
@@ -1553,13 +1571,7 @@ fn issues_follow_a_repository_opened_while_hidden(cx: &mut TestAppContext) {
     );
     press("ctrl-4", cx);
     press("ctrl-1", cx);
-    let other = TestRepo::script("write a.txt one\ncommit First");
-    other.git(&[
-        "remote",
-        "add",
-        "origin",
-        "https://github.com/ada/gadgets.git",
-    ]);
+    let other = gadgets();
     cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
     cx.run_until_parked();
     press("ctrl-4", cx);
@@ -2012,4 +2024,241 @@ fn a_rows_menu_closes_when_its_issue_leaves_the_list(cx: &mut TestAppContext) {
     assert_eq!(numbers(&app, cx), [12], "the poll dropped the menu's issue");
     assert!(!menu_open(cx), "the menu went with its issue");
     assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// Esc never throws away the answers typed into an issue form, which no draft keeps: the
+/// sheet stays and says what discards them. With nothing answered it closes.
+#[gpui::test]
+fn escape_keeps_an_issue_form_with_answers_open(cx: &mut TestAppContext) {
+    let mut exchanges = vec![probe(), open_page(&rows(), true)];
+    // The sheet opens twice, and the list is read again each time it closes.
+    for _ in 0..2 {
+        exchanges.extend([probe(), open_page(&rows(), true)]);
+    }
+    exchanges.extend(templates());
+    exchanges.extend(templates());
+    let (app, _transport, cx) = signed_in(widgets(), exchanges, cx);
+    let open = |cx: &mut VisualTestContext| {
+        screen(&app, cx).read_with(cx, |screen, _| screen.create_sheet().is_some())
+    };
+    press("ctrl-4", cx);
+    press("ctrl-i", cx);
+    assert!(open(cx));
+    press("escape", cx);
+    assert!(!open(cx), "nothing was typed");
+
+    press("ctrl-i", cx);
+    press("enter", cx);
+    cx.simulate_input("It crashes");
+    press("escape", cx);
+    assert!(open(cx), "the answer would be lost");
+    assert!(drawn("issue-create-error", cx), "the sheet says so");
+    // From the title too, where Esc means the same.
+    let sheet = screen(&app, cx).read_with(cx, |screen, _| screen.create_sheet().cloned());
+    let title = sheet.unwrap().read_with(cx, |sheet, cx| {
+        gpui::Focusable::focus_handle(sheet.title_field().read(cx), cx)
+    });
+    cx.update(|window, cx| window.focus(&title, cx));
+    cx.run_until_parked();
+    press("escape", cx);
+    assert!(open(cx));
+
+    click("issue-create-cancel", cx);
+    assert!(!open(cx), "Cancel discards them");
+}
+
+/// An issue opened while another repository was active, as the Inbox does, and kept since:
+/// opened again from its own repository's list it offers what an issue there offers.
+#[gpui::test]
+fn an_issue_kept_from_another_repository_can_have_its_branch_here(cx: &mut TestAppContext) {
+    let [gadgets_probe, gadgets_page] = gadgets_list();
+    let (app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&rows(), true),
+            detail_probe(12),
+            detail_12(),
+            // Opened again, it asks once more.
+            detail_probe(12),
+            detail_12(),
+            gadgets_probe,
+            gadgets_page,
+        ],
+        cx,
+    );
+    transport.allow_unused("how often a kept issue is read again is not what this checks");
+    let here = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let other = gadgets();
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(lycoris_app::issues::OpenIssue {
+                repo: lycoris_git::RemoteRepo {
+                    host: "github.com".to_owned(),
+                    owner: "ada".to_owned(),
+                    name: "widgets".to_owned(),
+                },
+                number: 12,
+            }),
+            cx,
+        );
+    });
+    redraw(cx);
+    assert_eq!(shown_issue(&app, cx).map(|(number, _)| number), Some(12));
+
+    let workspace = app_state(cx, |state, _| state.workspace.clone());
+    workspace.update(cx, |workspace, cx| workspace.activate(here, cx));
+    cx.run_until_parked();
+    open_12(&app, cx);
+    cx.dispatch_action(lycoris_app::issues::CreateBranch);
+    redraw(cx);
+    assert!(
+        dialog::<IssueBranchDialog>(&app, cx).is_some(),
+        "the branch dialog opened"
+    );
+}
+
+/// Closing an issue of another repository, opened from the Inbox, leaves the active
+/// repository's issue of the same number as its list has it.
+#[gpui::test]
+fn closing_another_repositorys_issue_leaves_the_row_of_that_number_alone(cx: &mut TestAppContext) {
+    let page = |after: Option<&str>, next: Option<&str>, node: Value| {
+        graphql(
+            "IssueList",
+            json!({ "owner": "ada", "name": "gadgets", "states": ["OPEN"], "after": after }),
+            json!({
+                "rateLimit": rate_limit(),
+                "repository": {
+                    "hasIssuesEnabled": true,
+                    "viewerPermission": "WRITE",
+                    "issues": {
+                        "totalCount": 2,
+                        "pageInfo": { "endCursor": next, "hasNextPage": next.is_some() },
+                        "nodes": [node]
+                    }
+                }
+            }),
+        )
+    };
+    let [gadgets_probe, _] = gadgets_list();
+    // Closed while the list was read: a refused close elsewhere must not reopen it either.
+    let mut twelve = row(12, "The gadget rattles");
+    twelve["state"] = json!("CLOSED");
+    let (app, transport, cx) = signed_in(
+        gadgets(),
+        vec![
+            gadgets_probe,
+            page(None, Some("two"), row(3, "The gadget hums")),
+            page(Some("two"), None, twelve),
+            detail_probe(12),
+            detail_12(),
+            exchange(
+                json!({ "method": "PATCH", "url": format!("{ISSUES}/12") }),
+                403,
+                json!({ "message": "You can't perform that action at this time." }),
+            ),
+        ],
+        cx,
+    );
+    press("ctrl-4", cx);
+    assert_eq!(numbers(&app, cx), [3, 12]);
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(lycoris_app::issues::OpenIssue {
+                repo: lycoris_git::RemoteRepo {
+                    host: "github.com".to_owned(),
+                    owner: "ada".to_owned(),
+                    name: "widgets".to_owned(),
+                },
+                number: 12,
+            }),
+            cx,
+        );
+    });
+    redraw(cx);
+    assert_eq!(shown_issue(&app, cx), Some((12, Some(IssueState::Open))));
+
+    click("composer-action-1", cx);
+    assert_eq!(sent(&transport, "PATCH", &format!("{ISSUES}/12")).len(), 1);
+    let state = screen(&app, cx).read_with(cx, |screen, cx| {
+        let list = screen.list().unwrap().read(cx);
+        list.rows(cx)
+            .find(|row| row.number == 12)
+            .map(|row| row.state)
+    });
+    assert_eq!(
+        state,
+        Some(IssueState::Closed(None)),
+        "the gadget's own state"
+    );
+}
+
+/// A close GitHub refuses is not announced as done, and leaves the row of a later page as it
+/// was.
+#[gpui::test]
+fn a_refused_close_takes_back_its_toast_and_the_row_of_a_later_page(cx: &mut TestAppContext) {
+    let page = |after: Option<&str>, next: Option<&str>, nodes: Value| {
+        graphql(
+            "IssueList",
+            json!({ "owner": "ada", "name": "widgets", "states": ["OPEN"], "after": after }),
+            json!({
+                "rateLimit": rate_limit(),
+                "repository": {
+                    "hasIssuesEnabled": true,
+                    "viewerPermission": "WRITE",
+                    "issues": {
+                        "totalCount": 2,
+                        "pageInfo": { "endCursor": next, "hasNextPage": next.is_some() },
+                        "nodes": nodes
+                    }
+                }
+            }),
+        )
+    };
+    let (app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            page(
+                None,
+                Some("two"),
+                json!([row(12, "The widget stops spinning")]),
+            ),
+            page(
+                Some("two"),
+                None,
+                json!([row(11, "Document the spin rate")]),
+            ),
+            detail_probe(11),
+            detail(11, "Document the spin rate", "OPEN", None),
+            exchange(
+                json!({ "method": "PATCH", "url": format!("{ISSUES}/11") }),
+                403,
+                json!({ "message": "You can't perform that action at this time." }),
+            ),
+        ],
+        cx,
+    );
+    press("ctrl-4", cx);
+    assert_eq!(numbers(&app, cx), [12, 11]);
+    press("down enter", cx);
+    assert_eq!(shown_issue(&app, cx), Some((11, Some(IssueState::Open))));
+
+    click("composer-action-1", cx);
+    assert_eq!(sent(&transport, "PATCH", &format!("{ISSUES}/11")).len(), 1);
+    assert_eq!(shown_issue(&app, cx), Some((11, Some(IssueState::Open))));
+    let toast = last_toast(cx).map(|toast| toast.title);
+    assert!(
+        toast.as_ref().is_none_or(|title| !title.contains("Closed")),
+        "{toast:?}"
+    );
+    let state = screen(&app, cx).read_with(cx, |screen, cx| {
+        let list = screen.list().unwrap().read(cx);
+        list.rows(cx)
+            .find(|row| row.number == 11)
+            .map(|row| row.state)
+    });
+    assert_eq!(state, Some(IssueState::Open));
 }

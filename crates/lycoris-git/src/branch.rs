@@ -169,40 +169,6 @@ impl Repository {
         Ok(FastForwardOutcome::Moved { from: tip })
     }
 
-    /// Points local branch `name` at `to`, wherever that is (forward, back or sideways), if it
-    /// still points at `expected_old`: `git update-ref -m "reset: moving to <to>"
-    /// refs/heads/<name> <to> <expected_old>`. Unlike deleting and recreating it, the branch
-    /// keeps its reflog (the old tip stays reachable there) and its `branch.<name>.*` settings.
-    ///
-    /// Refused, with nothing changed: [`RefError::NotFound`] without such a branch,
-    /// [`RefError::CheckedOut`] when it is checked out in any worktree (its files would be
-    /// left behind), and [`RefError::Git`] when it moved since `expected_old` was read.
-    ///
-    /// Destructive: the write queue records it as [`OpKind::Reset`](crate::OpKind) with
-    /// [`CaptureScope::with_branch`](crate::CaptureScope::with_branch) so undo moves it back.
-    pub fn reset_branch(&self, name: &str, to: Oid, expected_old: Oid) -> Result<(), RefError> {
-        let full = branch_ref(name.as_bytes().as_bstr());
-        if self.ref_value(full.as_bstr())?.is_none() {
-            return Err(RefError::NotFound {
-                name: name.to_owned(),
-            });
-        }
-        if self.checked_out_anywhere(full.as_bstr())? {
-            return Err(RefError::CheckedOut {
-                name: name.to_owned(),
-            });
-        }
-        self.git()
-            .args(["update-ref", "-m", &format!("reset: moving to {to}")])
-            .arg("--end-of-options")
-            .arg(full.to_os_str_lossy())
-            .arg(to.to_string())
-            .arg(expected_old.to_string())
-            .run(&Interrupt::new())?
-            .ensure_success()?;
-        Ok(())
-    }
-
     /// Whether the branch ref `full` is checked out in any worktree of the repository.
     fn checked_out_anywhere(&self, full: &BStr) -> Result<bool, GitError> {
         let worktree = self

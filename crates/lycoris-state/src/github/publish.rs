@@ -9,7 +9,8 @@
 //! 3. `POST` creates it; GitHub's own "name already exists" answer is the same field error.
 //! 4. One network job on the repository's write queue adds the remote (unless a previous
 //!    attempt already did, so the task centre's Retry works) and pushes the branch with
-//!    `--set-upstream`, authenticating through the session's credential listener.
+//!    `--set-upstream`, authenticating through the session's credential listener. When it
+//!    fails the repository exists, which [`PublishError::Push`] says.
 
 use std::path::PathBuf;
 
@@ -82,10 +83,19 @@ pub enum PublishError {
     /// Reading the remotes failed.
     #[error(transparent)]
     Git(GitError),
-    /// The job adding the remote and pushing failed. The repository exists on GitHub; the
-    /// task centre offers a retry.
+    /// The local repository cannot run jobs (it is not open); nothing was created.
     #[error(transparent)]
     Job(JobError),
+    /// GitHub created the repository, but the job adding the remote and pushing failed. The
+    /// task centre offers a retry; publishing again would only find the name taken.
+    #[error("created {} on GitHub, but the push failed", repo.full_name)]
+    Push {
+        /// The repository GitHub created.
+        repo: Box<Repo>,
+        /// Why the job failed.
+        #[source]
+        error: JobError,
+    },
 }
 
 /// Publishes the repository of `model` as described by `request`.
@@ -122,14 +132,16 @@ pub fn publish(
         }
         let repo = create(&client, &request, &session, cx).await?;
         let job = push_job(&request, &repo, access);
-        let pushed = model
-            .update(cx, |model, cx| model.enqueue(job, cx))
-            .await
-            .map_err(PublishError::Job)?;
-        Ok(Published {
-            repo,
-            push: pushed.value,
-        })
+        match model.update(cx, |model, cx| model.enqueue(job, cx)).await {
+            Ok(pushed) => Ok(Published {
+                repo,
+                push: pushed.value,
+            }),
+            Err(error) => Err(PublishError::Push {
+                repo: Box::new(repo),
+                error,
+            }),
+        }
     })
 }
 

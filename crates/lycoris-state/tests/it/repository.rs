@@ -376,7 +376,6 @@ fn reaching_the_watch_limit_is_reported_once(cx: &mut TestAppContext) {
     deliver(&model, WatchEvent::WatchLimitReached, cx);
     advance(cx, 2_000);
 
-    assert!(model.read_with(cx, |model, _| model.is_watch_limited()));
     assert_eq!(
         fixture.notice_titles(cx),
         ["Live updates are limited in repo"]

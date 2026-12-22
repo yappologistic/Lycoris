@@ -72,6 +72,7 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - A failing hook or signing error is shown in place with its output.
 - The message completes `#` issues and pull requests, `@` people and `:` emoji from what is already cached.
 - `Ctrl+Enter` commits; `Ctrl+Shift+Enter` commits and pushes.
+- You can start the next message while a commit runs: what you typed since stays in the fields.
 
 Notes above the commit box say what GitHub will make of the commit:
 
@@ -180,7 +181,7 @@ For each file you get a diff that shows the conflict markers, one-click choices 
 The built-in conflict editor (`Enter` on a conflicted file) resolves a file block by block: the current side, the incoming side, both, or your own edit, with the base on request.
 
 While an operation is in progress, commands that would tangle with it say so instead of running: switching branches and "Undo last commit" ask you to finish or abort it first, and during a merge "Discard all changes" points to aborting the merge, since discarding everything would record the other branch as merged without its changes.
-"Amend last commit" is unavailable while a merge, a stopped cherry-pick or revert, or a rebase stopped on conflicts still waits for its commit: the commit below it is not the one you mean to amend. At a rebase's `edit` stop it works as usual. An amend replaces only the commit whose message the composer loaded when Amend was turned on: if another commit was made since (in a terminal, for instance), nothing is amended and a notice says to turn Amend off and on again.
+"Amend last commit" is unavailable while a merge, a stopped cherry-pick or revert, or a rebase stopped on conflicts still waits for its commit: the commit below it is not the one you mean to amend. At a rebase's `edit` stop it works as usual. An amend replaces only the commit whose message the composer loaded when Amend was turned on, also after a restart: if another commit was made since (in a terminal, for instance), nothing is amended and a notice says to turn Amend off and on again.
 
 Undoing a merge commit ("Undo last commit", or `Ctrl+Z` after the commit that concluded a merge) puts the merge back in progress with its result staged, so committing again makes the merge again and Abort drops it.
 
@@ -266,6 +267,7 @@ The current branch's pull request and its checks sit in the title bar.
 **Issues** (`Ctrl+4`) lists, filters and opens the repository's issues.
 
 - Create an issue (`Ctrl+I`), with templates.
+  A title and text you leave unsent are there when you open it again; the answers in an issue form are not kept, so `Esc` leaves a form with answers open.
 - Comment, close with a reason, reopen and lock.
 - Rename an issue in place: click its title or press `F2`.
 - Create a branch for an issue, linked on GitHub when you may.
@@ -282,6 +284,8 @@ The current branch's pull request and its checks sit in the title bar.
 - Re-run failed or all jobs, cancel, and approve a run.
 - Run a workflow with its inputs.
 - Download artifacts, review a waiting deployment, and look at earlier attempts.
+  Re-run and cancel always act on the latest attempt.
+- `F5` also reads a finished job's log again that could not be loaded.
 
 ## Inbox
 

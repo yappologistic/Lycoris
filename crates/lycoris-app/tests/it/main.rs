@@ -41,6 +41,10 @@ mod diff_pane;
 // `screens`.
 #[cfg(test)]
 mod goto;
+// Holds a counting view and helpers outside `#[test]` functions, marked as test code like
+// `screens`.
+#[cfg(test)]
+mod frame_work;
 // Uses the shared helpers of `repositories` and `pull_requests`, marked as test code like
 // `screens`.
 #[cfg(test)]

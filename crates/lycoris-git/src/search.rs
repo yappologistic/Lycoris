@@ -1059,7 +1059,9 @@ impl Repository {
         let Some(head_oid) = head.oid() else {
             return Ok(Some(SearchEnd::Done { scanned: 0 }));
         };
-        let Some(matched_ids) = self.walk_path_bloom_ids(query, &[head_oid], interrupt)? else {
+        let Some((matched_ids, hybrid)) =
+            self.walk_path_bloom_ids(query, &[head_oid], interrupt)?
+        else {
             return Ok(None);
         };
         if interrupt.is_interrupted() {
@@ -1100,7 +1102,7 @@ impl Repository {
             matched_set.insert(oid);
         }
         if !matched_set.is_empty() {
-            let refs = self.log_refs_for_commits(head, &matched_set)?;
+            let refs = self.log_refs_for_commits(head, &matched_set, hybrid.commit_graph())?;
             for summary in &mut matched {
                 if let Some(labels) = refs.labels_for(&summary.oid) {
                     summary.refs = labels.to_vec();
@@ -1155,7 +1157,7 @@ impl Repository {
         if tips.is_empty() {
             return Ok(Some(SearchEnd::Done { scanned: 0 }));
         }
-        let Some(matched_ids) = self.walk_path_bloom_ids(query, &tips, interrupt)? else {
+        let Some((matched_ids, _)) = self.walk_path_bloom_ids(query, &tips, interrupt)? else {
             return Ok(None);
         };
         let reader = CommitReader::new(self, refs.clone());
@@ -1229,7 +1231,10 @@ impl Repository {
         query: &CommitQuery,
         tips: &[Oid],
         interrupt: &Interrupt,
-    ) -> Result<Option<Vec<Oid>>, GitError> {
+    ) -> Result<Option<(Vec<Oid>, HybridGraph)>, GitError> {
+        const NO_PARENT: u32 = u32::MAX;
+        const MULTI_PARENT: u32 = u32::MAX - 1;
+
         let Some(path) = query.path() else {
             return Ok(None);
         };
@@ -1259,6 +1264,10 @@ impl Repository {
                 tip_nodes.push(node);
             }
         }
+        let n = hybrid.len();
+        if n >= MULTI_PARENT as usize {
+            return Ok(None);
+        }
         // Sort tips descending by the date git orders them by (stable, matching
         // `commit_list_sort_by_date`): unsigned, so a pre-1970 tip sorts first, as in git.
         tip_nodes.sort_by_key(|&n| Reverse(hybrid.git_date(n)));
@@ -1268,42 +1277,47 @@ impl Repository {
         let object_hash = repo.object_hash();
         let key = BloomKey::new(path.as_ref());
 
-        // Step 1: discover simplified parent graph and path-matching commits.
-        let n = hybrid.len();
+        // Step 1: discover simplified parent graph, matches, and indegrees in one pass.
         let mut visited = vec![false; n];
         let mut is_match = vec![false; n];
-        // Overrides only when simplified parents differ from the default `[p0]` (or `[]` for roots).
+        let mut indegree = vec![0_u32; n];
+        let mut first_parent = vec![NO_PARENT; n];
+        // Overrides only when a non-TREESAME merge keeps multiple parents.
         let mut simplified: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut stack: Vec<u32> = Vec::with_capacity(tip_nodes.len());
         for &tip in &tip_nodes {
             visited[tip as usize] = true;
             stack.push(tip);
         }
-        let mut visited_order: Vec<u32> = Vec::new();
+        let mut any_match = false;
         let mut parents = Vec::new();
         let mut tree_buf = Vec::new();
         let mut steps = 0_usize;
 
         while let Some(node) = stack.pop() {
-            visited_order.push(node);
             steps += 1;
             if steps.is_multiple_of(4_096) && interrupt.is_interrupted() {
                 return Err(GitError::Cancelled {
                     what: "history search".to_owned(),
                 });
             }
-            if hybrid.parents(node, &mut parents).is_err() {
-                return Ok(None);
-            }
             // Fast Bloom prune: guaranteed TREESAME to first parent (or absent in root).
             if node < graph_len && !bloom.maybe_changed(node, &key) {
-                if let Some(&p0) = parents.first()
-                    && !visited[p0 as usize]
-                {
-                    visited[p0 as usize] = true;
-                    stack.push(p0);
+                let Ok(p0) = hybrid.first_parent(node) else {
+                    return Ok(None);
+                };
+                if let Some(p0) = p0 {
+                    first_parent[node as usize] = p0;
+                    indegree[p0 as usize] += 1;
+                    if !visited[p0 as usize] {
+                        visited[p0 as usize] = true;
+                        stack.push(p0);
+                    }
                 }
                 continue;
+            }
+            if hybrid.parents(node, &mut parents).is_err() {
+                return Ok(None);
             }
             let Ok(cur_tree) = hybrid.root_tree(node) else {
                 return Ok(None);
@@ -1313,6 +1327,7 @@ impl Repository {
             if parents.is_empty() {
                 if cur_entry.is_some() {
                     is_match[node as usize] = true;
+                    any_match = true;
                 }
             } else if parents.len() == 1 {
                 let p0 = parents[0];
@@ -1323,7 +1338,10 @@ impl Repository {
                     bloom::tree_entry(&odb, object_hash, p0_tree, path.as_ref(), &mut tree_buf);
                 if cur_entry != p0_entry {
                     is_match[node as usize] = true;
+                    any_match = true;
                 }
+                first_parent[node as usize] = p0;
+                indegree[p0 as usize] += 1;
                 if !visited[p0 as usize] {
                     visited[p0 as usize] = true;
                     stack.push(p0);
@@ -1343,47 +1361,34 @@ impl Repository {
                     }
                 }
                 if let Some(tp) = treesame {
-                    if tp != parents[0] {
-                        simplified.insert(node, vec![tp]);
-                    }
+                    first_parent[node as usize] = tp;
+                    indegree[tp as usize] += 1;
                     if !visited[tp as usize] {
                         visited[tp as usize] = true;
                         stack.push(tp);
                     }
                 } else {
                     is_match[node as usize] = true;
-                    simplified.insert(node, parents.clone());
+                    any_match = true;
+                    first_parent[node as usize] = MULTI_PARENT;
                     for &p in &parents {
+                        indegree[p as usize] += 1;
                         if !visited[p as usize] {
                             visited[p as usize] = true;
                             stack.push(p);
                         }
                     }
+                    simplified.insert(node, parents.clone());
                 }
             }
         }
 
         // Fast path: if no commit matched, skip topo ordering completely.
-        if !visited_order.iter().any(|&node| is_match[node as usize]) {
-            return Ok(Some(Vec::new()));
+        if !any_match {
+            return Ok(Some((Vec::new(), hybrid)));
         }
 
         // Step 2: Kahn's LIFO `--topo-order` over the simplified parent graph.
-        let mut indegree = vec![0_u32; n];
-        let mut scratch_p = Vec::new();
-        for &node in &visited_order {
-            if let Some(list) = simplified.get(&node) {
-                for &p in list {
-                    indegree[p as usize] += 1;
-                }
-            } else if hybrid.parents(node, &mut scratch_p).is_ok() {
-                if let Some(&p0) = scratch_p.first() {
-                    indegree[p0 as usize] += 1;
-                }
-            } else {
-                return Ok(None);
-            }
-        }
         // Push zero-indegree tips in reverse so newest tip pops first (matching GraphTopo).
         let mut ready: Vec<u32> = tip_nodes
             .iter()
@@ -1396,23 +1401,27 @@ impl Repository {
             if is_match[node as usize] {
                 out.push(hybrid.oid(node));
             }
-            if let Some(list) = simplified.get(&node) {
-                for &p in list {
+            match first_parent[node as usize] {
+                NO_PARENT => {}
+                MULTI_PARENT => {
+                    if let Some(list) = simplified.get(&node) {
+                        for &p in list {
+                            indegree[p as usize] -= 1;
+                            if indegree[p as usize] == 0 {
+                                ready.push(p);
+                            }
+                        }
+                    }
+                }
+                p => {
                     indegree[p as usize] -= 1;
                     if indegree[p as usize] == 0 {
                         ready.push(p);
                     }
                 }
-            } else if hybrid.parents(node, &mut scratch_p).is_ok()
-                && let Some(&p0) = scratch_p.first()
-            {
-                indegree[p0 as usize] -= 1;
-                if indegree[p0 as usize] == 0 {
-                    ready.push(p0);
-                }
             }
         }
-        Ok(Some(out))
+        Ok(Some((out, hybrid)))
     }
 
     /// Single-inflation graphless search: inflates each reachable commit once (in parallel

@@ -18,6 +18,10 @@
 //!   it is open), so the first frame has it and drawing never waits on anything.
 //!
 //! Escape, a click outside or the indicator again closes it and gives focus back.
+//!
+//! A command may print for hours. While the popover is closed only the running task's label is
+//! on screen, so the indicator keeps that text and redraws when it changes, not on every
+//! line printed: no view is cached, so a redraw is a frame of the whole window.
 
 use std::time::{Duration, Instant};
 
@@ -66,29 +70,32 @@ pub(crate) fn init(cx: &mut App) {
 /// popover is open.
 pub(crate) fn install(window: &mut Window, cx: &mut Context<'_, Shell>) -> Entity<TaskIndicator> {
     let indicator = cx.new(|cx| TaskIndicator::new(window, cx));
-    let tasks = AppState::global(cx).tasks.clone();
-    let shown = |indicator: &Entity<TaskIndicator>, cx: &App| {
-        let indicator = indicator.read(cx);
-        indicator.open || indicator.tasks.read(cx).running().next().is_some()
-    };
-    let update = {
-        let indicator = indicator.clone();
-        move |shell: &mut Shell, cx: &mut Context<'_, Shell>| {
-            let view = shown(&indicator, cx).then(|| indicator.clone().into());
+    // The indicator notifies when the tasks change what it shows.
+    let mut in_status_bar = false;
+    cx.observe(&indicator, move |shell, indicator, cx| {
+        let shown = {
+            let indicator = indicator.read(cx);
+            indicator.open || indicator.running.is_some()
+        };
+        if shown != in_status_bar {
+            in_status_bar = shown;
+            let view = shown.then(|| indicator.into());
             shell.set_status_slot(StatusSlot::BackgroundWork, view, cx);
         }
-    };
-    let on_tasks = update.clone();
-    cx.observe(&tasks, move |shell, _, cx| on_tasks(shell, cx))
-        .detach();
-    cx.observe(&indicator, move |shell, _, cx| update(shell, cx))
-        .detach();
+    })
+    .detach();
+    // Tasks may already run when the window is made anew: said once, as nothing changes then.
+    if indicator.read(cx).running.is_some() {
+        indicator.update(cx, |_, cx| cx.notify());
+    }
     indicator
 }
 
 /// The status-bar indicator and its popover.
 pub struct TaskIndicator {
     tasks: Entity<TaskCenter>,
+    /// What the status bar says about the running tasks; `None` while none runs.
+    running: Option<SharedString>,
     open: bool,
     focus: FocusHandle,
     /// What had focus before the popover opened.
@@ -117,14 +124,21 @@ impl std::fmt::Debug for TaskIndicator {
 impl TaskIndicator {
     fn new(_: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let tasks = AppState::global(cx).tasks.clone();
-        let subscription = cx.observe(&tasks, |indicator, _, cx| {
+        let subscription = cx.observe(&tasks, |indicator, tasks, cx| {
+            let running = running_text(tasks.read(cx));
+            let changed = indicator.running != running;
+            indicator.running = running;
             if indicator.open {
                 indicator.read_commands();
             }
-            cx.notify();
+            if changed || indicator.open {
+                cx.notify();
+            }
         });
+        let running = running_text(tasks.read(cx));
         TaskIndicator {
             tasks,
+            running,
             open: false,
             focus: cx.focus_handle(),
             restore_focus: None,
@@ -214,24 +228,11 @@ impl TaskIndicator {
     }
 
     fn render_trigger(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let tasks = self.tasks.read(cx);
-        let running: Vec<&TaskEntry> = tasks.running().collect();
+        // Not from the task centre: GPUI redraws a window for every change of an entity its
+        // last frame read.
+        let busy = self.running.is_some();
+        let text = self.running.clone().unwrap_or_else(|| "Tasks".into());
         let theme = cx.theme();
-        let text = running.first().map_or_else(
-            || SharedString::from("Tasks"),
-            |task| {
-                let percent = percent(task).map(|percent| format!(" {percent}%"));
-                let more = (running.len() > 1).then(|| format!(" and {} more", running.len() - 1));
-                format!(
-                    "{}{}{}",
-                    task.label,
-                    percent.unwrap_or_default(),
-                    more.unwrap_or_default()
-                )
-                .into()
-            },
-        );
-        let busy = !running.is_empty();
         // Toggles on press, like a menu trigger: the open popover closes itself on a press
         // outside it only after this handler stopped the event.
         let on_press = cx.listener(|indicator, _: &MouseDownEvent, window, cx| {
@@ -680,6 +681,17 @@ impl Render for TaskIndicator {
             .placement(PopoverPlacement::BelowStart)
             .popover(popover)
     }
+}
+
+/// "Fetching origin 46% and 2 more" for the tasks running now, or `None` without any.
+fn running_text(tasks: &TaskCenter) -> Option<SharedString> {
+    let mut running = tasks.running();
+    let task = running.next()?;
+    let percent = percent(task).map(|percent| format!(" {percent}%"));
+    let more = running.count();
+    let more = (more > 0).then(|| format!(" and {more} more"));
+    let (percent, more) = (percent.unwrap_or_default(), more.unwrap_or_default());
+    Some(format!("{}{percent}{more}", task.label).into())
 }
 
 /// How far a running task has got, when git reports a total.

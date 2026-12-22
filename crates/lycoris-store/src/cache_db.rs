@@ -285,8 +285,7 @@ pub struct CachedRepo {
     pub synced_at: DateTime<Utc>,
 }
 
-/// A pull request's list row. Its detail JSON is stored separately
-/// ([`CacheDb::set_pull_detail`]) and survives list refreshes.
+/// A pull request's list row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedPull {
     /// The repository it belongs to.
@@ -419,21 +418,6 @@ pub struct CachedRun {
     /// Last update, the list's sort key.
     pub updated_at: DateTime<Utc>,
     /// The API's JSON for the run.
-    pub json: String,
-}
-
-/// A workflow job as cached, with its steps in `json`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CachedJob {
-    /// GitHub's job id.
-    pub id: i64,
-    /// The run attempt it belongs to.
-    pub attempt: u32,
-    /// `queued`, `in_progress`, `completed`, ...
-    pub status: String,
-    /// `success`, `failure`, ... once completed.
-    pub conclusion: Option<String>,
-    /// The API's JSON for the job.
     pub json: String,
 }
 
@@ -801,42 +785,6 @@ impl CacheDb {
         })
     }
 
-    /// Stores a PR's detail JSON. Returns whether the PR's list row exists (the detail is
-    /// only stored next to one).
-    pub fn set_pull_detail(
-        &self,
-        repo: CachedRepoId,
-        number: u32,
-        json: &str,
-        synced_at: DateTime<Utc>,
-    ) -> Result<bool, StoreError> {
-        self.db.write(|tx| {
-            tx.execute(
-                "UPDATE pulls SET detail_json = ?3, detail_synced_at = ?4 WHERE repo_id = ?1 AND number = ?2",
-                params![repo.0, number, json, to_millis(synced_at)],
-            )
-            .map(|changed| changed > 0)
-        })
-    }
-
-    /// A PR's detail JSON and when it synced, if stored.
-    pub fn pull_detail(
-        &self,
-        repo: CachedRepoId,
-        number: u32,
-    ) -> Result<Option<(String, DateTime<Utc>)>, StoreError> {
-        let row = self.db.read(|conn| {
-            conn.query_row(
-                "SELECT detail_json, detail_synced_at FROM pulls
-                 WHERE repo_id = ?1 AND number = ?2 AND detail_json IS NOT NULL",
-                params![repo.0, number],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)),
-            )
-            .optional()
-        })?;
-        Ok(row.map(|(json, synced_at)| (json, from_millis(synced_at.unwrap_or_default()))))
-    }
-
     /// Drops the detail of closed or merged PRs not updated since `cutoff`, keeping their
     /// list rows for search; returns how many.
     pub fn evict_pull_details(&self, cutoff: DateTime<Utc>) -> Result<usize, StoreError> {
@@ -846,44 +794,6 @@ impl CacheDb {
                  WHERE state <> 'open' AND updated_at < ?1 AND detail_json IS NOT NULL",
                 [to_millis(cutoff)],
             )
-        })
-    }
-
-    /// Replaces the check runs stored for one head commit with `runs`: `(id, json)` pairs,
-    /// where `id` is GitHub's check run id (GitHub ids fit in `i64`).
-    pub fn replace_check_runs(
-        &self,
-        repo: CachedRepoId,
-        head_oid: &str,
-        runs: &[(i64, String)],
-    ) -> Result<(), StoreError> {
-        self.db.write(|tx| {
-            tx.execute("DELETE FROM check_runs WHERE repo_id = ?1 AND head_oid = ?2", params![repo.0, head_oid])?;
-            let mut insert = tx.prepare(
-                "INSERT OR REPLACE INTO check_runs (repo_id, head_oid, id, json) VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for (id, json) in runs {
-                insert.execute(params![repo.0, head_oid, id, json])?;
-            }
-            Ok(())
-        })
-    }
-
-    /// The check runs stored for a head commit, as `(id, json)` pairs ordered by id.
-    pub fn check_runs(
-        &self,
-        repo: CachedRepoId,
-        head_oid: &str,
-    ) -> Result<Vec<(i64, String)>, StoreError> {
-        self.db.read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT id, json FROM check_runs WHERE repo_id = ?1 AND head_oid = ?2 ORDER BY id",
-            )?;
-            statement
-                .query_map(params![repo.0, head_oid], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?
-                .collect()
         })
     }
 
@@ -1241,58 +1151,6 @@ impl CacheDb {
                         actor: row.get(7)?,
                         updated_at: from_millis(row.get(8)?),
                         json: row.get(9)?,
-                    })
-                })?
-                .collect()
-        })
-    }
-
-    /// Replaces the jobs stored for one run with `jobs`.
-    pub fn replace_jobs(
-        &self,
-        repo: CachedRepoId,
-        run_id: i64,
-        jobs: &[CachedJob],
-    ) -> Result<(), StoreError> {
-        self.db.write(|tx| {
-            tx.execute(
-                "DELETE FROM jobs WHERE repo_id = ?1 AND run_id = ?2",
-                params![repo.0, run_id],
-            )?;
-            let mut insert = tx.prepare(
-                "INSERT OR REPLACE INTO jobs (repo_id, run_id, id, attempt, status, conclusion, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )?;
-            for job in jobs {
-                insert.execute(params![
-                    repo.0,
-                    run_id,
-                    job.id,
-                    job.attempt,
-                    job.status,
-                    job.conclusion,
-                    job.json
-                ])?;
-            }
-            Ok(())
-        })
-    }
-
-    /// The jobs stored for one run, ordered by id.
-    pub fn jobs(&self, repo: CachedRepoId, run_id: i64) -> Result<Vec<CachedJob>, StoreError> {
-        self.db.read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT id, attempt, status, conclusion, json FROM jobs
-                 WHERE repo_id = ?1 AND run_id = ?2 ORDER BY id",
-            )?;
-            statement
-                .query_map(params![repo.0, run_id], |row| {
-                    Ok(CachedJob {
-                        id: row.get(0)?,
-                        attempt: row.get(1)?,
-                        status: row.get(2)?,
-                        conclusion: row.get(3)?,
-                        json: row.get(4)?,
                     })
                 })?
                 .collect()

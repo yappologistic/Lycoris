@@ -257,7 +257,7 @@ fn repositories_upsert_with_stable_ids() {
 }
 
 #[test]
-fn pulls_filter_by_state_sort_by_update_and_keep_their_detail() {
+fn pulls_filter_by_state_and_sort_by_update() {
     let (_root, _paths, db) = open();
     let repo = repo(&db, "github.com", "a");
     db.upsert_pull(&pull(repo, 1, "open", 10, "feature"))
@@ -265,11 +265,6 @@ fn pulls_filter_by_state_sort_by_update_and_keep_their_detail() {
     db.upsert_pull(&pull(repo, 2, "closed", 30, "old")).unwrap();
     db.upsert_pull(&pull(repo, 3, "open", 20, "feature"))
         .unwrap();
-    assert!(
-        db.set_pull_detail(repo, 1, "{\"body\":\"details\"}", at(11))
-            .unwrap()
-    );
-    assert!(!db.set_pull_detail(repo, 99, "{}", at(11)).unwrap());
 
     let open: Vec<u32> = db
         .pulls(repo, Some("open"))
@@ -290,12 +285,6 @@ fn pulls_filter_by_state_sort_by_update_and_keep_their_detail() {
     refreshed.title = "Renamed".to_owned();
     db.upsert_pull(&refreshed).unwrap();
     assert_eq!(db.pulls(repo, Some("open")).unwrap()[0], refreshed);
-    assert_eq!(
-        db.pull_detail(repo, 1).unwrap(),
-        Some(("{\"body\":\"details\"}".to_owned(), at(11))),
-        "a list refresh keeps the detail"
-    );
-    assert_eq!(db.pull_detail(repo, 3).unwrap(), None);
 
     let heads: Vec<u32> = db
         .pulls_for_head(repo, "feature")
@@ -306,49 +295,37 @@ fn pulls_filter_by_state_sort_by_update_and_keep_their_detail() {
     assert_eq!(heads, [1, 3]);
 }
 
+/// Cache files of earlier versions may hold pull request details, which nothing writes now.
 #[test]
 fn detail_eviction_spares_open_and_recent_pulls() {
-    let (_root, _paths, db) = open();
+    let (_root, paths, db) = open();
     let repo = repo(&db, "github.com", "a");
     for (number, state, updated) in [(1, "closed", 0), (2, "open", 0), (3, "merged", 100)] {
         db.upsert_pull(&pull(repo, number, state, updated, "x"))
             .unwrap();
-        db.set_pull_detail(repo, number, "{}", at(updated)).unwrap();
     }
+    let raw = rusqlite::Connection::open(paths.cache_db_file()).unwrap();
+    raw.execute(
+        "UPDATE pulls SET detail_json = '{}', detail_synced_at = 0",
+        [],
+    )
+    .unwrap();
 
     assert_eq!(db.evict_pull_details(at(50)).unwrap(), 1);
 
-    assert_eq!(db.pull_detail(repo, 1).unwrap(), None);
-    assert!(db.pull_detail(repo, 2).unwrap().is_some());
-    assert!(db.pull_detail(repo, 3).unwrap().is_some());
+    let with_detail: Vec<u32> = raw
+        .prepare("SELECT number FROM pulls WHERE detail_json IS NOT NULL ORDER BY number")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(with_detail, [2, 3]);
     assert_eq!(
         db.pulls(repo, None).unwrap().len(),
         3,
         "list rows stay for search"
     );
-}
-
-#[test]
-fn check_runs_are_replaced_per_head_commit() {
-    let (_root, _paths, db) = open();
-    let repo = repo(&db, "github.com", "a");
-    db.replace_check_runs(
-        repo,
-        "aaa",
-        &[(2, "{\"b\":1}".to_owned()), (1, "{\"a\":1}".to_owned())],
-    )
-    .unwrap();
-    db.replace_check_runs(repo, "bbb", &[(3, "{}".to_owned())])
-        .unwrap();
-
-    db.replace_check_runs(repo, "aaa", &[(1, "{\"a\":2}".to_owned())])
-        .unwrap();
-
-    assert_eq!(
-        db.check_runs(repo, "aaa").unwrap(),
-        [(1, "{\"a\":2}".to_owned())]
-    );
-    assert_eq!(db.check_runs(repo, "bbb").unwrap(), [(3, "{}".to_owned())]);
 }
 
 fn entry(host: &str, number: u32, title: &str, body: &str) -> SearchEntry {
@@ -439,8 +416,6 @@ fn clearing_a_host_removes_only_its_rows() {
     db.upsert_pull(&pull(public, 1, "open", 0, "x")).unwrap();
     db.upsert_pull(&pull(enterprise, 2, "open", 0, "y"))
         .unwrap();
-    db.replace_check_runs(public, "aaa", &[(1, "{}".to_owned())])
-        .unwrap();
     db.put_response("https://api.github.com/user", &response(0, Some(b"me")))
         .unwrap();
     db.put_response(
@@ -457,7 +432,6 @@ fn clearing_a_host_removes_only_its_rows() {
 
     assert_eq!(db.repo_id("github.com", "octo", "a").unwrap(), None);
     assert_eq!(db.pulls(public, None).unwrap(), []);
-    assert_eq!(db.check_runs(public, "aaa").unwrap(), []);
     assert_eq!(
         db.get_response("https://api.github.com/user").unwrap(),
         None

@@ -214,10 +214,10 @@ fn current_screen(cx: &App) -> Option<Entity<ActionsScreen>> {
 }
 
 /// The shown run's state, whether it runs and whether something failed, while the screen is
-/// current and a run is loaded.
+/// current and a run is loaded: of its latest attempt, which the run controls act on.
 fn shown_run(cx: &App) -> Option<(RunState, bool, bool)> {
     let screen = current_screen(cx)?;
-    let detail = screen.read(cx).detail.as_ref()?.read(cx).detail(cx)?;
+    let detail = screen.read(cx).detail.as_ref()?.read(cx).latest(cx)?;
     Some((detail.run.state, detail.is_running(), detail.has_failures()))
 }
 

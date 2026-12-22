@@ -259,6 +259,24 @@ fn force_push_with_lease_replaces_the_remote_branch_after_confirming(cx: &mut Te
     assert_eq!(origin.rev_parse("main"), app.repo().rev_parse("HEAD"));
 }
 
+/// The confirmation is about the repository it was opened in: another clone of the same remote
+/// opened under it (from the command line, say) is not what gets pushed.
+#[gpui::test]
+fn a_confirmed_force_push_pushes_the_repository_it_was_opened_for(cx: &mut TestAppContext) {
+    let (origin, _seed, repo) = rewritten_history();
+    let other = TestRepo::clone_of(&origin);
+    other.run("write c.txt unfinished\ncommit not to be pushed");
+    let (app, cx) = TestApp::with(repo, cx);
+
+    open_force_push(&app, cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    assert!(dialog::<ForcePushDialog>(&app, cx).is_some());
+    press(cx, "enter");
+
+    assert_eq!(origin.rev_parse("main"), app.repo().rev_parse("HEAD"));
+}
+
 #[gpui::test]
 fn force_push_is_refused_when_the_remote_moved_since_the_last_fetch(cx: &mut TestAppContext) {
     let (origin, seed, repo) = rewritten_history();
@@ -643,6 +661,35 @@ fn a_diverged_pull_asks_and_rebases_when_told_and_remembers(cx: &mut TestAppCont
         app.repo().git(&["config", "--local", "pull.rebase"]),
         "true\n"
     );
+}
+
+/// The question waits while another repository is on screen, whatever is pulled there, and is
+/// not asked about another branch.
+#[gpui::test]
+fn a_diverged_pull_still_asks_after_a_visit_to_another_repository(cx: &mut TestAppContext) {
+    let (_origin, _seed, repo) = diverged();
+    repo.run("git branch topic");
+    let (_other_origin, _other_seed, other) = remote_and_clones();
+    let (app, cx) = TestApp::with(repo, cx);
+    let controller = controller(cx);
+    let asks =
+        |cx: &mut VisualTestContext| cx.read(|cx| controller.read(cx).is_asking_how_to_pull(cx));
+    let open = |path: &std::path::Path, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| lycoris_app::repositories::add_folder(path.to_owned(), cx));
+        cx.run_until_parked();
+    };
+    press(cx, "ctrl-shift-down");
+    assert!(asks(cx));
+
+    open(other.path(), cx);
+    assert!(!asks(cx), "it is about the first repository");
+    press(cx, "ctrl-shift-down");
+    open(app.repo().path(), cx);
+    assert!(asks(cx));
+
+    app.repo().git(&["switch", "-q", "topic"]);
+    refresh(cx);
+    assert!(!asks(cx), "topic has no upstream to pull");
 }
 
 #[gpui::test]

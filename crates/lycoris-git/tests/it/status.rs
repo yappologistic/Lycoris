@@ -168,7 +168,9 @@ fn every_change_kind_matches_git() {
     let fully_staged: Vec<String> = status
         .entries
         .iter()
-        .filter(|entry| entry.is_fully_staged())
+        .filter(|entry| {
+            entry.index.is_some() && entry.worktree.is_none() && entry.conflict.is_none()
+        })
         .map(|entry| entry.path.to_string())
         .collect();
     assert_eq!(

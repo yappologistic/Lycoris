@@ -20,6 +20,10 @@
 //! GitHub that this clone could not finish: a name a local branch already has is refused
 //! before the write, and when GitHub made the branch but fetching it failed, creating again
 //! with the same name fetches again instead of asking GitHub for a second branch.
+//!
+//! Closing the dialog while it works does not stop it: GitHub may already have made the branch.
+//! The outcome then arrives as a notice. Only when GitHub refuses after the dialog closed is
+//! nothing made here instead: nothing exists yet, and the user has left.
 
 use bstr::ByteSlice as _;
 use gpui::{
@@ -37,6 +41,7 @@ use lycoris_theme::ActiveTheme as _;
 use lycoris_ui::{Button, Dialog, StyledExt as _, Surface, TextInput, TextInputEvent};
 
 use crate::notices::post;
+use crate::repositories::is_showing;
 use crate::sync::controller::network_access;
 use crate::{AppState, git_jobs};
 
@@ -115,10 +120,16 @@ fn taken(name: &str) -> SharedString {
     format!("A branch named “{name}” already exists.").into()
 }
 
-/// The sentence the dialog shows when GitHub made `name` and linked it to the issue but this
-/// clone could not fetch or check it out: it says the branch exists there, and that creating
-/// again only fetches.
-pub(crate) fn linked_error(error: &JobError<RefError>, name: &str) -> SharedString {
+/// The sentence for when GitHub made `name` and linked it to the issue but this clone could
+/// not fetch or check it out: it says the branch exists there, and how to get it. While the
+/// dialog is `open`, creating again only fetches; a new dialog would ask GitHub for a second
+/// branch.
+pub(crate) fn linked_error(error: &JobError<RefError>, name: &str, open: bool) -> SharedString {
+    let next = if open {
+        "Create branch again to fetch it."
+    } else {
+        "Fetch, then switch to it."
+    };
     match error {
         JobError::Failed(RefError::InvalidName { .. }) => format!(
             "GitHub made “{name}” and linked it to the issue, but git can't use that name here."
@@ -127,12 +138,12 @@ pub(crate) fn linked_error(error: &JobError<RefError>, name: &str) -> SharedStri
         JobError::Failed(RefError::Exists { name }) => taken(name),
         JobError::Failed(RefError::NotFound { .. }) => format!(
             "GitHub made “{name}” and linked it to the issue, but fetching didn't bring it. \
-             Create branch again to fetch it."
+             {next}"
         )
         .into(),
         other => format!(
             "GitHub made “{name}” and linked it to the issue, but it couldn't be fetched: \
-             {other}. Create branch again to fetch it."
+             {other}. {next}"
         )
         .into(),
     }
@@ -298,14 +309,25 @@ impl IssueBranchDialog {
         let fallback = self.name.read(cx).text().trim().to_owned();
         let writes = AppState::global(cx).github.writes.clone();
         let submitted = writes.update(cx, |writes, cx| writes.submit(write, cx));
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+        // Held until the work ends, so closing the dialog stops none of it (module docs).
+        let dialog = cx.entity();
+        self.task = Some(cx.spawn_in(window, async move |_, cx| {
             let answer = submitted.result.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = dialog.update_in(cx, |this, window, cx| {
                 this.task = None;
                 match answer.map(|body| LinkedBranch::from_created(&body)) {
                     Ok(Ok(branch)) => {
                         this.made_on_github = Some((fallback, branch.name.clone()));
                         this.check_out_linked(branch.name, window, cx);
+                    }
+                    // Refused with the dialog closed: switching branches now would surprise.
+                    Ok(Err(_)) | Err(_) if !is_showing(cx.entity_id(), cx) => {
+                        let title =
+                            format!("Couldn't create the branch for #{}", this.target.number);
+                        let notice = NewNotice::error(title)
+                            .detail("GitHub refused it or didn't answer. Nothing changed here.")
+                            .scope(this.model.read(cx).id);
+                        post(notice, cx);
                     }
                     // GitHub refused (no push access, a 403 or 422) or didn't answer: the
                     // branch is made here only.
@@ -386,10 +408,18 @@ impl IssueBranchDialog {
             DefaultBranch::Reading | DefaultBranch::Unknown(_) => String::new(),
         };
         let scope = self.model.read(cx).id;
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+        // Held until the work ends, so closing the dialog stops none of it (module docs).
+        let dialog = cx.entity();
+        self.task = Some(cx.spawn_in(window, async move |_, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = dialog.update_in(cx, |this, window, cx| {
                 this.task = None;
+                let showing = is_showing(cx.entity_id(), cx);
+                let close = |window: &mut Window, cx: &mut App| {
+                    if showing {
+                        close_dialog(window, cx);
+                    }
+                };
                 let entry = result.as_ref().ok().and_then(|outcome| outcome.oplog);
                 let finish = |notice: NewNotice| {
                     let notice = match entry {
@@ -410,7 +440,7 @@ impl IssueBranchDialog {
                             ))),
                             cx,
                         );
-                        close_dialog(window, cx);
+                        close(window, cx);
                     }
                     Ok(CheckoutOutcome::WouldOverwrite { paths }) => {
                         let files: Vec<String> = paths
@@ -425,13 +455,19 @@ impl IssueBranchDialog {
                             ))),
                             cx,
                         );
-                        close_dialog(window, cx);
+                        close(window, cx);
                     }
                     Err(error) => {
-                        this.error = Some(match made {
+                        let reason = match made {
                             Made::Locally => branch_error(&error, &default_branch),
-                            Made::OnGitHub => linked_error(&error, &name),
-                        });
+                            Made::OnGitHub => linked_error(&error, &name, showing),
+                        };
+                        if showing {
+                            this.error = Some(reason);
+                        } else {
+                            let title = format!("Couldn't create the branch for #{number}");
+                            post(NewNotice::error(title).detail(reason).scope(scope), cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -544,9 +580,15 @@ mod tests {
             name: "origin/7-x".to_owned(),
         });
         assert_eq!(
-            linked_error(&missing, "7-x"),
+            linked_error(&missing, "7-x", true),
             "GitHub made “7-x” and linked it to the issue, but fetching didn't bring it. \
              Create branch again to fetch it."
+        );
+        // Closed, the dialog no longer knows that GitHub made it.
+        assert_eq!(
+            linked_error(&missing, "7-x", false),
+            "GitHub made “7-x” and linked it to the issue, but fetching didn't bring it. \
+             Fetch, then switch to it."
         );
     }
 }

@@ -1165,3 +1165,367 @@ fn control_amend_at_a_rebase_stop_replaces_the_commit(cx: &mut TestAppContext) {
     );
     assert_eq!(app.repo().git(&["show", "HEAD:a.txt"]), "three\n");
 }
+
+// What was asked for in one repository never happens in the one switched to meanwhile.
+
+/// Stages everything and runs tasks one at a time until the size of the staged files is being
+/// measured, which a commit waits for.
+fn stage_until_measuring(changes: &Entity<Changes>, cx: &mut VisualTestContext) {
+    let stage = cx
+        .update(|_, cx| cx.build_action("changes::StageAll", None))
+        .unwrap();
+    cx.update(|window, cx| window.dispatch_action(stage, cx));
+    while !changes.read_with(cx, Changes::is_measuring_staged_files) {
+        assert!(cx.executor().tick(), "the staged files were never measured");
+    }
+}
+
+/// Ctrl+Enter while the staged files are measured waits for the measuring. A switch before it
+/// ends drops that commit, says so in its own repository, and commits nothing in the other.
+#[gpui::test]
+fn a_commit_waiting_for_the_size_check_never_commits_another_repository(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    let other = TestRepo::script("write b.txt one\ncommit first\nwrite b.txt two");
+    let (a, b) = two_repositories_with_drafts(&app, &other, cx);
+    app.repo().write("more.txt", "more\n");
+    refresh(cx);
+    let changes = changes_screen(&app, cx);
+
+    stage_until_measuring(&changes, cx);
+    press_without_running(cx, "ctrl-enter");
+    assert_eq!(subject(app.repo()), "first", "the commit waits");
+    activate(b, cx);
+    cx.run_until_parked();
+
+    assert_eq!(subject(&other), "first", "B was never asked to commit");
+    assert_eq!(subject(app.repo()), "first");
+
+    activate(a, cx);
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("commit-problem").is_some(),
+        "A's composer says that nothing was committed"
+    );
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(subject(app.repo()), "A commit", "A's draft was kept");
+}
+
+/// The answer to "staged files are hidden by the filter" is about the repository it was asked
+/// in: the next repository asks for itself, and the first one does not ask twice.
+#[gpui::test]
+fn agreeing_to_commit_hidden_files_counts_for_one_repository(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    let other = TestRepo::script("write b.txt one\ncommit first\nwrite b.txt two");
+    let (a, b) = two_repositories_with_drafts(&app, &other, cx);
+    keys(cx, "ctrl-l");
+    cx.simulate_input("no such file");
+    cx.run_until_parked();
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(subject(app.repo()), "first", "A asks about its hidden file");
+
+    activate(b, cx);
+    cx.run_until_parked();
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(subject(&other), "first", "B asks about its own");
+    keys(cx, "ctrl-enter");
+    assert_eq!(subject(&other), "B draft", "and commits once answered");
+
+    activate(a, cx);
+    cx.run_until_parked();
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(subject(app.repo()), "A commit", "A was answered already");
+}
+
+/// Right after a switch the file list of the repository just left is gone: a key pressed
+/// before the new list is ready acts on no file of the new repository.
+#[gpui::test]
+fn a_key_right_after_a_switch_never_acts_on_the_last_repositorys_files(cx: &mut TestAppContext) {
+    let script = "write a.txt one\nwrite b.txt one\ncommit first\nwrite a.txt two";
+    let (app, cx) = TestApp::with_repo(script, cx);
+    let other = TestRepo::script(script);
+    other.write("b.txt", "two\n");
+    let (a, b) = two_repositories_with_drafts(&app, &other, cx);
+    other.git(&["reset", "-q"]);
+    activate(b, cx);
+    cx.run_until_parked();
+    refresh(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+    app.repo().git(&["reset", "-q"]);
+    refresh(cx);
+    let row = cx.debug_bounds("changes-row-a.txt").expect("A lists a.txt");
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+
+    // The first file of the list, staged.
+    activate(b, cx);
+    press_without_running(cx, "down");
+    press_without_running(cx, "space");
+    cx.run_until_parked();
+
+    assert_eq!(active_id(cx), b);
+    assert_eq!(xy(&other, "a.txt"), ".M", "nothing was staged in B");
+    assert!(
+        cx.debug_bounds("changes-row-b.txt").is_some(),
+        "B's own files are listed"
+    );
+}
+
+/// A repository opened while the last one's file list is still being worked out starts from
+/// its own files: what it already had changed is not taken for new work.
+#[gpui::test(iterations = 5)]
+fn automatic_staging_leaves_a_newly_opened_repository_alone(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dirs = crate::support::Dirs::new();
+    let repo = TestRepo::script("write a.txt one\ncommit first\nwrite a.txt two");
+    let other = TestRepo::script("write b.txt one\ncommit first\nwrite b.txt two");
+    // The first run lists both; the second starts with A on screen and B not read yet.
+    let cx = crate::drafts::launch(&dirs, Some(&repo), false, first);
+    let a = active_id(cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let b = active_id(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+    let cx = crate::drafts::launch(&dirs, Some(&repo), false, second);
+    assert_eq!(active_id(cx), a);
+    let settings = app_state(cx, |state, _| state.settings.clone());
+    cx.update(|_, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.update(|settings| settings.behaviour.stage_new_changes = true, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    // Another staging mode lists A's files again; B is opened before that is done.
+    cx.update(|_, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.update(
+                |settings| settings.behaviour.staging_mode = lycoris_store::StagingMode::Split,
+                cx,
+            );
+        });
+    });
+    activate(b, cx);
+    cx.run_until_parked();
+    refresh(cx);
+
+    assert_eq!(active_id(cx), b);
+    assert_eq!(xy(&other, "b.txt"), ".M", "nobody asked to stage it");
+    other.write("new.txt", "new\n");
+    refresh(cx);
+    assert_eq!(
+        xy(&other, "new.txt"),
+        "A.",
+        "what starts changing now is staged"
+    );
+}
+
+/// "Stash and retry" of a refused pull pulls the repository it was pressed in, also when
+/// another one is on screen by the time the changes are stashed, and puts them back there.
+#[gpui::test]
+fn stash_and_retry_of_a_pull_stays_in_its_repository_after_a_switch(cx: &mut TestAppContext) {
+    let script = "write a.txt one\\ntwo\\nthree\nwrite b.txt one\ncommit first";
+    let (origin_a, clone_a) = remote_and_clone(script);
+    let (origin_b, other) = remote_and_clone(script);
+    for origin in [&origin_a, &origin_b] {
+        TestRepo::clone_of(origin)
+            .run("write a.txt ONE\\ntwo\\nthree\ncommit remote\ngit push -q origin HEAD");
+    }
+    let b_before = other.rev_parse("HEAD");
+    clone_a.write("a.txt", "one\ntwo\nTHREE\n");
+    let (app, cx) = TestApp::with(clone_a, cx);
+    let a = active_id(cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let b = active_id(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+    keys(cx, "ctrl-shift-down");
+    let banner = banners(cx)
+        .pop()
+        .expect("the pull names the file in the way");
+    let retry = NoticeAction::Custom(lycoris_app::operations::STASH_AND_RETRY.into());
+    assert!(banner.actions.contains(&retry), "{banner:?}");
+
+    cx.update(|window, cx| lycoris_app::notices::perform(&banner, &retry, window, cx));
+    activate(b, cx);
+    cx.run_until_parked();
+
+    assert_eq!(other.rev_parse("HEAD"), b_before, "B was not pulled");
+    assert_eq!(app.repo().rev_parse("HEAD"), origin_a.rev_parse("main"));
+    assert_eq!(
+        app.repo().read("a.txt"),
+        b"ONE\ntwo\nTHREE\n",
+        "the local change is back on top of the pull"
+    );
+}
+
+/// Amend ticked, then the app is closed and another commit is made in a terminal: the draft
+/// that comes back amends the commit it was loaded from or nothing, never the newer one.
+#[gpui::test]
+fn an_amend_kept_across_a_restart_never_replaces_a_newer_commit(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dirs = crate::support::Dirs::new();
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let cx = crate::drafts::launch(&dirs, Some(&repo), false, first);
+    let amend = cx
+        .update(|_, cx| cx.build_action("changes::AmendLastCommit", None))
+        .unwrap();
+    cx.update(|window, cx| window.dispatch_action(amend, cx));
+    cx.run_until_parked();
+    crate::drafts::stop_typing(cx);
+
+    repo.run("write a.txt two\ncommit made elsewhere\nwrite a.txt three");
+    let newer = repo.rev_parse("HEAD");
+    let cx = crate::drafts::launch(&dirs, Some(&repo), false, second);
+    keys(cx, "space");
+    keys(cx, "ctrl-g ctrl-enter");
+
+    assert_eq!(repo.rev_parse("HEAD"), newer, "the newer commit stands");
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| format!("{notice:?}").contains("Nothing was amended")),
+        "and the refusal says why"
+    );
+}
+
+// What is typed while a commit runs.
+
+/// Types `text` into the focused field without letting any task run.
+fn type_without_running(cx: &mut VisualTestContext, text: &str) {
+    for letter in text.chars() {
+        let keystroke = Keystroke {
+            key: letter.to_string(),
+            key_char: Some(letter.to_string()),
+            ..Keystroke::default()
+        };
+        cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+    }
+}
+
+/// The fields stay editable while a commit runs (a slow hook). Once it is made, what it was
+/// made from is gone and the message begun meanwhile stays, with the keyboard still in it.
+#[gpui::test]
+fn a_message_begun_while_a_commit_runs_is_kept_for_the_next_one(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+    write_summary(cx, "A commit");
+    keys(cx, "enter");
+    cx.simulate_input("Why it was made.");
+    keys(cx, "ctrl-g");
+
+    press_without_running(cx, "ctrl-enter");
+    press_without_running(cx, "ctrl-a");
+    type_without_running(cx, "A commit, again");
+    assert_eq!(subject(app.repo()), "first", "the commit still runs");
+    cx.run_until_parked();
+    assert_eq!(
+        app.repo().git(&["log", "-1", "--format=%B"]).trim(),
+        "A commit\n\nWhy it was made."
+    );
+
+    let repo = active_id(cx);
+    let kept = crate::drafts::kept(&lycoris_state::DraftKey::Commit(repo), cx);
+    assert!(
+        format!("{kept:?}").contains("A commit, again"),
+        "kept for a crash too: {kept:?}"
+    );
+    cx.simulate_input("!");
+    app.repo().write("a.txt", "three\n");
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(
+        app.repo().git(&["log", "-1", "--format=%B"]).trim(),
+        "A commit, again!",
+        "the new summary, without the last commit's description"
+    );
+}
+
+/// The same when another repository is on screen by the time the commit is made. Text added
+/// behind the committed summary stays without it.
+#[gpui::test]
+fn a_message_begun_while_a_commit_runs_is_kept_across_a_switch(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    let other = TestRepo::script("write b.txt one\ncommit first\nwrite b.txt two");
+    let (a, b) = two_repositories_with_drafts(&app, &other, cx);
+
+    press_without_running(cx, "ctrl-enter");
+    type_without_running(cx, " next one");
+    activate(b, cx);
+    cx.run_until_parked();
+    assert_eq!(subject(app.repo()), "A commit");
+
+    app.repo().write("a.txt", "three\n");
+    app.repo().git(&["add", "a.txt"]);
+    activate(a, cx);
+    cx.run_until_parked();
+    refresh(cx);
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(subject(app.repo()), "next one");
+    assert_eq!(subject(&other), "first", "B was never committed");
+}
+
+/// "Amend last commit" while a commit runs does nothing, like its checkbox: the message it would
+/// load is not something typed for the next commit.
+#[gpui::test]
+fn amend_asked_for_while_a_commit_runs_leaves_the_fields_empty(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+    write_summary(cx, "A commit");
+
+    press_without_running(cx, "ctrl-enter");
+    amend_last_commit(cx);
+    assert_eq!(subject(app.repo()), "A commit");
+
+    app.repo().write("a.txt", "three\n");
+    app.repo().git(&["add", "a.txt"]);
+    refresh(cx);
+    write_summary(cx, "Another");
+    keys(cx, "ctrl-enter");
+    assert_eq!(subject(app.repo()), "Another");
+    assert_eq!(
+        app.repo().git(&["rev-list", "--count", "HEAD"]).trim(),
+        "3",
+        "a commit of its own"
+    );
+}
+
+/// A commit that is rejected by a hook or cancelled takes nothing out of the fields.
+#[gpui::test]
+fn a_commit_that_is_not_made_keeps_what_was_typed_meanwhile(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    app.repo().run(
+        "write .git/hooks/pre-commit #!/bin/sh\\necho lint failed >&2\\nexit 1\\n\n\
+         chmod +x .git/hooks/pre-commit\ngit add a.txt",
+    );
+    refresh(cx);
+    write_summary(cx, "A commit");
+    press_without_running(cx, "ctrl-enter");
+    type_without_running(cx, " typed on");
+    cx.run_until_parked();
+    assert_eq!(subject(app.repo()), "first", "the hook rejected it");
+    std::fs::remove_file(app.repo().path().join(".git/hooks/pre-commit")).unwrap();
+
+    press_without_running(cx, "ctrl-enter");
+    type_without_running(cx, ", twice");
+    let tasks = app_state(cx, |state, _| state.tasks.clone());
+    let commit = tasks.read_with(cx, |tasks, _| {
+        let task = tasks.tasks().find(|task| tasks.can_cancel(task.id));
+        task.expect("the commit can be cancelled").id
+    });
+    cx.update(|_, cx| assert!(tasks.update(cx, |tasks, _| tasks.cancel(commit))));
+    cx.run_until_parked();
+    assert_eq!(subject(app.repo()), "first", "it was cancelled");
+
+    keys(cx, "ctrl-g ctrl-enter");
+    assert_eq!(subject(app.repo()), "A commit typed on, twice");
+}

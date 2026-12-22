@@ -12,8 +12,8 @@
 //! Everything draws from the detail's cached value and the open pull requests already listed
 //! for the branch switcher. GitHub is asked before a button is used in one case only: that list
 //! does not know the base of a pull request that could join a stack, and the base is not the
-//! repository's default branch. Then its pull request is read, once per page and base. A pull
-//! request that is in no stack and could not join one draws nothing.
+//! repository's default branch. Then its pull request is read, once per page and base, and
+//! again on F5. A pull request that is in no stack and could not join one draws nothing.
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -21,9 +21,11 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
-use lycoris_git::{FetchRequest, FetchTarget, RemoteRepo};
+use lycoris_git::{FetchOutcome, FetchRequest, FetchTarget, RefUpdateKind, RemoteRepo};
 use lycoris_github::{PullDetail, PullStack, PullState, RepoRef, StackLayer};
-use lycoris_state::{Blocker, PullChange, RefreshScope, RepositoryModel, StackLink, link_to_stack};
+use lycoris_state::{
+    Blocker, NewNotice, PullChange, RefreshScope, RepositoryModel, StackLink, link_to_stack,
+};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::{ItemState, StateIcon};
 use lycoris_ui::{Button, ButtonSize, Icon, IconButton, StyledExt as _};
@@ -87,6 +89,15 @@ fn checked_out(model: &Entity<RepositoryModel>, branch: &str, cx: &App) -> bool 
         .snapshot()
         .and_then(|snapshot| snapshot.head.branch_name())
         .is_some_and(|name| name == branch)
+}
+
+/// Whether git left the remote-tracking branch `name` (`origin/main`) where it was because it
+/// would not have been a fast-forward. Another ref refused, a tag for one, says nothing.
+fn refused(fetched: &FetchOutcome, name: &str) -> bool {
+    fetched.updates.iter().any(|update| {
+        update.kind == RefUpdateKind::Rejected
+            && update.local_ref == format!("refs/remotes/{name}").as_str()
+    })
 }
 
 /// The stack of the pull request shown, over its merge box.
@@ -160,13 +171,11 @@ impl StackMap {
         self.writes = pull.merge.viewer.merge;
         self.joins = None;
         if can_join(pull) {
-            let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
-            let listed = pull_of_branch(&self.repo.host, &repo, &pull.base, cx);
-            if listed.is_none() {
+            let listed = self.listed_below(pull, cx);
+            if listed.is_none() && !self.has_asked(&pull.base) {
                 self.ask_below(pull, cx);
             }
             self.joins = listed
-                .map(|below| below.number)
                 .or_else(|| {
                     let (asked, below) = self.asked.as_ref()?;
                     below.filter(|_| *asked == pull.base)
@@ -179,26 +188,44 @@ impl StackMap {
         cx.notify();
     }
 
-    /// Asks GitHub for the pull request `pull`'s base belongs to, once per base and never for
-    /// the default branch, or while that is not known. A failure is not repeated: the offer
-    /// then waits for the list of open pull requests.
+    /// The number of the pull request `pull`'s base belongs to, when the list of open ones
+    /// knows it.
+    fn listed_below(&self, pull: &PullDetail, cx: &App) -> Option<u64> {
+        let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
+        pull_of_branch(&self.repo.host, &repo, &pull.base, cx).map(|below| below.number)
+    }
+
+    /// Whether GitHub was asked about `base`.
+    fn has_asked(&self, base: &str) -> bool {
+        self.asked.as_ref().is_some_and(|(asked, _)| asked == base)
+    }
+
+    /// F5: what GitHub said about the base may have changed (its pull request was closed), or
+    /// the question failed. The offer stays as it is until the answer.
+    pub(super) fn refresh(&mut self, pull: &PullDetail, cx: &mut Context<'_, Self>) {
+        if can_join(pull) && self.listed_below(pull, cx).is_none() {
+            self.ask_below(pull, cx);
+        }
+    }
+
+    /// Asks GitHub for the pull request `pull`'s base belongs to, never for the default
+    /// branch, or while that is not known. A failure is not repeated before F5: the offer then
+    /// waits for the list of open pull requests.
     fn ask_below(&mut self, pull: &PullDetail, cx: &mut Context<'_, Self>) {
         let ordinary = pull
             .default_branch
             .as_ref()
             .is_none_or(|default| *default == pull.base);
-        let known = self
-            .asked
-            .as_ref()
-            .is_some_and(|(asked, _)| *asked == pull.base);
-        if ordinary || known {
+        if ordinary {
             return;
         }
         let Some((client, repo)) = link_client(&self.repo, cx) else {
             return;
         };
         let base = pull.base.clone();
-        self.asked = Some((base.clone(), None));
+        if !self.has_asked(&base) {
+            self.asked = Some((base.clone(), None));
+        }
         // A question about an earlier base ends here.
         self.asking = Some(cx.spawn(async move |this, cx| {
             let answer = ask_pull_of_branch(&client, &repo, &base).await;
@@ -421,8 +448,9 @@ impl StackMap {
 
     /// Fetches the remote of the open clone, then opens the rebase dialog on `base` there:
     /// GitHub compares with a commit the clone may not have yet. A failed or cancelled fetch
-    /// is reported by the queue and opens nothing, nor does one that ends after the user went
-    /// to another page or repository, or checked out another branch than `top`.
+    /// is reported by the queue and opens nothing; one that git kept from moving the branch
+    /// ([`refused`]) is said in a notice. Nothing opens either once the user went to another page or
+    /// repository, or checked out another branch than `top`.
     fn fetch_and_rebase(&mut self, base: String, top: String, cx: &mut Context<'_, Self>) {
         if self.fetching.is_some() {
             return;
@@ -450,15 +478,26 @@ impl StackMap {
         .beside_writes();
         let fetched = model.update(cx, |model, cx| model.enqueue(job, cx));
         self.fetching = Some(cx.spawn(async move |this, cx| {
-            let fetched = fetched.await.is_ok();
+            let fetched = fetched.await;
             this.update(cx, |this, cx| {
                 this.fetching = None;
                 cx.notify();
                 let still_here = this.shown
                     && clone_of(&this.repo, cx).is_some_and(|(active, _)| active == model)
                     && checked_out(&model, &top, cx);
-                if fetched && still_here {
-                    RebaseDialog::open(model, Some(format!("{remote}/{base}")), cx);
+                let (Ok(fetched), true) = (fetched, still_here) else {
+                    return;
+                };
+                let onto = format!("{remote}/{base}");
+                if refused(&fetched.value, &onto) {
+                    let notice = NewNotice::warning(format!("{onto} was not updated")).detail(
+                        "Git refused to move it to GitHub's latest commit: this repository's \
+                         fetch settings allow no rewritten branch.",
+                    );
+                    let repo = model.read(cx).id;
+                    crate::notices::post(notice.scope(repo), cx);
+                } else {
+                    RebaseDialog::open(model, Some(onto), cx);
                 }
             })
             .ok();

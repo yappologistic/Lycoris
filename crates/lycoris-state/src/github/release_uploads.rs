@@ -53,6 +53,7 @@ use lycoris_github::{
     StoredAsset, UploadSource, WriteRequest,
 };
 use lycoris_store::AccountKey;
+use parking_lot::Mutex;
 
 use super::downloads::DOWNLOAD_PROGRESS_TICK;
 use super::scope::GitHubContext;
@@ -221,7 +222,10 @@ pub struct ReleaseFile {
     pub name: String,
     /// Where it stands.
     pub state: ReleaseFileState,
-    local: LocalFile,
+    /// Shared with the active upload task so a retry that re-inspects the file on disk updates
+    /// the stored stamp/size before sending; a failed or cancelled attempt that loses its
+    /// answer still knows the exact version it sent.
+    local: Arc<Mutex<LocalFile>>,
     /// Whether an earlier attempt may have left something on the release.
     tried: bool,
     /// Whether the last attempt ended, or was dropped, without GitHub's answer: the file may
@@ -232,7 +236,7 @@ pub struct ReleaseFile {
 impl ReleaseFile {
     /// Its size in bytes.
     pub fn size(&self) -> u64 {
-        self.local.size()
+        self.local.lock().size()
     }
 
     /// Whether it is neither uploaded nor going to be without a retry.
@@ -397,10 +401,9 @@ impl ReleaseJob {
     fn take_arrived(&mut self, assets: &[StoredAsset]) -> Option<String> {
         let mut arrived = None;
         for mut file in std::mem::take(&mut self.leftovers) {
+            let local = file.local.lock().clone();
             let stored = assets.iter().find(|asset| {
-                asset.is_whole()
-                    && asset.size == file.size()
-                    && file.local.file.is_kept_as(&asset.name)
+                asset.is_whole() && asset.size == local.size() && local.file.is_kept_as(&asset.name)
             });
             let Some(stored) = stored.filter(|_| file.unanswered.load(Ordering::Relaxed)) else {
                 continue;
@@ -522,7 +525,7 @@ impl ReleaseUploads {
                 id: ReleaseFileId(self.new_id()),
                 name: local.name().to_owned(),
                 state: ReleaseFileState::Waiting,
-                local,
+                local: Arc::new(Mutex::new(local)),
                 tried: false,
                 unanswered: Arc::default(),
             })
@@ -652,7 +655,11 @@ impl ReleaseUploads {
             ReleaseFileState::Waiting => entry.state = ReleaseFileState::Cancelled,
             ReleaseFileState::Sending { .. } => {
                 entry.state = ReleaseFileState::Cancelled;
-                job.leftovers.push(entry.clone());
+                // Snapshot `local` into its own Mutex so a later retry cannot overwrite the
+                // version the cancelled attempt actually sent.
+                let mut leftover = entry.clone();
+                leftover.local = Arc::new(Mutex::new(entry.local.lock().clone()));
+                job.leftovers.push(leftover);
                 // Dropping the task abandons the request.
                 job.step = None;
                 self.advance(id, cx);
@@ -977,7 +984,7 @@ impl ReleaseUploads {
         job.sent = Arc::default();
         let sent = job.sent.clone();
         let sending = cx.background_spawn(async move {
-            send(&client, &repo, release, local, again, &unanswered, sent).await
+            send(&client, &repo, release, &local, again, &unanswered, sent).await
         });
         let work = cx.spawn(async move |this, cx| {
             let outcome = sending.await;
@@ -989,9 +996,8 @@ impl ReleaseUploads {
                     && let Some(entry) = job.files.iter_mut().find(|each| each.id == file)
                 {
                     match outcome {
-                        Ok((stored, local)) => {
+                        Ok(stored) => {
                             entry.name = stored.name;
-                            entry.local = local;
                             entry.state = ReleaseFileState::Uploaded;
                         }
                         Err(error) => {
@@ -1028,7 +1034,7 @@ impl ReleaseUploads {
                 !asset.is_whole()
                     && leftovers
                         .iter()
-                        .any(|file| file.local.file.is_kept_as(&asset.name))
+                        .any(|file| file.local.lock().file.is_kept_as(&asset.name))
             }) {
                 client.delete_release_asset(&repo, asset.id).await?;
             }
@@ -1181,12 +1187,12 @@ async fn send(
     client: &Client,
     repo: &RepoRef,
     release: ReleaseId,
-    local: LocalFile,
+    shared_local: &Mutex<LocalFile>,
     again: bool,
     unanswered: &AtomicBool,
     sent: Arc<AtomicU64>,
-) -> Result<(StoredAsset, LocalFile), AssetError> {
-    let mut local = local;
+) -> Result<StoredAsset, AssetError> {
+    let mut local = shared_local.lock().clone();
     if again {
         let before = local;
         local = LocalFile::inspect(&before.path).map_err(AssetError::Unreadable)?;
@@ -1197,7 +1203,8 @@ async fn send(
         {
             // The upload that lost its answer: the same file, already there.
             Settled::Arrived(stored) if local == before && unanswered.load(Ordering::Relaxed) => {
-                return Ok((stored, local));
+                *shared_local.lock() = local;
+                return Ok(stored);
             }
             Settled::Arrived(_) | Settled::Taken => {
                 return Err(AssetError::NameTaken {
@@ -1208,6 +1215,10 @@ async fn send(
         }
     }
     let source = local.open().map_err(AssetError::Unreadable)?;
+    // Recorded once the attempt is certain, and before it: one that loses its answer still knows
+    // the exact file it sent. A file that could not be opened leaves the version of the attempt
+    // before, which is the one `unanswered` speaks of.
+    *shared_local.lock() = local.clone();
     let progress = Box::new(move |bytes| sent.store(bytes, Ordering::Relaxed));
     unanswered.store(true, Ordering::Relaxed);
     let sent = client
@@ -1217,7 +1228,7 @@ async fn send(
         matches!(&sent, Err(error) if may_have_arrived(error)),
         Ordering::Relaxed,
     );
-    Ok((sent?, local))
+    sent
 }
 
 /// Whether GitHub may have the whole file although the upload ended with `error`: neither it

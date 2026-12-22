@@ -153,19 +153,18 @@ impl CreatePullRequestDialog {
     /// whether its base has one. `None` when it is to be on its own, and when that could not
     /// be found out.
     pub(super) fn settle_below(&self, cx: &mut Context<'_, Self>) -> Task<Option<u64>> {
-        let known = self.stacks_on(cx).map(|below| below.number);
+        let known = self.below(cx).map(|below| below.number);
         let repo = self.target_repo().repo.clone();
         let base = self.base_branch.clone().unwrap_or_default();
-        let answered = self
-            .stacking
-            .pending(&repo, &base)
-            .filter(|_| known.is_none() && !self.stacking.alone);
-        let Some(answered) = answered else {
-            return Task::ready(known);
-        };
+        let answered = self.stacking.pending(&repo, &base);
         cx.spawn(async move |this, cx| {
-            let below = answered.await?;
-            // The toggle may have been used since: it shows once GitHub has answered.
+            let below = match (known, answered) {
+                (Some(below), _) => below,
+                (None, Some(answered)) => answered.await?,
+                (None, None) => return None,
+            };
+            // Read last: the toggle can be used until the pull request is created, and shows
+            // only once GitHub has answered.
             let alone = this.read_with(cx, |this, _| this.stacking.alone).ok()?;
             (!alone).then_some(below)
         })

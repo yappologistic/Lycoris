@@ -56,9 +56,9 @@ pub use atomic::create_private_dir;
 pub use atomic::write_atomic;
 pub use cache_db::RecentPush;
 pub use cache_db::{
-    AVATAR_BUDGET, CacheDb, CachedDetail, CachedIssue, CachedJob, CachedNotification, CachedPull,
-    CachedRepo, CachedRepoId, CachedResponse, CachedRun, DETAIL_MAX_AGE, Evicted, JOB_LOG_BUDGET,
-    JobLogKey, RESPONSE_MAX_AGE, RUNS_KEPT, SearchEntry, SyncState,
+    AVATAR_BUDGET, CacheDb, CachedDetail, CachedIssue, CachedNotification, CachedPull, CachedRepo,
+    CachedRepoId, CachedResponse, CachedRun, DETAIL_MAX_AGE, Evicted, JOB_LOG_BUDGET, JobLogKey,
+    RESPONSE_MAX_AGE, RUNS_KEPT, SearchEntry, SyncState,
 };
 pub use data_db::RemoteOnlyBranches;
 pub use data_db::{

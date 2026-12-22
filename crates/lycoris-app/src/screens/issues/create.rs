@@ -19,8 +19,10 @@
 //!   turned off answers 410, which the sheet says in words.
 //! - **Draft**: the title and body typed are kept per repository in the
 //!   [`DraftStore`](lycoris_state::DraftStore) and fill the sheet again when it reopens, also
-//!   after a restart, in its first frame (the body wins over the first template's). A sheet
-//!   still showing only its template keeps nothing. Creating the issue clears the draft, also
+//!   after a restart, in its first frame. A template never replaces typed text: with a kept
+//!   body the sheet opens on the first choice that shows the body. A sheet still showing only
+//!   its template keeps nothing. A form's answers are not kept, so Esc leaves a form with
+//!   answers open and Cancel discards them. Creating the issue clears the draft, also
 //!   when the sheet was cancelled while the request was on its way: the write queue still
 //!   sends it.
 
@@ -112,6 +114,8 @@ pub struct IssueCreateView {
     preview: bool,
     rendered: Rendered,
     fields: Vec<Field>,
+    /// The form's answers as it opened: with others, Esc keeps the sheet.
+    unanswered: Vec<FieldValue>,
     labels: Vec<Label>,
     assignees: Vec<Actor>,
     picker: Option<(Picker, Subscription)>,
@@ -121,8 +125,6 @@ pub struct IssueCreateView {
     subscriptions: Vec<Subscription>,
     /// Where the typed title and body are kept; `None` while signed out of the host.
     draft: Option<DraftKey>,
-    /// The kept body put back over the first template's once the templates load.
-    restored_body: Option<String>,
 }
 
 impl EventEmitter<CreateEvent> for IssueCreateView {}
@@ -169,6 +171,17 @@ pub(crate) fn choices(templates: &IssueTemplates, can_write: bool) -> Vec<Choice
     choices
 }
 
+/// Whether `choice` is an issue form, which has fields in place of the body.
+fn is_form(templates: &IssueTemplates, choice: Choice) -> bool {
+    match choice {
+        Choice::Template(index) => templates
+            .templates
+            .get(index)
+            .is_some_and(|template| matches!(template.content, TemplateContent::Form { .. })),
+        Choice::Blank => false,
+    }
+}
+
 impl IssueCreateView {
     /// The sheet for `repo`, loading its templates, with the title focused.
     pub(crate) fn new(
@@ -197,8 +210,8 @@ impl IssueCreateView {
                     this.keep_draft(cx);
                 }
                 TextInputEvent::Confirmed => this.focus_first_field(window, cx),
-                TextInputEvent::Cancelled => this.cancel_if_pristine(cx),
-                TextInputEvent::Focused | TextInputEvent::Blurred => {}
+                // Esc goes on to the sheet's own binding (`Back`).
+                TextInputEvent::Cancelled | TextInputEvent::Focused | TextInputEvent::Blurred => {}
             }),
             cx.subscribe_in(&body, window, Self::on_area_event),
         ];
@@ -214,6 +227,7 @@ impl IssueCreateView {
             preview: false,
             rendered: Rendered::default(),
             fields: Vec::new(),
+            unanswered: Vec::new(),
             labels: Vec::new(),
             assignees: Vec::new(),
             picker: None,
@@ -222,7 +236,6 @@ impl IssueCreateView {
             tasks: Vec::new(),
             subscriptions,
             draft: None,
-            restored_body: None,
         };
         view.restore_draft(cx);
         view.load_templates(window, cx);
@@ -250,7 +263,6 @@ impl IssueCreateView {
             self.title
                 .update(cx, |field, cx| field.set_text(&title, cx));
             self.body.update(cx, |field, cx| field.set_text(&body, cx));
-            self.restored_body = (!body.is_empty()).then_some(body);
         }
         self.draft = Some(key);
     }
@@ -261,8 +273,6 @@ impl IssueCreateView {
         let Some(key) = self.draft.clone() else {
             return;
         };
-        // Typing replaces what the first template would have put back.
-        self.restored_body = None;
         let (template_title, template_body) = self.template_text();
         let title = self.title.read(cx).text().to_owned();
         let body = self.body.read(cx).text().to_owned();
@@ -343,16 +353,17 @@ impl IssueCreateView {
                 IssueTemplates::default()
             });
             let _ = this.update_in(cx, |this, window, cx| {
-                let first = choices(&templates, this.can_write).first().copied();
+                let choices = choices(&templates, this.can_write);
+                // A kept body needs a choice that shows it.
+                let keeps_body = !this.body.read(cx).text().is_empty();
+                let first = choices
+                    .iter()
+                    .find(|choice| keeps_body && !is_form(&templates, **choice))
+                    .or(choices.first())
+                    .copied();
                 this.templates = Templates::Ready(templates);
                 if let Some(first) = first {
                     this.choose(first, window, cx);
-                }
-                // The kept body wins over the first template's.
-                if let Some(body) = this.restored_body.take()
-                    && this.uses_body()
-                {
-                    this.body.update(cx, |field, cx| field.set_text(&body, cx));
                 }
                 cx.notify();
             });
@@ -360,27 +371,28 @@ impl IssueCreateView {
     }
 
     /// Fills the sheet from `choice`: the template's title, body or fields, labels and
-    /// assignees. Text typed into the title is kept unless it is still the previous
-    /// template's title.
+    /// assignees. Text typed into the title or the body is kept unless it is still the previous
+    /// template's.
     pub(crate) fn choose(
         &mut self,
         choice: Choice,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let previous_title = self.template().map(|template| template.title.clone());
+        let (previous_title, previous_body) = self.template_text();
         self.choice = Some(choice);
         self.error = None;
         self.preview = false;
         self.fields.clear();
         let template = self.template().cloned();
-        let typed = self.title.read(cx).text().to_owned();
-        let title = template
-            .as_ref()
-            .map_or_default(|template| template.title.clone());
-        if typed.is_empty() || Some(&typed) == previous_title.as_ref() {
+        let (title, body) = self.template_text();
+        let replaceable = |typed: &str, previous: &str| typed.is_empty() || typed == previous;
+        if replaceable(self.title.read(cx).text(), &previous_title) {
             self.title
                 .update(cx, |field, cx| field.set_text(&title, cx));
+        }
+        if replaceable(self.body.read(cx).text(), &previous_body) {
+            self.body.update(cx, |field, cx| field.set_text(&body, cx));
         }
         // Colours are unknown until the label picker loads them: the chips show muted.
         self.labels = template.as_ref().map_or_else(Vec::new, |template| {
@@ -405,16 +417,12 @@ impl IssueCreateView {
                 })
                 .collect()
         });
-        let body = match template.as_ref().map(|template| &template.content) {
-            Some(TemplateContent::Markdown { body }) => body.clone(),
-            _ => String::new(),
-        };
-        self.body.update(cx, |field, cx| field.set_text(&body, cx));
         if let Some(template) = template
             && let TemplateContent::Form { elements } = &template.content
         {
             self.build_fields(elements, &template.initial_values(), window, cx);
         }
+        self.unanswered = self.values(cx);
         cx.notify();
     }
 
@@ -498,7 +506,8 @@ impl IssueCreateView {
                 self.keep_draft(cx);
             }
             TextAreaEvent::Confirmed => self.submit(window, cx),
-            TextAreaEvent::Cancelled => self.cancel_if_pristine(cx),
+            // Esc goes on to the sheet's own binding (`Back`).
+            TextAreaEvent::Cancelled => {}
         }
     }
 
@@ -508,14 +517,15 @@ impl IssueCreateView {
         }
     }
 
-    /// Esc in a field closes the sheet only while nothing has been typed, so a slip of the
-    /// finger never loses a draft; Cancel closes it always.
-    fn cancel_if_pristine(&mut self, cx: &mut Context<'_, Self>) {
-        let (template_title, template_body) = self.template_text();
-        let pristine = self.title.read(cx).text() == template_title
-            && self.body.read(cx).text() == template_body;
-        if pristine {
+    /// Esc closes the sheet, whose title and body the draft keeps. The answers of a form are
+    /// kept nowhere: with any, the sheet stays, so a slip of the finger never loses them, and
+    /// says that Cancel discards them.
+    fn escape(&mut self, cx: &mut Context<'_, Self>) {
+        if self.values(cx) == self.unanswered {
             cx.emit(CreateEvent::Cancelled);
+        } else {
+            self.error = Some("Press Cancel to close the form and discard your answers.".into());
+            cx.notify();
         }
     }
 
@@ -789,14 +799,17 @@ impl IssueCreateView {
                 .flex_col()
                 .gap_2()
                 .child(
-                    div().flex().child(select.selected(selected).on_select(
-                        move |index, window, cx| {
-                            if let Some(choice) = choices.get(index).copied() {
-                                let _ =
-                                    view.update(cx, |view, cx| view.choose(choice, window, cx));
-                            }
-                        },
-                    )),
+                    div()
+                        .debug_selector(|| "issue-template".into())
+                        .flex()
+                        .child(select.selected(selected).on_select(
+                            move |index, window, cx| {
+                                if let Some(choice) = choices.get(index).copied() {
+                                    let _ =
+                                        view.update(cx, |view, cx| view.choose(choice, window, cx));
+                                }
+                            },
+                        )),
                 )
                 // The template's description, whole, on its own line under the select
                 // (beside it, it was cut off).
@@ -1233,7 +1246,7 @@ impl Render for IssueCreateView {
             .key_context("IssueCreate")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &SubmitIssue, window, cx| this.submit(window, cx)))
-            .on_action(cx.listener(|_, _: &Back, _, cx| cx.emit(CreateEvent::Cancelled)))
+            .on_action(cx.listener(|this, _: &Back, _, cx| this.escape(cx)))
             .flex()
             .flex_col()
             .size_full()

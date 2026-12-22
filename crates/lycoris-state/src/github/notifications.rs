@@ -413,6 +413,8 @@ pub fn arrivals<S: BuildHasher>(
 pub struct NotificationsScope {
     host: String,
     known: Arc<Mutex<Known>>,
+    /// Leave the cache unread: it holds the listing of the account this one takes over from.
+    skip_cache: bool,
 }
 
 #[derive(Debug, Default)]
@@ -427,6 +429,17 @@ impl NotificationsScope {
         NotificationsScope {
             host: host.into(),
             known: Arc::new(Mutex::new(Known::default())),
+            skip_cache: false,
+        }
+    }
+
+    /// The listing of the account that takes `host` over from one that signed out. The cache
+    /// keeps one listing per host and is cleared in the background: what it still holds is
+    /// the other account's, so the listing is read afresh.
+    fn taking_over(host: impl Into<String>) -> NotificationsScope {
+        NotificationsScope {
+            skip_cache: true,
+            ..NotificationsScope::new(host)
         }
     }
 }
@@ -443,6 +456,9 @@ impl GitHubScope for NotificationsScope {
     }
 
     fn read_cache(&self, cache: &CacheDb) -> Result<Option<Self::Value>, StoreError> {
+        if self.skip_cache {
+            return Ok(None);
+        }
         let rows = cache.notifications(&self.host)?;
         if rows.is_empty() {
             return Ok(None);
@@ -1311,7 +1327,12 @@ impl Inbox {
             {
                 continue;
             }
-            let scope = NotificationsScope::new(account.key.host.clone());
+            let host = account.key.host.clone();
+            let scope = if before.iter().any(|gone| gone.host == host) {
+                NotificationsScope::taking_over(host)
+            } else {
+                NotificationsScope::new(host)
+            };
             let context = self.context.clone();
             let entity = cx.new(|cx| ScopeSync::new(scope, context, cx));
             let host = account.key.host.clone();

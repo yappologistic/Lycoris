@@ -34,7 +34,7 @@ use crate::pull_request_list::{
 };
 use crate::pull_requests::{
     ORIGIN, PR_HEAD, PULLS, checks, exchange, fixture, get, graphql, no_collaborators, no_rules,
-    no_templates, pull, repository,
+    no_templates, pull, repository, review_thread_pages,
 };
 use crate::repositories::{open_app, sign_in, viewer};
 use crate::support::{TestApp, app_state};
@@ -359,6 +359,44 @@ fn github_is_asked_once_which_pull_request_the_base_belongs_to(cx: &mut TestAppC
     assert_all_served(&gate);
 }
 
+/// F5 asks about the base again: after a question that failed, and when #12 may have been
+/// closed since. The pull request itself is unchanged each time.
+#[gpui::test]
+fn f5_asks_again_which_pull_request_the_base_belongs_to(cx: &mut TestAppContext) {
+    let lookup = PULLS.replace("feature", "topic-12");
+    let unchanged = json!({
+        "request": { "method": "GET",
+            "url": "https://api.github.com/repos/ada/widgets/pulls/1347",
+            "headers": { "if-none-match": "W/\"p1\"" } },
+        "response": { "status": 304, "headers": { "etag": "W/\"p1\"" } }
+    })
+    .to_string();
+    // F5 reads the review threads anew as well.
+    let threads = of_widgets(review_thread_pages());
+    let mut rest = of_widgets(opened(&based_on_topic_12));
+    rest.push(exchange(
+        json!({ "method": "GET", "url": lookup }),
+        404,
+        json!({ "message": "Not Found" }),
+    ));
+    rest.extend([unchanged.clone(), pull_of_topic_12()]);
+    rest.extend(threads.clone());
+    rest.extend([unchanged, get(&lookup, json!([]))]);
+    rest.extend(threads);
+    let (app, gate, cx) = open_pull(&github_repo(), rest, cx);
+    let mut offered = Vec::new();
+    for keys in [None, Some("f5"), Some("f5")] {
+        if let Some(keys) = keys {
+            cx.simulate_keystrokes(keys);
+            redraw(cx);
+        }
+        scroll_to_box(&app, cx);
+        offered.push(drawn("pull-stack-link", cx));
+    }
+    assert_eq!(offered, [false, true, false], "failed, found, closed");
+    assert_all_served(&gate);
+}
+
 /// Opens the pull request on topic-12's branch, changed by `edit`: no question about its base
 /// goes out, and nothing is offered.
 fn asks_nothing(edit: impl Fn(&mut Value), cx: &mut TestAppContext) {
@@ -549,6 +587,24 @@ fn one_on_its_own_is_not_stacked_by_a_late_answer(cx: &mut TestAppContext) {
     );
 }
 
+/// The toggle counts until the pull request is created, also for a base known at once.
+#[gpui::test]
+fn turning_the_stack_off_while_creating_counts(cx: &mut TestAppContext) {
+    let (on_second, cx) = on_second(|tip| vec![listed("feature", tip)], cx);
+    list_open_pulls(cx);
+    let form = create_dialog(&on_second.app, cx);
+    click("pr-stack-on", cx);
+    form.update_in(cx, |form, window, cx| {
+        assert!(form.stacks_on(cx).is_some());
+        form.submit(window, cx);
+        form.set_stacked(false, cx);
+    });
+    cx.run_until_parked();
+    assert_stack_requests_served(&on_second.transport);
+    let toast = last_toast(cx).expect("a toast says so");
+    assert_eq!(toast.title.to_string(), "Created #13");
+}
+
 #[gpui::test]
 fn a_branch_started_from_another_pull_request_becomes_the_next_layer(cx: &mut TestAppContext) {
     assert_eq!(create_on_12(201, cx), "Created #13");
@@ -623,6 +679,26 @@ fn a_failed_fetch_opens_no_rebase(cx: &mut TestAppContext) {
         said.iter().any(|title| title.contains("Fetching origin")),
         "{said:?}"
     );
+    assert_all_served(&gate);
+}
+
+/// Git may keep the branch where it was (fetch settings that allow fast-forwards only) and
+/// still end well: that is said, and no dialog offers the old commit.
+#[gpui::test]
+fn a_refused_update_opens_no_rebase(cx: &mut TestAppContext) {
+    let (Behind { app, gate, bare }, cx) = behind_main(cx);
+    let repo = app.repo();
+    let refspec = "refs/heads/*:refs/remotes/origin/*";
+    repo.git(&["config", "--replace-all", "remote.origin.fetch", refspec]);
+    let elsewhere = repo.git(&["commit-tree", "HEAD^{tree}", "-m", "Rewritten since"]);
+    let elsewhere = elsewhere.trim();
+    repo.git(&["update-ref", "refs/remotes/origin/main", elsewhere]);
+    click("pull-stack-rebase", cx);
+    assert_eq!(app.repo().rev_parse("origin/main"), elsewhere, "not moved");
+    assert!(dialog::<RebaseDialog>(&app, cx).is_none());
+    let said = last_toast(cx).expect("a toast says why nothing opened");
+    assert_eq!(said.title.to_string(), "origin/main was not updated");
+    assert_ne!(bare.rev_parse("main"), elsewhere, "GitHub has another one");
     assert_all_served(&gate);
 }
 

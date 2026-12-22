@@ -483,6 +483,7 @@ impl IssuesScreen {
             None => cx.new(|cx| IssueDetailView::new(repo, number, summary, same_repo, window, cx)),
         };
         detail.update(cx, |detail, cx| {
+            detail.set_in_active_repo(same_repo, cx);
             detail.set_shown(shown, cx);
             detail.focus(window, cx);
         });
@@ -502,14 +503,20 @@ impl IssuesScreen {
 
     fn on_detail_event(
         &mut self,
-        _: &Entity<IssueDetailView>,
+        detail: &Entity<IssueDetailView>,
         event: &DetailEvent,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         match event {
             DetailEvent::Back => self.back(window, cx),
-            DetailEvent::StateChanged { number, state } => self.state_changed(*number, *state, cx),
+            // An issue of another repository (from the Inbox) may share a listed one's number.
+            DetailEvent::StateChanged { number, state }
+                if self.repo.as_ref() == Some(detail.read(cx).repo()) =>
+            {
+                self.state_changed(*number, *state, cx);
+            }
+            DetailEvent::StateChanged { .. } => {}
         }
     }
 

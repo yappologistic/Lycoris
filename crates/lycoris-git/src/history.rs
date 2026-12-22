@@ -693,12 +693,14 @@ impl Repository {
 
     /// The labels [`Repository::log_refs`] gives the `wanted` commits, and no others. A tag
     /// is peeled through packed-refs' peeled ids where they exist; a branch at a wanted
-    /// commit reads nothing; any other ref is resolved as `log_refs` resolves it (the
-    /// commit-graph first), so a branch at an annotated tag still decorates the tag's commit.
+    /// commit reads nothing; a ref at another commit of `graph` (the repository's commit-graph)
+    /// is passed over without a read; any other ref is peeled if it points at a tag, so a branch
+    /// at an annotated tag still decorates the tag's commit.
     pub(crate) fn log_refs_for_commits(
         &self,
         head: &Head,
         wanted: &std::collections::HashSet<Oid>,
+        graph: &gix::commitgraph::Graph,
     ) -> Result<LogRefs, GitError> {
         let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
         if wanted.is_empty() {
@@ -727,7 +729,6 @@ impl Repository {
             .all()
             .map_err(|error| GitError::gix("cannot list refs", error))?;
         let packed = repo.refs.cached_packed_buffer().ok().flatten();
-        let targets = RefTargets::new(self, &repo);
         for reference in iter {
             let mut reference = match reference {
                 Ok(reference) => reference,
@@ -749,36 +750,27 @@ impl Repository {
             {
                 continue;
             }
-            let known_target = if kind == RefKind::Tag {
-                if let Some(peeled) = reference.inner().peeled {
-                    Some(peeled)
-                } else {
-                    let Ok(peeled) = reference.peel_to_id_packed(packed.as_ref().map(|p| &***p))
-                    else {
-                        continue;
-                    };
-                    Some(peeled.detach())
+            let target = reference.inner().peeled.or_else(|| {
+                let direct = reference.target().try_id()?.to_owned();
+                if wanted.contains(&Oid::from(direct)) {
+                    return Some(direct);
                 }
-            } else {
-                let direct = reference.target().try_id().map(ToOwned::to_owned);
-                match direct {
-                    Some(direct) if wanted.contains(&Oid::from(direct)) => Some(direct),
-                    // A branch at another commit (the graph says so without a read) or, rarely,
-                    // at a tag object, which `log_refs` peels to its commit: peel it the same way.
-                    _ => targets
-                        .resolve(&mut reference)
-                        .ok()
-                        .map(|resolved| resolved.id),
+                // A commit in the graph is no tag, so there is nothing to peel.
+                if graph.commit_by_id(direct).is_some()
+                    || !repo
+                        .find_header(direct)
+                        .is_ok_and(|header| header.kind() == gix::object::Kind::Tag)
+                {
+                    return None;
                 }
-            };
-            let Some(candidate) = known_target else {
+                let peeled = reference.peel_to_id_packed(packed.as_ref().map(|p| &***p));
+                peeled.ok().map(gix::Id::detach)
+            });
+            let Some(candidate) = target else {
                 continue;
             };
             let candidate_oid = Oid::from(candidate);
-            if !wanted.contains(&candidate_oid) {
-                continue;
-            }
-            if !repo.has_object(candidate) {
+            if !wanted.contains(&candidate_oid) || !repo.has_object(candidate) {
                 continue;
             }
             let name = reference.name().shorten().to_owned();

@@ -1284,3 +1284,76 @@ fn saving_through_a_symbolic_link_writes_the_linked_file_and_keeps_the_link() {
         "no temporary file left"
     );
 }
+
+mod carry_changes_proptests {
+    use lycoris_store::{FontChoice, Settings, ThemeSetting, carry_changes};
+    use proptest::prelude::*;
+
+    fn theme() -> impl Strategy<Value = ThemeSetting> {
+        prop_oneof![
+            Just(ThemeSetting::System),
+            Just(ThemeSetting::Light),
+            Just(ThemeSetting::Dark),
+        ]
+    }
+
+    fn font_choice() -> impl Strategy<Value = FontChoice> {
+        prop_oneof![
+            Just(FontChoice::Bundled),
+            Just(FontChoice::Desktop),
+            "[a-z]{1,8}".prop_map(FontChoice::Family),
+        ]
+    }
+
+    fn settings_strategy() -> impl Strategy<Value = Settings> {
+        (
+            theme(),
+            1u32..=8,
+            any::<bool>(),
+            any::<bool>(),
+            font_choice(),
+        )
+            .prop_map(|(theme, tab_width, wrap, ligatures, font)| {
+                let mut s = Settings::default();
+                s.appearance.theme = theme;
+                s.diff.tab_width = tab_width;
+                s.diff.wrap = wrap;
+                s.appearance.ligatures = ligatures;
+                s.appearance.code_font = font;
+                s
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        /// Three-way `carry_changes(file, base, mine)` obeys its algebraic laws:
+        /// - unchanged in app (`mine == base`) keeps `file` whole;
+        /// - unchanged on disk (`file == base`) keeps `mine` whole;
+        /// - disjoint edits on `file` and `mine` from `base` both survive.
+        #[test]
+        fn carry_changes_obeys_three_way_merge_laws(
+            base in settings_strategy(),
+            file in settings_strategy(),
+            mine in settings_strategy(),
+        ) {
+            prop_assert_eq!(&carry_changes(&file, &base, &base).unwrap(), &file);
+            prop_assert_eq!(&carry_changes(&base, &base, &mine).unwrap(), &mine);
+
+            // Disjoint edits: file changes diff.tab_width & appearance.code_font;
+            // app (`mine`) changes appearance.theme & diff.wrap.
+            let mut f = base.clone();
+            f.diff.tab_width = file.diff.tab_width;
+            f.appearance.code_font = file.appearance.code_font;
+            let mut m = base.clone();
+            m.appearance.theme = mine.appearance.theme;
+            m.diff.wrap = mine.diff.wrap;
+
+            let merged = carry_changes(&f, &base, &m).unwrap();
+            prop_assert_eq!(merged.diff.tab_width, f.diff.tab_width);
+            prop_assert_eq!(merged.appearance.code_font, f.appearance.code_font);
+            prop_assert_eq!(merged.appearance.theme, m.appearance.theme);
+            prop_assert_eq!(merged.diff.wrap, m.diff.wrap);
+        }
+    }
+}

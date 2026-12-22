@@ -669,3 +669,55 @@ fn a_cancelled_merge_commit_leaves_the_merge_in_progress() {
         Operation::Merge { .. }
     ));
 }
+
+/// Without an index before the commit, one made while a hook ran may be the user's own
+/// `git add` in a terminal: cancelling must not throw that work away.
+#[test]
+fn a_cancelled_commit_keeps_the_index_staged_elsewhere_while_its_hook_ran() {
+    let repo = TestRepo::new();
+    repo.write("mine.txt", "staged\n");
+    assert!(!repo.path().join(".git/index").exists());
+    hook(&repo, "pre-commit", "echo waiting >&2\nsleep 600");
+    let interrupt = Interrupt::new();
+    let result = open(&repo).create_commit_reporting(
+        &CommitRequest {
+            allow_empty: true,
+            ..request("first")
+        },
+        &interrupt,
+        |line| {
+            if line == "waiting" {
+                repo.git(&["add", "mine.txt"]);
+                repo.write("mine.txt", "changed since\n");
+                interrupt.interrupt();
+            }
+        },
+    );
+    assert!(
+        matches!(result, Err(GitError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert_eq!(repo.git(&["show", ":mine.txt"]).trim(), "staged");
+    assert_eq!(lock_files(&repo), Vec::<String>::new());
+}
+
+/// A commit message with a leading blank line must not match an unrelated concurrent commit
+/// when the cancelled commit's hook exits.
+#[test]
+fn a_leading_blank_line_message_does_not_claim_an_unrelated_concurrent_commit() {
+    let repo = TestRepo::script(PARTLY_STAGED);
+    let first = repo.rev_parse("HEAD");
+    // While our pre-commit hook hangs, another process makes an unrelated commit on HEAD.
+    hook(
+        &repo,
+        "pre-commit",
+        "git commit --no-verify --allow-empty -m 'unrelated concurrent commit' >/dev/null 2>&1\n\
+         echo waiting >&2\nsleep 600",
+    );
+    let result = cancelled_while_waiting(&repo, &request("\n\nIntended summary\n"));
+    assert!(
+        matches!(result, Err(GitError::Cancelled { .. })),
+        "unrelated concurrent commit must not be reported as ours: {result:?}"
+    );
+    assert_ne!(repo.rev_parse("HEAD"), first);
+}

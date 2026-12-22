@@ -326,11 +326,6 @@ impl RepositoryModel {
         self.warm
     }
 
-    /// Whether the watch limit was reached, so only the git dir is watched.
-    pub fn is_watch_limited(&self) -> bool {
-        self.watch_limited
-    }
-
     /// Opens and reads the repository if it is not open: idle, missing (probing whether the
     /// folder came back), untrusted (probing whether it was trusted elsewhere) or failed.
     pub fn load(&mut self, cx: &mut Context<'_, Self>) {

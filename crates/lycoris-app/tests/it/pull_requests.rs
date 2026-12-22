@@ -883,6 +883,100 @@ fn checking_out_a_pull_request_whose_local_branch_diverged_offers_pull(cx: &mut 
     );
 }
 
+/// Adds a repository to the app whose checked-out branch is one commit behind its remote, and
+/// returns it with its id; the one active before stays active.
+fn add_a_repository_behind_its_remote(
+    cx: &mut VisualTestContext,
+) -> (TestRepo, TestRepo, lycoris_store::RepoId) {
+    let origin = TestRepo::new_bare();
+    let seed = TestRepo::clone_of(&origin);
+    seed.run("write o.txt one\ncommit first\ngit push -q origin HEAD");
+    let other = TestRepo::clone_of(&origin);
+    seed.run("write o.txt two\ncommit second\ngit push -q origin HEAD");
+    let active = |cx: &mut VisualTestContext| {
+        let model = crate::support::active_model(cx).unwrap();
+        model.read_with(cx, |model, _| model.id)
+    };
+    let before = active(cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let id = active(cx);
+    activate(before, cx);
+    cx.run_until_parked();
+    (origin, other, id)
+}
+
+fn activate(id: lycoris_store::RepoId, cx: &mut VisualTestContext) {
+    let workspace = app_state(cx, |state, _| state.workspace.clone());
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.activate(id, cx)));
+}
+
+/// Checking out the pull request whose branch is checked out already pulls it. That pull stays
+/// in its repository when another one is opened during the fetch before it.
+#[gpui::test]
+fn the_pull_after_checking_out_a_pull_request_stays_in_its_repository(cx: &mut TestAppContext) {
+    let (origin, alice, repo) = tracked_pull_branch("");
+    repo.run("git checkout -q fix-login");
+    alice.run("write login.txt redirect fixed twice\ncommit Handle the edge case\ngit push -q origin fix-login");
+    let (app, transport, cx) = open_app(Some(repo), &checkout_exchanges(), None, cx);
+    transport
+        .allow_unmatched("the title bar also asks about the branch's pull request and its checks");
+    sign_in(cx);
+    cx.run_until_parked();
+    let (_other_origin, other, b) = add_a_repository_behind_its_remote(cx);
+    let before = other.rev_parse("HEAD");
+
+    for keys in ["ctrl-b", "ctrl-tab"] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+    cx.simulate_input("redirect");
+    cx.run_until_parked();
+    let check_out = gpui::Keystroke::parse("ctrl-enter").unwrap();
+    cx.update(|window, cx| window.dispatch_keystroke(check_out, cx));
+    activate(b, cx);
+    cx.run_until_parked();
+
+    assert_eq!(other.rev_parse("HEAD"), before, "B was not pulled");
+    assert_eq!(
+        app.repo().rev_parse("fix-login"),
+        origin.rev_parse("fix-login"),
+        "the pull request's branch was"
+    );
+}
+
+/// The toast that offers Pull stays up when another repository is opened: its button is about
+/// the repository it names, never the one on screen.
+#[gpui::test]
+fn pull_on_a_toast_never_pulls_the_repository_opened_since(cx: &mut TestAppContext) {
+    let (_origin, alice, repo) = tracked_pull_branch("write notes.txt mine\ncommit My own tweak");
+    alice.run("write login.txt redirect fixed twice\ncommit Handle the edge case\ngit push -q origin fix-login");
+    let (_app, transport, cx) = open_app(Some(repo), &checkout_exchanges(), None, cx);
+    transport
+        .allow_unmatched("the title bar also asks about the branch's pull request and its checks");
+    sign_in(cx);
+    cx.run_until_parked();
+    let (_other_origin, other, b) = add_a_repository_behind_its_remote(cx);
+    let before = other.rev_parse("HEAD");
+    check_out_pull_31(cx);
+    let toast = crate::operations::toasts(cx)
+        .into_iter()
+        .find(|notice| notice.title.contains("diverged"))
+        .expect("the divergence is a toast");
+
+    activate(b, cx);
+    cx.run_until_parked();
+    let pull = lycoris_state::NoticeAction::Custom("Pull".into());
+    crate::operations::press(&toast, &pull, cx);
+
+    assert_eq!(other.rev_parse("HEAD"), before, "B was not pulled");
+    let sync = cx.update(|_, cx| lycoris_app::sync::SyncController::global(cx).unwrap());
+    assert!(
+        sync.read_with(cx, lycoris_app::sync::SyncController::is_asking_how_to_pull),
+        "the repository the toast names is on screen, asking to merge or rebase"
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // The switcher's Pull requests tab while GitHub fails on its side (502 on a busy repository).
 // ---------------------------------------------------------------------------------------

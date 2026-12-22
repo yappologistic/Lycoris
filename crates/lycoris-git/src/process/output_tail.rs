@@ -86,14 +86,26 @@ impl OutputTail {
     /// Every kept line, oldest first, without blank lines at either end. A first line of `…`
     /// says that earlier ones were dropped.
     pub fn text(&self) -> String {
-        let mut text = String::new();
-        for line in &self.lines {
-            text.push_str(line);
-            text.push('\n');
+        let first = self.lines.iter().position(|line| !line.trim().is_empty());
+        let last = self.lines.iter().rposition(|line| !line.trim().is_empty());
+        let mut shown = String::new();
+        if let (Some(first), Some(last)) = (first, last) {
+            for idx in first..=last {
+                if let Some(line) = self.lines.get(idx) {
+                    if idx > first {
+                        shown.push('\n');
+                    }
+                    shown.push_str(line);
+                }
+            }
         }
-        let shown = text.trim_end().trim_start_matches('\n');
+        let shown = shown.trim_end();
         if self.dropped {
-            format!("{CUT}\n{shown}")
+            if shown.is_empty() {
+                CUT.to_owned()
+            } else {
+                format!("{CUT}\n{shown}")
+            }
         } else {
             shown.to_owned()
         }
@@ -164,9 +176,16 @@ fn clean(line: &str) -> String {
             None => {}
         }
     }
-    match crate::display_safe(&out) {
-        Cow::Borrowed(_) => out,
-        Cow::Owned(safe) => safe,
+    if out.contains('\t') {
+        out.split('\t')
+            .map(crate::display_safe)
+            .collect::<Vec<_>>()
+            .join("\t")
+    } else {
+        match crate::display_safe(&out) {
+            Cow::Borrowed(_) => out,
+            Cow::Owned(safe) => safe,
+        }
     }
 }
 
@@ -218,5 +237,61 @@ mod tests {
             tail(5, &chunks).text(),
             "fetch https://***@host/o/r\nafter evil\u{fffd}txt"
         );
+    }
+
+    #[test]
+    fn leading_whitespace_only_lines_and_all_blank_dropped_tails_have_no_blank_edges() {
+        assert_eq!(tail(5, &["   \nhello\n"]).text(), "hello");
+        assert_eq!(tail(2, &["1\n2\n   \n\t\n"]).text(), "\u{2026}");
+        assert_eq!(tail(5, &["col1\tcol2\n"]).text(), "col1\tcol2");
+    }
+
+    mod proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            /// Arbitrary byte output split at arbitrary chunk boundaries produces the exact
+            /// same `text()` and `last_line()`, never emits raw ESC/control/bidi characters,
+            /// and keeps at most `keep.max(1)` lines in memory.
+            #[test]
+            fn output_tail_is_chunk_invariant_sanitized_and_bounded(
+                keep in 0usize..=8,
+                bytes in prop::collection::vec(any::<u8>(), 0..=256),
+                cuts in prop::collection::vec(0usize..=256, 0..=12),
+            ) {
+                let mut whole = OutputTail::new(keep);
+                whole.push(&bytes);
+                whole.finish();
+
+                let mut split = OutputTail::new(keep);
+                let mut points: Vec<usize> = cuts.into_iter().map(|c| c.min(bytes.len())).collect();
+                points.sort_unstable();
+                points.dedup();
+                let mut prev = 0;
+                for cut in points {
+                    split.push(&bytes[prev..cut]);
+                    prev = cut;
+                }
+                split.push(&bytes[prev..]);
+                split.finish();
+
+                let text = whole.text();
+                prop_assert_eq!(&text, &split.text());
+                prop_assert_eq!(whole.last_line(), split.last_line());
+                prop_assert!(whole.lines.len() <= keep.max(1));
+                for ch in text.chars() {
+                    prop_assert!(
+                        ch == '\n' || ch == '\t' || !ch.is_control(),
+                        "unexpected control char U+{:04X} in {:?}",
+                        ch as u32,
+                        text
+                    );
+                }
+            }
+        }
     }
 }
