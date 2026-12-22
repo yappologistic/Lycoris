@@ -401,4 +401,7 @@ mod day_one;
 // "Split commit…" from the keyboard, against git.
 #[cfg(test)]
 mod split_commit;
+
+// Commands from the user's settings.toml: the palette, the task list, cancel and retry.
+#[cfg(test)]
 mod custom_commands;

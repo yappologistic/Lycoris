@@ -85,8 +85,8 @@ pub use settings::{CommitSettings, EmojiStyle};
 pub use settings::SavedView;
 pub use settings::WorktreeSettings;
 // `[[commands]]`.
-pub use settings::{UserCommand, UserCommandProblem, UserCommands};
 pub use settings::{DateSetting, DensitySetting};
+pub use settings::{UserCommand, UserCommandProblem, UserCommands};
 // `[git] update_from_default`.
 pub use settings::UpdateFromDefault;
 pub use settings_file::{

@@ -18,7 +18,7 @@
 //! | [`revert_many`] | `git revert --no-edit <newest> … <oldest>` | `Revert` |
 //! | [`amend_older`] | `git commit --fixup`, then a history edit melding it | `Amend` |
 //! | [`move_to_new_branch`] | new branch at `HEAD`, the current one moved back | `MoveCommits` |
-//! | [`split_commit`] | `commit-tree` for the two halves and the commits above, a leased `update-ref` | `HistoryEdit` |
+//! | `split_commit` | `commit-tree` for the two halves and the commits above, a leased `update-ref` | `HistoryEdit` |
 //! | [`cherry_pick_onto`] | `merge-tree` + `commit-tree` + a leased `update-ref` (another branch); `git cherry-pick` (the current one) | `CherryPick` |
 //!
 //! # Threading

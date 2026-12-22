@@ -4,7 +4,7 @@
 //! Each release shows its title, the Latest, Pre-release and Draft marks, its tag, when it
 //! was published and by whom, its notes (Markdown) and its assets: the uploaded files with
 //! their size and download count, and the source archives of the tag. Choosing a file saves
-//! it ([`downloads`]); a source archive opens in the browser.
+//! it (`downloads`); a source archive opens in the browser.
 //! "New release" (in the header, and the palette) opens the [`ReleaseEditor`]; a release's
 //! "Edit" button, its menu and the palette (on the release under the cursor) edit it or delete
 //! it after asking ([`editor`] has the form). A right click on a release's head opens its

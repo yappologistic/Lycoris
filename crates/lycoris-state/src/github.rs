@@ -564,6 +564,6 @@ pub use about::{ABOUT_FRESH_FOR, About, AboutScope, ContributorsScope, TopContri
 pub use releases::{RELEASES_INTERVAL, Releases, ReleasesScope};
 mod release_uploads;
 pub use release_uploads::{
-    LocalFile, NewReleaseJob, ReleaseDone, ReleaseFile, ReleaseFileId, ReleaseFileState, ReleaseJob,
-    ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent, SaveWrite,
+    LocalFile, NewReleaseJob, ReleaseDone, ReleaseFile, ReleaseFileId, ReleaseFileState,
+    ReleaseJob, ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent, SaveWrite,
 };

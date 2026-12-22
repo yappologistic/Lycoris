@@ -289,9 +289,7 @@ pub use shallow::{DeepenOutcome, HistoryBasis};
 // move commits to a new branch, split a commit (module docs of `pick_onto` and `rebase`).
 mod pick_onto;
 pub use pick_onto::PickOntoOutcome;
-pub use rebase::{
-    AmendOlder, MoveCommits, SplitMessage, SplitOutcome, SplitPart, SplitRequest,
-};
+pub use rebase::{AmendOlder, MoveCommits, SplitMessage, SplitOutcome, SplitPart, SplitRequest};
 // Restoring a file from a commit, patch files and the diff tool (module docs).
 mod diff_tool;
 mod patch;

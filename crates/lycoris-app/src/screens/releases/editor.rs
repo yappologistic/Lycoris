@@ -20,7 +20,7 @@
 //! - Editing adds **Delete release**, which closes the editor and asks first
 //!   (`confirm_delete`): the release and its assets go, the tag stays.
 //!
-//! - **Files** can be added, removed and replaced ([`files`]). A release with files to upload
+//! - **Files** can be added, removed and replaced (`files`). A release with files to upload
 //!   is saved as a draft first and published last, so it is never public without them.
 
 mod files;

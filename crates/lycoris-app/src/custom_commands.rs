@@ -1,6 +1,6 @@
 //! The user's own palette commands, `[[commands]]` in their `settings.toml`.
 //!
-//! [`init`] registers one palette command per usable entry and keeps them in step with the
+//! `init` registers one palette command per usable entry and keeps them in step with the
 //! file: [`lycoris_state::SettingsModel`] reads it again when it changes. An unusable entry is
 //! named in the banner about the settings file and disables nothing else.
 //!

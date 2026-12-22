@@ -210,8 +210,8 @@ pub use github::{
 };
 // Saving a release with its files.
 pub use github::{
-    LocalFile, NewReleaseJob, ReleaseDone, ReleaseFile, ReleaseFileId, ReleaseFileState, ReleaseJob,
-    ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent, SaveWrite,
+    LocalFile, NewReleaseJob, ReleaseDone, ReleaseFile, ReleaseFileId, ReleaseFileState,
+    ReleaseJob, ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent, SaveWrite,
 };
 // Moving a repository folder to the freedesktop trash.
 mod trash;
