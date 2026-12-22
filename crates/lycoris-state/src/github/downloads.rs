@@ -257,13 +257,15 @@ fn keep(mut part: tempfile::NamedTempFile, target: &Path, replace: bool) -> io::
     Err(io::Error::from(io::ErrorKind::AlreadyExists))
 }
 
-/// Streams what `wanted` names into `sink` and returns its length.
+/// Streams what `wanted` names into `sink` and returns its length, with the length GitHub
+/// lists for a release's file. The two differ when the connection ended early and the answer
+/// had not said how long it is.
 async fn fetch(
     client: &Client,
     wanted: &Wanted,
     sink: PartFile,
     counters: Arc<Counters>,
-) -> Result<u64, ApiError> {
+) -> Result<(u64, Option<u64>), ApiError> {
     let progress = Box::new(move |progress: DownloadProgress| {
         counters
             .received
@@ -274,11 +276,10 @@ async fn fetch(
     });
     let repo = RepoRef::new(&wanted.repo.owner, &wanted.repo.name);
     match &wanted.subject {
-        Subject::Artifact(id) => {
-            client
-                .download_artifact(&repo, *id, Box::new(sink), progress)
-                .await
-        }
+        Subject::Artifact(id) => client
+            .download_artifact(&repo, *id, Box::new(sink), progress)
+            .await
+            .map(|bytes| (bytes, None)),
         Subject::Asset(release, name) => {
             // The list the screen shows has no REST ids; a name is unique on its release.
             let assets = client.release_assets(&repo, *release).await?;
@@ -289,6 +290,7 @@ async fn fetch(
             client
                 .download_release_asset(&repo, asset.id, Box::new(sink), progress)
                 .await
+                .map(|bytes| (bytes, Some(asset.size)))
         }
     }
 }
@@ -323,7 +325,11 @@ async fn save(
     let saved = match fetch(&client, &wanted, sink, counters).await {
         // Even after the last piece: the user wants nothing kept.
         _ if interrupt.is_interrupted() => Err(SaveError::Cancelled),
-        Ok(bytes) => {
+        Ok((bytes, Some(size))) if bytes != size => Err(SaveError::Failed(format!(
+            "{} did not arrive whole: {bytes} of {size} bytes. Try again.",
+            wanted.name
+        ))),
+        Ok((bytes, _)) => {
             return keep(part, &target, replace)
                 .map(|path| (path, bytes))
                 .map_err(|error| cannot_write(&error));

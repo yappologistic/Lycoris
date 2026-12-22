@@ -121,6 +121,12 @@ impl AssetFile {
         &self.name
     }
 
+    /// Whether `stored` is a name GitHub would keep this file under: its own, or the one it
+    /// makes of a name with spaces or other special characters.
+    pub fn is_kept_as(&self, stored: &str) -> bool {
+        stored == self.name || stored == kept_name(&self.name)
+    }
+
     /// The size in bytes, which is exactly what is sent.
     pub fn size(&self) -> u64 {
         self.size
@@ -129,6 +135,24 @@ impl AssetFile {
     /// The media type sent, from the extension; `application/octet-stream` when unknown.
     pub fn content_type(&self) -> &'static str {
         self.content_type
+    }
+}
+
+/// The name GitHub gives a file called `name`: each run of characters other than letters,
+/// digits, `-`, `_`, `+` and `@` is one dot, with none at the ends ("My App (1).zip" is
+/// `My.App.1.zip`), and `default` stands for a missing stem. GitHub turns accented letters
+/// into plain ones, which this does not follow.
+fn kept_name(name: &str) -> String {
+    let special = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '@'));
+    let parts: Vec<&str> = name
+        .split(special)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let kept = parts.join(".");
+    if name.starts_with('.') || (kept != name && !kept.contains('.')) {
+        format!("default.{kept}")
+    } else {
+        kept
     }
 }
 
@@ -372,7 +396,10 @@ impl Client {
         file: &AssetFile,
     ) -> Result<Settled, ApiError> {
         let assets = self.release_assets(repo, release).await?;
-        let Some(asset) = assets.into_iter().find(|asset| asset.name == file.name) else {
+        let Some(asset) = assets
+            .into_iter()
+            .find(|asset| file.is_kept_as(&asset.name))
+        else {
             return Ok(Settled::Free);
         };
         if !asset.is_whole() {
@@ -450,6 +477,21 @@ mod tests {
         let short = safe_file_name(&long);
         assert!(short.len() <= MAX_FILE_NAME_BYTES, "{}", short.len());
         assert_eq!(short.rsplit('.').next(), Some("gz"), "{short}");
+    }
+
+    #[test]
+    fn a_file_is_known_by_the_name_github_gives_it() {
+        for (given, kept) in [
+            ("app-1.0_x+y@z.tar.gz", "app-1.0_x+y@z.tar.gz"),
+            ("My App (1).zip", "My.App.1.zip"),
+            ("a..b.zip.", "a.b.zip"),
+            (".env", "default.env"),
+        ] {
+            assert_eq!(kept_name(given), kept, "{given:?}");
+            let file = AssetFile::new(given, 1).unwrap();
+            assert!(file.is_kept_as(kept) && file.is_kept_as(given));
+            assert!(!file.is_kept_as("other.zip"));
+        }
     }
 
     #[test]

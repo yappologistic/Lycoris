@@ -28,7 +28,10 @@
 //!
 //! An attempt that broke off may have left an unfinished entry on the release, or may have
 //! arrived without its answer: a retry settles that first
-//! ([`Client::settle_asset`](lycoris_github::Client::settle_asset)).
+//! ([`Client::settle_asset`](lycoris_github::Client::settle_asset)). A file found there counts
+//! as this one only if the last attempt ended without an answer; after a refusal it is
+//! somebody else's. A cancelled file that arrived all the same is back in the list as
+//! uploaded, and the job stops once so that it is not published unseen.
 //!
 //! # Threading and progress
 //!
@@ -41,7 +44,7 @@ use std::io::{self, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 use lycoris_git::{Interrupt, Progress, RemoteRepo};
@@ -221,6 +224,9 @@ pub struct ReleaseFile {
     local: LocalFile,
     /// Whether an earlier attempt may have left something on the release.
     tried: bool,
+    /// Whether the last attempt ended, or was dropped, without GitHub's answer: the file may
+    /// have arrived. Set by [`send`].
+    unanswered: Arc<AtomicBool>,
 }
 
 impl ReleaseFile {
@@ -302,8 +308,8 @@ pub struct ReleaseJob {
     remove: Vec<String>,
     files: Vec<ReleaseFile>,
     publish: bool,
-    /// Names of cancelled uploads that may have left an unfinished entry.
-    leftovers: Vec<String>,
+    /// Cancelled uploads, which may have left an unfinished entry or have arrived.
+    leftovers: Vec<ReleaseFile>,
     step: Option<(Step, Task<()>)>,
     /// Why it stopped, when that is not a file.
     problem: Option<SharedString>,
@@ -368,9 +374,9 @@ impl ReleaseJob {
         }
         let missing = self.files.iter().filter(|file| file.is_missing()).count();
         let what = match (missing, &self.problem) {
-            (0, Some(problem)) => problem.to_string(),
+            (_, Some(problem)) => problem.to_string(),
             (0, None) => return None,
-            (1, _) => format!(
+            (1, None) => format!(
                 "1 of {} files isn't uploaded. Retry it or remove it.",
                 self.files.len()
             ),
@@ -384,6 +390,31 @@ impl ReleaseJob {
         } else {
             what.into()
         })
+    }
+
+    /// Forgets the cancelled uploads, except those that `assets` shows arrived whole: they
+    /// are files of the job again. Gives the name of one.
+    fn take_arrived(&mut self, assets: &[StoredAsset]) -> Option<String> {
+        let mut arrived = None;
+        for mut file in std::mem::take(&mut self.leftovers) {
+            let stored = assets.iter().find(|asset| {
+                asset.is_whole()
+                    && asset.size == file.size()
+                    && file.local.file.is_kept_as(&asset.name)
+            });
+            let Some(stored) = stored.filter(|_| file.unanswered.load(Ordering::Relaxed)) else {
+                continue;
+            };
+            // Sent again since, or removed and added again.
+            if self.files.iter().any(|each| each.name == stored.name) {
+                continue;
+            }
+            file.name.clone_from(&stored.name);
+            file.state = ReleaseFileState::Uploaded;
+            arrived = Some(file.name.clone());
+            self.files.push(file);
+        }
+        arrived
     }
 
     fn progress(&self) -> Progress {
@@ -493,6 +524,7 @@ impl ReleaseUploads {
                 state: ReleaseFileState::Waiting,
                 local,
                 tried: false,
+                unanswered: Arc::default(),
             })
             .collect()
     }
@@ -620,7 +652,7 @@ impl ReleaseUploads {
             ReleaseFileState::Waiting => entry.state = ReleaseFileState::Cancelled,
             ReleaseFileState::Sending { .. } => {
                 entry.state = ReleaseFileState::Cancelled;
-                job.leftovers.push(entry.name.clone());
+                job.leftovers.push(entry.clone());
                 // Dropping the task abandons the request.
                 job.step = None;
                 self.advance(id, cx);
@@ -631,7 +663,8 @@ impl ReleaseUploads {
     }
 
     /// Stops every file that is not uploaded yet. A write already on its way is not taken
-    /// back, so a job that is publishing finishes.
+    /// back, so a job whose publishing was sent finishes; before that, a cancel in the task
+    /// centre keeps the draft ([`ReleaseUploads::advance`]).
     pub fn cancel(&mut self, id: ReleaseJobId, cx: &mut Context<'_, Self>) {
         let Some(job) = self.job_mut(id) else {
             return;
@@ -720,10 +753,14 @@ impl ReleaseUploads {
             .find(|file| file.state == ReleaseFileState::Waiting)
             .map(|file| file.id);
         let missing = job.files.iter().any(ReleaseFile::is_missing);
-        if let Some(save) = job.save.take() {
-            self.save(id, save, cx);
-        } else if job.problem.is_some() {
+        if job.problem.is_some() {
             self.stopped(id, cx);
+        } else if let Some(save) = job.save.take() {
+            self.save(id, save, cx);
+        } else if job.interrupt.is_interrupted()
+            && (job.publish || waiting.is_some() || !job.remove.is_empty())
+        {
+            self.cancelled(id, cx);
         } else if !job.remove.is_empty() {
             self.remove_marked(id, cx);
         } else if let Some(file) = waiting {
@@ -736,6 +773,21 @@ impl ReleaseUploads {
             self.done(id, cx);
         }
         cx.notify();
+    }
+
+    /// Stops the job before its next step, because the task centre's cancel was pressed.
+    fn cancelled(&mut self, id: ReleaseJobId, cx: &mut Context<'_, Self>) {
+        if let Some(job) = self.job_mut(id) {
+            for file in &mut job.files {
+                if file.state == ReleaseFileState::Waiting {
+                    file.state = ReleaseFileState::Cancelled;
+                }
+            }
+            if !job.files.iter().any(ReleaseFile::is_missing) {
+                job.problem = Some("Saving it was cancelled.".into());
+            }
+        }
+        self.stopped(id, cx);
     }
 
     /// Ends the current step and goes on.
@@ -777,7 +829,7 @@ impl ReleaseUploads {
         let Some(job) = self.job(id) else {
             return;
         };
-        let answer = self.submit(job, save, cx);
+        let answer = self.submit(job, save.clone(), cx);
         let work = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
@@ -793,6 +845,10 @@ impl ReleaseUploads {
                         cx.emit(ReleaseUploadsEvent::Saved(id));
                     }
                     Err(error) => {
+                        // A retry saves the form before anything else.
+                        if let Some(job) = this.job_mut(id) {
+                            job.save = Some(save);
+                        }
                         this.save_refused(id, error, cx);
                     }
                 }
@@ -917,10 +973,12 @@ impl ReleaseUploads {
         };
         entry.state = ReleaseFileState::Sending { sent: 0 };
         let again = std::mem::replace(&mut entry.tried, true);
-        let local = entry.local.clone();
+        let (local, unanswered) = (entry.local.clone(), entry.unanswered.clone());
         job.sent = Arc::default();
         let sent = job.sent.clone();
-        let sending = cx.background_spawn(send(client, repo, release, local, again, sent));
+        let sending = cx.background_spawn(async move {
+            send(&client, &repo, release, local, again, &unanswered, sent).await
+        });
         let work = cx.spawn(async move |this, cx| {
             let outcome = sending.await;
             this.update(cx, |this, cx| {
@@ -966,10 +1024,12 @@ impl ReleaseUploads {
         let leftovers = job.leftovers.clone();
         let checking = cx.background_spawn(async move {
             let assets = client.release_assets(&repo, release).await?;
-            for asset in assets
-                .iter()
-                .filter(|asset| !asset.is_whole() && leftovers.contains(&asset.name))
-            {
+            for asset in assets.iter().filter(|asset| {
+                !asset.is_whole()
+                    && leftovers
+                        .iter()
+                        .any(|file| file.local.file.is_kept_as(&asset.name))
+            }) {
                 client.delete_release_asset(&repo, asset.id).await?;
             }
             Ok::<Vec<StoredAsset>, ApiError>(assets)
@@ -986,7 +1046,7 @@ impl ReleaseUploads {
                     }
                 };
                 let job = this.job_mut(id)?;
-                job.leftovers.clear();
+                let arrived = job.take_arrived(&assets);
                 for file in &mut job.files {
                     let whole = assets.iter().any(|asset| {
                         asset.is_whole() && asset.name == file.name && asset.size == file.size()
@@ -997,7 +1057,16 @@ impl ReleaseUploads {
                         );
                     }
                 }
-                let complete = !job.files.iter().any(ReleaseFile::is_missing);
+                if let Some(name) = arrived {
+                    let problem = format!(
+                        "{name} had arrived before it was cancelled. Remove it, or go on to \
+                         keep it."
+                    );
+                    this.stop_with(id, problem, cx);
+                    return None;
+                }
+                let complete = !job.files.iter().any(ReleaseFile::is_missing)
+                    && !job.interrupt.is_interrupted();
                 let Some(publish) = publish.filter(|_| complete) else {
                     this.step_ended(id, cx);
                     return None;
@@ -1034,7 +1103,7 @@ impl ReleaseUploads {
         };
         job.tick = None;
         let task = job.task;
-        let cancelled = job.problem.is_none()
+        let cancelled = (job.problem.is_none() || job.interrupt.is_interrupted())
             && !job
                 .files
                 .iter()
@@ -1109,11 +1178,12 @@ impl ReleaseUploads {
 /// earlier attempt may have left something: that is settled first, and the file is taken as
 /// it is now. Runs off the UI thread.
 async fn send(
-    client: Client,
-    repo: RepoRef,
+    client: &Client,
+    repo: &RepoRef,
     release: ReleaseId,
     local: LocalFile,
     again: bool,
+    unanswered: &AtomicBool,
     sent: Arc<AtomicU64>,
 ) -> Result<(StoredAsset, LocalFile), AssetError> {
     let mut local = local;
@@ -1121,12 +1191,14 @@ async fn send(
         let before = local;
         local = LocalFile::inspect(&before.path).map_err(AssetError::Unreadable)?;
         match client
-            .settle_asset(&repo, release, &local.file)
+            .settle_asset(repo, release, &local.file)
             .await
             .map_err(AssetError::Failed)?
         {
             // The upload that lost its answer: the same file, already there.
-            Settled::Arrived(stored) if local == before => return Ok((stored, local)),
+            Settled::Arrived(stored) if local == before && unanswered.load(Ordering::Relaxed) => {
+                return Ok((stored, local));
+            }
             Settled::Arrived(_) | Settled::Taken => {
                 return Err(AssetError::NameTaken {
                     name: local.name().to_owned(),
@@ -1137,10 +1209,31 @@ async fn send(
     }
     let source = local.open().map_err(AssetError::Unreadable)?;
     let progress = Box::new(move |bytes| sent.store(bytes, Ordering::Relaxed));
-    let stored = client
-        .upload_release_asset(&repo, release, &local.file, Box::new(source), progress)
-        .await?;
-    Ok((stored, local))
+    unanswered.store(true, Ordering::Relaxed);
+    let sent = client
+        .upload_release_asset(repo, release, &local.file, Box::new(source), progress)
+        .await;
+    unanswered.store(
+        matches!(&sent, Err(error) if may_have_arrived(error)),
+        Ordering::Relaxed,
+    );
+    Ok((sent?, local))
+}
+
+/// Whether GitHub may have the whole file although the upload ended with `error`: neither it
+/// refused the file nor was the file cut short here.
+fn may_have_arrived(error: &AssetError) -> bool {
+    match error {
+        AssetError::Failed(error) => !matches!(
+            error,
+            ApiError::Unauthorized
+                | ApiError::SsoRequired { .. }
+                | ApiError::RateLimited { .. }
+                | ApiError::Validation { .. }
+                | ApiError::NotFound
+        ),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

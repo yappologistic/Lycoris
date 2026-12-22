@@ -327,7 +327,8 @@ Open it from the sidebar or with "Show releases" in the palette.
   Each shows its size and progress, and can be cancelled, removed or replaced.
   An empty file, one of 2 GiB or more, and a name the release already has are refused with the reason.
 - A release with files is saved as a draft first and published once every file is on GitHub.
-  If one fails, the draft stays and says so; "Retry" sends only that file.
+  If one fails, the draft stays and says so; "Retry" sends only that file, or saves the form first if you changed it.
+  While files are uploading, none can be added and none on the release can be removed.
   You can close the dialog: the upload goes on, and the task centre shows it.
   Uploads do not survive quitting: the draft stays with the files that arrived.
 

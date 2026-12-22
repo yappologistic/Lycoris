@@ -5,6 +5,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use futures::FutureExt as _;
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{AppContext as _, Entity, TestAppContext};
 use lycoris_git::RemoteRepo;
@@ -14,8 +16,8 @@ use lycoris_github::{
 };
 use lycoris_state::{
     AssetRequest, Capabilities, Destination, DownloadState, Downloads, GitHubContext, GitHubWrites,
-    LocalFile, NewReleaseJob, ReleaseFileState, ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent,
-    SaveWrite, TaskCenter, TaskState, WindowActivity, WriteError,
+    LocalFile, NewReleaseJob, ReleaseFileId, ReleaseFileState, ReleaseJobId, ReleaseUploads,
+    ReleaseUploadsEvent, SaveWrite, TaskCenter, TaskId, TaskState, WindowActivity, WriteError,
 };
 use lycoris_store::{AccountKey, CacheDb, DataDb, MemoryStore};
 use parking_lot::Mutex;
@@ -28,14 +30,26 @@ const API: &str = "https://api.github.com/repos/octocat/Hello-World/releases";
 const UPLOADS: &str = "https://uploads.github.com/repos/octocat/Hello-World/releases/7/assets";
 
 /// The replay, except that uploads of the files named in `held` hand over three bytes and
-/// then never end.
+/// then never end, and the next read of a release's files waits for `gate` when it is set.
 struct Holding {
     replay: Arc<ReplayTransport>,
     held: Arc<Mutex<Vec<&'static str>>>,
+    gate: Gate,
 }
+
+type Gate = Arc<Mutex<Option<oneshot::Receiver<()>>>>;
 
 impl Transport for Holding {
     fn send(&self, request: Request) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let lists = request.method() == "GET" && request.url().path().ends_with("/assets");
+        if lists && let Some(gate) = self.gate.lock().take() {
+            let replay = self.replay.clone();
+            return async move {
+                gate.await.ok();
+                replay.send(request).await
+            }
+            .boxed();
+        }
         self.replay.send(request)
     }
 
@@ -66,6 +80,7 @@ struct Fixture {
     tasks: Entity<TaskCenter>,
     replay: Arc<ReplayTransport>,
     held: Arc<Mutex<Vec<&'static str>>>,
+    gate: Gate,
     events: Arc<Mutex<Vec<ReleaseUploadsEvent>>>,
     folder: tempfile::TempDir,
     _root: tempfile::TempDir,
@@ -77,12 +92,14 @@ impl Fixture {
         all.extend(exchanges);
         let replay = replay(Value::Array(all));
         let held = Arc::new(Mutex::new(Vec::new()));
+        let gate = Gate::default();
         let (_, session) = session(
             cx,
             Arc::new(MemoryStore::new()),
             Arc::new(Holding {
                 replay: replay.clone(),
                 held: held.clone(),
+                gate: gate.clone(),
             }),
             Arc::new(FakeGh::default()),
         );
@@ -120,6 +137,7 @@ impl Fixture {
             tasks,
             replay,
             held,
+            gate,
             events,
             folder: tempfile::tempdir().unwrap(),
             _root: root,
@@ -159,6 +177,49 @@ impl Fixture {
             .update(cx, |uploads, cx| uploads.start(new, cx));
         settle(cx);
         job
+    }
+
+    /// Starts saving `form` on release 7, a draft, and publishing it with the files `names`
+    /// after deleting `remove`.
+    fn edit(
+        &self,
+        form: &ReleaseForm,
+        names: &[&str],
+        remove: &[&str],
+        cx: &mut TestAppContext,
+    ) -> ReleaseJobId {
+        let new = NewReleaseJob {
+            repo: repo(),
+            account: account(),
+            sync_key: None,
+            tag: "v1.0".to_owned(),
+            release: Some(ReleaseId(7)),
+            save: edited(form),
+            remove: remove.iter().map(|&name| name.to_owned()).collect(),
+            files: self.files(names),
+            publish: true,
+        };
+        self.uploads
+            .update(cx, |uploads, cx| uploads.start(new, cx))
+    }
+
+    /// Cancels the running task in the task centre.
+    fn cancel_task(&self, cx: &mut TestAppContext) -> TaskId {
+        let task = self
+            .tasks
+            .read_with(cx, |tasks, _| tasks.running().next().unwrap().id);
+        assert!(self.tasks.update(cx, |tasks, _| tasks.cancel(task)));
+        task
+    }
+
+    fn task_state(&self, task: TaskId, cx: &mut TestAppContext) -> TaskState {
+        self.tasks
+            .read_with(cx, |tasks, _| tasks.get(task).unwrap().state.clone())
+    }
+
+    fn file_id(&self, job: ReleaseJobId, index: usize, cx: &mut TestAppContext) -> ReleaseFileId {
+        self.uploads
+            .read_with(cx, |uploads, _| uploads.job(job).unwrap().files()[index].id)
     }
 
     fn states(&self, job: ReleaseJobId, cx: &mut TestAppContext) -> Vec<ReleaseFileState> {
@@ -236,6 +297,14 @@ fn form() -> ReleaseForm {
         body: String::new(),
         draft: true,
         prerelease: false,
+    }
+}
+
+/// The write that saves `form` on release 7, whose notes were empty.
+fn edited(new: &ReleaseForm) -> SaveWrite {
+    SaveWrite {
+        label: "Edit release v1.0".to_owned(),
+        request: new.update(&form(), &reference(), ReleaseId(7)),
     }
 }
 
@@ -640,6 +709,217 @@ fn a_marked_file_is_removed_before_its_replacement_is_sent(cx: &mut TestAppConte
     fixture.assert_finished();
 }
 
+/// The notes GitHub refused are saved by the retry before anything is uploaded: the draft
+/// never goes public with its old notes.
+#[gpui::test]
+fn a_retry_saves_the_refused_form_before_publishing(cx: &mut TestAppContext) {
+    let notes = |status, answer| {
+        json!({ "request": { "method": "PATCH", "url": format!("{API}/7"),
+                             "body": { "body": "Fixed" } },
+                "response": { "status": status, "body": answer } })
+    };
+    let fixture = Fixture::new(
+        vec![
+            notes(422, json!({ "message": "Validation Failed" })),
+            notes(200, saved(true)),
+            uploaded(1, "a.zip"),
+            listed(vec![asset(1, "a.zip", "uploaded")]),
+            publish(),
+        ],
+        cx,
+    );
+    let mut new = form();
+    new.body = "Fixed".to_owned();
+    let job = fixture.edit(&new, &["a.zip"], &[], cx);
+    settle(cx);
+    let problem = fixture.problem(job, cx).unwrap();
+    assert!(!problem.contains("1 of 1 files"), "says why: {problem}");
+    let task = fixture
+        .uploads
+        .read_with(cx, |uploads, _| uploads.job(job).unwrap().task());
+    assert!(fixture.tasks.update(cx, |tasks, cx| tasks.retry(task, cx)));
+    settle(cx);
+    assert_eq!(
+        fixture.asked(),
+        [
+            "PATCH releases/7",
+            "PATCH releases/7",
+            "POST releases/7/assets?name=a.zip",
+            LIST,
+            "PATCH releases/7",
+        ]
+    );
+    assert!(fixture.published());
+    fixture.assert_finished();
+}
+
+/// A cancel that finds no file to stop still keeps the draft, and deletes nothing.
+#[gpui::test]
+fn a_cancel_before_the_publishing_keeps_the_draft(cx: &mut TestAppContext) {
+    let whole = || listed(vec![asset(1, "a.zip", "uploaded")]);
+    let fixture = Fixture::new(
+        vec![created(), uploaded(1, "a.zip"), whole(), whole(), publish()],
+        cx,
+    );
+    let (open, gate) = oneshot::channel();
+    *fixture.gate.lock() = Some(gate);
+    let job = fixture.start(&["a.zip"], true, cx);
+    assert_eq!(fixture.states(job, cx), [ReleaseFileState::Uploaded]);
+    let task = fixture.cancel_task(cx);
+    open.send(()).unwrap();
+    settle(cx);
+    assert!(!fixture.published());
+    assert_eq!(
+        fixture.problem(job, cx).as_deref(),
+        Some("v1.0 is still a draft. Saving it was cancelled.")
+    );
+    assert_eq!(fixture.task_state(task, cx), TaskState::Cancelled);
+    assert!(fixture.tasks.update(cx, |tasks, cx| tasks.retry(task, cx)));
+    settle(cx);
+    assert!(fixture.published());
+    fixture.assert_finished();
+
+    let fixture = Fixture::new(
+        vec![exchange("PATCH", &format!("{API}/7"), 200, saved(true))],
+        cx,
+    );
+    let job = fixture.edit(&form(), &[], &["old.zip"], cx);
+    fixture.cancel_task(cx);
+    settle(cx);
+    fixture.uploads.read_with(cx, |uploads, _| {
+        assert_eq!(uploads.job(job).unwrap().removals(), ["old.zip"]);
+    });
+    fixture.assert_finished();
+}
+
+/// GitHub refused the upload, and somebody else's file has the name. That file is not taken for
+/// this one on a retry, although it is as long.
+#[gpui::test]
+fn somebody_elses_file_of_the_same_size_is_not_taken_for_ours(cx: &mut TestAppContext) {
+    for code in ["already_exists", "invalid"] {
+        let refused = json!({ "message": "Validation Failed", "errors": [
+            { "resource": "ReleaseAsset", "code": code, "field": "name" }
+        ] });
+        let fixture = Fixture::new(
+            vec![
+                created(),
+                exchange("POST", &format!("{UPLOADS}?name=a.zip"), 422, refused),
+                listed(vec![asset(1, "a.zip", "uploaded")]),
+            ],
+            cx,
+        );
+        let job = fixture.start(&["a.zip"], true, cx);
+        let file = fixture.file_id(job, 0, cx);
+        fixture
+            .uploads
+            .update(cx, |uploads, cx| uploads.retry_file(job, file, cx));
+        settle(cx);
+        assert!(
+            matches!(&fixture.states(job, cx)[..], [ReleaseFileState::Failed(why)]
+                if why.contains("already has a file named a.zip")),
+            "{code}"
+        );
+        assert!(!fixture.published());
+        fixture.assert_finished();
+    }
+}
+
+/// A file cancelled after its last byte may be on the release all the same: the job stops and
+/// lists it instead of publishing it unseen, and it can be removed.
+#[gpui::test]
+fn a_cancelled_file_that_arrived_is_not_published_unseen(cx: &mut TestAppContext) {
+    let both = || {
+        listed(vec![
+            asset(1, "a.zip", "uploaded"),
+            asset(2, "b.zip", "uploaded"),
+        ])
+    };
+    let fixture = Fixture::new(
+        vec![
+            created(),
+            uploaded(2, "b.zip"),
+            both(),
+            // The form is sent again, with the file marked:
+            exchange("PATCH", &format!("{API}/7"), 200, saved(true)),
+            both(),
+            deleted(1),
+            listed(vec![asset(2, "b.zip", "uploaded")]),
+            publish(),
+        ],
+        cx,
+    );
+    fixture.held.lock().push("a.zip");
+    let job = fixture.start(&["a.zip", "b.zip"], true, cx);
+    let file = fixture.file_id(job, 0, cx);
+    fixture
+        .uploads
+        .update(cx, |uploads, cx| uploads.remove_file(job, file, cx));
+    settle(cx);
+    assert!(!fixture.published());
+    assert_eq!(
+        fixture.problem(job, cx).as_deref(),
+        Some(
+            "v1.0 is still a draft. a.zip had arrived before it was cancelled. Remove it, or go \
+             on to keep it."
+        )
+    );
+    assert_eq!(
+        fixture.states(job, cx),
+        [ReleaseFileState::Uploaded, ReleaseFileState::Uploaded]
+    );
+    fixture.uploads.update(cx, |uploads, cx| {
+        let remove = vec!["a.zip".to_owned()];
+        uploads.resume(job, edited(&form()), remove, Vec::new(), true, cx);
+    });
+    settle(cx);
+    assert!(fixture.published());
+    fixture.assert_finished();
+}
+
+/// GitHub renames a file with spaces, so a retry looks for the name it gives.
+#[gpui::test]
+fn a_renamed_file_that_arrived_is_found_by_the_retry(cx: &mut TestAppContext) {
+    let whole = || listed(vec![asset(1, "My.App.zip", "uploaded")]);
+    let fixture = Fixture::new(
+        vec![
+            created(),
+            exchange(
+                "POST",
+                &format!("{UPLOADS}?name=My+App.zip"),
+                504,
+                json!({}),
+            ),
+            whole(),
+            whole(),
+            publish(),
+        ],
+        cx,
+    );
+    let job = fixture.start(&["My App.zip"], true, cx);
+    let file = fixture.file_id(job, 0, cx);
+    fixture
+        .uploads
+        .update(cx, |uploads, cx| uploads.retry_file(job, file, cx));
+    settle(cx);
+    assert!(fixture.published());
+    fixture.assert_finished();
+}
+
+/// An answer that does not say its length can end early without an error.
+#[gpui::test]
+fn a_release_file_cut_short_is_not_kept(cx: &mut TestAppContext) {
+    let mut exchanges = vec![listed(vec![asset(3, "app.zip", "uploaded")])];
+    exchanges.extend(stored(3, "app."));
+    let fixture = Fixture::new(exchanges, cx);
+    let folder = fixture.folder.path().join("Downloads");
+    assert_eq!(
+        fixture.download("app.zip", Destination::Folder(folder), cx),
+        DownloadState::Failed("app.zip did not arrive whole: 4 of 8 bytes. Try again.".into())
+    );
+    assert_eq!(fixture.saved_files(), []);
+    fixture.assert_finished();
+}
+
 /// The API's redirect to storage, then the file.
 fn stored(id: u64, contents: &str) -> [Value; 2] {
     let storage = format!("https://release-assets.githubusercontent.com/{id}?sig=x");
@@ -694,7 +974,11 @@ impl Fixture {
 #[gpui::test]
 fn a_release_file_is_saved_in_the_folder_and_replaces_nothing(cx: &mut TestAppContext) {
     let hostile = "../../.app.tar.gz";
-    let list = || listed(vec![asset(3, hostile, "uploaded")]);
+    let list = || {
+        listed(vec![
+            json!({ "id": 3, "name": hostile, "size": 4, "state": "uploaded" }),
+        ])
+    };
     let mut exchanges = Vec::new();
     for contents in ["one!", "two!", "six!"] {
         exchanges.push(list());

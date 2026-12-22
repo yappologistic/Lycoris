@@ -513,6 +513,11 @@ impl ReleaseEditor {
         if self.saving.is_some() {
             return;
         }
+        if self.is_looking() {
+            self.error = Some("Still reading the files added. Try again in a moment.".into());
+            cx.notify();
+            return;
+        }
         let form = match self.form(cx) {
             Ok(form) => form,
             Err(error) => {

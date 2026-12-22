@@ -11,7 +11,10 @@
 //! - **Saving with files** is a [`ReleaseUploads`](lycoris_state::ReleaseUploads) job, which
 //!   publishes last. The dialog stays open and shows it; closing the dialog leaves it
 //!   running. When a file fails, the dialog goes on as the editor of the draft: "Retry" sends
-//!   that file again, and the primary button saves the form and sends what is missing.
+//!   that file again, and the primary button saves the form and sends what is missing. Once
+//!   the form or the list was changed, "Retry" does what the button does.
+//!   While the job runs, no file is added and none on the release is marked: the job would
+//!   end, and publish, without that change. Nor is a form saved while files are looked at.
 //!
 //! # Dropping
 //!
@@ -63,6 +66,9 @@ struct Row {
     place: Place,
 }
 
+/// Said of files added while a job runs.
+const UPLOAD_RUNNING: &str = "Files can be added once this upload has ended.";
+
 /// The files part of the editor (module docs).
 #[derive(Default)]
 pub(super) struct Files {
@@ -72,6 +78,11 @@ pub(super) struct Files {
     marked: Vec<String>,
     /// Files added and not handed to a job yet.
     added: Vec<LocalFile>,
+    /// The files the job was given, until GitHub has saved the form: they are added again if
+    /// it refuses a new release.
+    handed: Vec<LocalFile>,
+    /// How many times files are being looked at now.
+    looking: usize,
     /// Why the last files were not added.
     refused: Vec<String>,
     job: Option<(ReleaseJobId, Rc<Watching>)>,
@@ -224,6 +235,12 @@ impl ReleaseEditor {
 
     /// Looks at `paths` in the background and adds the files GitHub would take.
     pub fn add_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<'_, Self>) {
+        if self.is_uploading(cx) {
+            self.files.refused = vec![UPLOAD_RUNNING.into()];
+            cx.notify();
+            return;
+        }
+        self.files.looking += 1;
         let looking = cx.background_spawn(async move {
             paths
                 .iter()
@@ -234,6 +251,13 @@ impl ReleaseEditor {
         cx.spawn(async move |this, cx| {
             let looked = looking.await;
             this.update(cx, |this, cx| {
+                this.files.looking -= 1;
+                // "Retry" on a row starts the job without saving the form.
+                if this.is_uploading(cx) {
+                    this.files.refused = vec![UPLOAD_RUNNING.into()];
+                    cx.notify();
+                    return;
+                }
                 for file in looked {
                     let taken = file.and_then(|file| this.name_is_free(file, cx));
                     match taken {
@@ -273,9 +297,17 @@ impl ReleaseEditor {
         }
     }
 
+    /// Whether files dropped or chosen are still being looked at.
+    pub(super) fn is_looking(&self) -> bool {
+        self.files.looking > 0
+    }
+
     /// The button at a row's end: takes the file away, or a mark back.
     fn remove_row(&mut self, name: &str, place: &Place, cx: &mut Context<'_, Self>) {
         match place {
+            // The button is off then; the job may have begun since it was drawn.
+            Place::Release { .. } | Place::Job(_, ReleaseFileState::Uploaded)
+                if self.is_uploading(cx) => {}
             Place::Release { marked: true } => self.files.marked.retain(|each| each != name),
             Place::Release { marked: false } | Place::Job(_, ReleaseFileState::Uploaded) => {
                 self.files.marked.push(name.to_owned());
@@ -305,7 +337,29 @@ impl ReleaseEditor {
         cx.notify();
     }
 
-    fn retry_row(&mut self, file: ReleaseFileId, cx: &mut Context<'_, Self>) {
+    /// Whether the form or the files say something else than the job does, which ends (and
+    /// may publish) as it was begun.
+    fn differs_from_job(&self, cx: &mut Context<'_, Self>) -> bool {
+        let publishes = self.with_job(cx, ReleaseJob::publishes);
+        let unchanged = self.editing.as_ref().is_some_and(|editing| {
+            self.form(cx).is_ok_and(|form| {
+                let form = ReleaseForm {
+                    draft: editing.read.draft,
+                    ..form
+                };
+                form == editing.read
+            })
+        });
+        self.files.has_changes()
+            || !unchanged
+            || publishes != Some(self.save_kind() == SaveKind::Publish)
+    }
+
+    fn retry_row(&mut self, file: ReleaseFileId, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !self.is_uploading(cx) && self.differs_from_job(cx) {
+            self.save(window, cx);
+            return;
+        }
         if let Some((job, _)) = self.files.job {
             self.error = None;
             uploads::uploads(cx).update(cx, |uploads, cx| uploads.retry_file(job, file, cx));
@@ -345,7 +399,11 @@ impl ReleaseEditor {
                 request: form.create(&repo),
             },
         };
-        let (remove, files) = (self.files.marked.clone(), self.files.added.clone());
+        let (remove, files) = (
+            self.files.marked.clone(),
+            std::mem::take(&mut self.files.added),
+        );
+        self.files.handed.clone_from(&files);
         let tag = form.tag_name.clone();
         self.files.sent = Some(form);
         self.error = None;
@@ -388,6 +446,7 @@ impl ReleaseEditor {
                 // The files stay in the form: a job that created nothing is gone.
                 if self.with_job(cx, |_| ()).is_none() {
                     self.files.job = None;
+                    self.files.added = std::mem::take(&mut self.files.handed);
                 }
             }
             ReleaseUploadsEvent::Stopped(job) if *job == own => self.take_stopped(cx),
@@ -402,7 +461,7 @@ impl ReleaseEditor {
 
     /// GitHub has the form: from here on this is the editor of that release.
     fn form_saved(&mut self, saved: &SavedRelease) {
-        self.files.added.clear();
+        self.files.handed.clear();
         let Some(read) = self.files.sent.take() else {
             return;
         };
@@ -493,11 +552,12 @@ impl ReleaseEditor {
     }
 
     pub(super) fn render_files(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let uploading = self.is_uploading(cx);
         let rows: Vec<AnyElement> = self
             .rows(cx)
             .into_iter()
             .enumerate()
-            .map(|(index, row)| Self::render_row(index, row, cx))
+            .map(|(index, row)| Self::render_row(index, row, uploading, cx))
             .collect();
         let theme = cx.theme();
         let (colors, typography) = (theme.colors, theme.typography.clone());
@@ -535,6 +595,7 @@ impl ReleaseEditor {
                             .ghost()
                             .size(ButtonSize::Sm)
                             .icon(IconName::Plus)
+                            .disabled(uploading)
                             .on_click(cx.listener(|_, _, _, cx| Self::choose_files(cx))),
                     ),
             )
@@ -544,7 +605,13 @@ impl ReleaseEditor {
             .into_any_element()
     }
 
-    fn render_row(index: usize, row: Row, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// `uploading` is whether the job runs, so that a file on the release cannot be marked.
+    fn render_row(
+        index: usize,
+        row: Row,
+        uploading: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let (colors, typography) = (theme.colors, theme.typography.clone());
         let (detail, problem) = said(&row);
@@ -557,7 +624,9 @@ impl ReleaseEditor {
                         .size(IconButtonSize::Sm)
                         .surface(Surface::Raised)
                         .tooltip("Retry this file", None)
-                        .on_click(cx.listener(move |this, _, _, cx| this.retry_row(file, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.retry_row(file, window, cx);
+                        })),
                 )
             }
             _ => None,
@@ -569,12 +638,18 @@ impl ReleaseEditor {
             }
             _ => "Remove",
         };
+        let fixed = uploading
+            && matches!(
+                row.place,
+                Place::Release { .. } | Place::Job(_, ReleaseFileState::Uploaded)
+            );
         let icon = if struck { IconName::Plus } else { IconName::X };
         let (name, place) = (row.name.clone(), row.place);
         let remove = IconButton::new(("release-file-remove", index), icon)
             .size(IconButtonSize::Sm)
             .surface(Surface::Raised)
             .tooltip(hint, None)
+            .disabled(fixed)
             .on_click(cx.listener(move |this, _, _, cx| this.remove_row(&name, &place, cx)));
         div()
             .debug_selector(move || format!("release-file-{index}"))

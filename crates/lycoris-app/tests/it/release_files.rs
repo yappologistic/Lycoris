@@ -402,6 +402,51 @@ fn a_failed_file_is_retried_from_its_row(cx: &mut TestAppContext) {
     assert!(dialog::<ReleaseEditor>(&app, cx).is_none(), "it closed");
 }
 
+/// A file added and "Save as draft" turned on after one failed: that row's Retry saves what
+/// the dialog says, instead of publishing without the new file.
+#[gpui::test]
+fn a_rows_retry_saves_what_was_changed_since(cx: &mut TestAppContext) {
+    let whole = [asset(1, "app.zip", 4), asset(2, "late.zip", 4)];
+    let edited = exchange(
+        json!({ "method": "PATCH", "url": format!("{RELEASES}/11"),
+                "body": { "tag_name": "v1.1.0" } }),
+        200,
+        saved(true),
+    );
+    let mut exchanges = vec![
+        created(),
+        upload("app.zip", 502, json!({})),
+        edited,
+        assets_of(11, Vec::new()),
+        upload("app.zip", 201, whole[0].clone()),
+        upload("late.zip", 201, whole[1].clone()),
+    ];
+    exchanges.extend(rereads(4));
+    let (app, transport, _folder, cx) = releases_shown(Vec::new(), exchanges, cx);
+    allow_fewer_rereads(&transport);
+    let form = new_release(&app, cx);
+    let (_built, built) = files(&["app.zip", "late.zip"], "PK..");
+    drop_on_dialog(vec![built[0].clone()], cx);
+    click("release-save", cx);
+    work(cx);
+    drop_on_dialog(vec![built[1].clone()], cx);
+    form.update(cx, |form, cx| form.set_draft(true, cx));
+    settle(cx);
+
+    click("release-file-retry-0", cx);
+    work(cx);
+    assert_eq!(
+        writes(&transport)[2..],
+        [
+            "PATCH /repos/ada/widgets/releases/11",
+            "POST /repos/ada/widgets/releases/11/assets?name=app.zip",
+            "POST /repos/ada/widgets/releases/11/assets?name=late.zip",
+        ]
+    );
+    assert!(notice_titles(cx).contains(&"Saved the draft of v1.1.0".to_owned()));
+    assert!(dialog::<ReleaseEditor>(&app, cx).is_none(), "it closed");
+}
+
 /// The dialog counts the bytes, and closing it does not stop the upload: the release is
 /// published once its file is there, and a notice says so.
 #[gpui::test]
@@ -505,6 +550,134 @@ fn a_file_of_the_release_is_replaced_by_one_of_its_name(cx: &mut TestAppContext)
         "it was public already, so nothing is published again"
     );
     assert!(dialog::<ReleaseEditor>(&app, cx).is_none(), "it closed");
+}
+
+/// GitHub refuses an edit of a draft: its new file is in the list once, and saving again sends
+/// it once.
+#[gpui::test]
+fn a_file_is_sent_once_after_a_refused_edit(cx: &mut TestAppContext) {
+    let edit = |status, answer| {
+        exchange(
+            json!({ "method": "PATCH", "url": format!("{RELEASES}/11"),
+                    "body": { "tag_name": "v1.1.0" } }),
+            status,
+            answer,
+        )
+    };
+    let whole = asset(1, "app.zip", 4);
+    let mut exchanges = vec![
+        edit(422, json!({ "message": "Validation Failed" })),
+        edit(200, saved(true)),
+        upload("app.zip", 201, whole.clone()),
+        assets_of(11, vec![whole]),
+        published(),
+    ];
+    exchanges.extend(rereads(4));
+    let draft = listed("v1.1.0", "", 11, true);
+    let (app, transport, _folder, cx) = releases_shown(vec![draft], exchanges, cx);
+    allow_fewer_rereads(&transport);
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    form.update(cx, |form, cx| form.set_draft(false, cx));
+    let (_built, built) = files(&["app.zip"], "PK..");
+    drop_on_dialog(built, cx);
+    click("release-save", cx);
+    work(cx);
+    assert_eq!(rows(&form, cx), [row("app.zip", "Cancelled")]);
+
+    click("release-save", cx);
+    work(cx);
+    assert_eq!(
+        writes(&transport),
+        [
+            "PATCH /repos/ada/widgets/releases/11",
+            "PATCH /repos/ada/widgets/releases/11",
+            "POST /repos/ada/widgets/releases/11/assets?name=app.zip",
+            "PATCH /repos/ada/widgets/releases/11",
+        ]
+    );
+    assert!(dialog::<ReleaseEditor>(&app, cx).is_none(), "it closed");
+}
+
+/// A new release GitHub refuses keeps its files in the form.
+#[gpui::test]
+fn a_refused_new_release_keeps_its_files(cx: &mut TestAppContext) {
+    let refused = exchange(
+        json!({ "method": "POST", "url": RELEASES }),
+        422,
+        json!({ "message": "Validation Failed" }),
+    );
+    let (app, transport, _folder, cx) = releases_shown(Vec::new(), vec![refused], cx);
+    let form = new_release(&app, cx);
+    let (_built, built) = files(&["app.zip"], "PK..");
+    drop_on_dialog(built, cx);
+    click("release-save", cx);
+    work(cx);
+    assert_eq!(writes(&transport), ["POST /repos/ada/widgets/releases"]);
+    assert_eq!(rows(&form, cx), [row("app.zip", "4 bytes")]);
+}
+
+/// The job ends without what the form is given while it runs, so nothing is taken then: a
+/// release never goes public without a file the dialog listed, or with one it struck out.
+#[gpui::test]
+fn files_do_not_change_while_a_job_runs(cx: &mut TestAppContext) {
+    let new = asset(1, "app.zip", 4);
+    let edit = exchange(
+        json!({ "method": "PATCH", "url": format!("{RELEASES}/11"),
+                "body": { "tag_name": "v1.1.0" } }),
+        200,
+        saved(false),
+    );
+    let mut exchanges = vec![edit, upload("app.zip", 201, new)];
+    exchanges.extend(rereads(3));
+    let first = with_file("v1.1.0", 11, "old.zip", 9);
+    let (app, transport, _folder, cx) = releases_shown(vec![first], exchanges, cx);
+    allow_fewer_rereads(&transport);
+    *transport.holding.lock() = Some(3);
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    let (_built, built) = files(&["app.zip", "late.zip"], "PK..");
+    drop_on_dialog(vec![built[0].clone()], cx);
+    click("release-save", cx);
+    work(cx);
+    let running = [
+        row("old.zip", "9 bytes"),
+        row("app.zip", "3 bytes of 4 bytes"),
+    ];
+    assert_eq!(rows(&form, cx), running);
+
+    click("release-file-remove-0", cx);
+    drop_on_dialog(vec![built[1].clone()], cx);
+    assert_eq!(rows(&form, cx), running);
+    form.read_with(cx, |form, _| {
+        assert_eq!(
+            form.refused_files(),
+            ["Files can be added once this upload has ended."]
+        );
+    });
+    transport.go_on();
+    work(cx);
+    assert!(dialog::<ReleaseEditor>(&app, cx).is_none(), "it closed");
+}
+
+/// Saving right after a drop waits for the file rather than publishing without it.
+#[gpui::test]
+fn a_form_is_not_saved_while_its_files_are_read(cx: &mut TestAppContext) {
+    let (app, transport, _folder, cx) = releases_shown(Vec::new(), Vec::new(), cx);
+    let form = new_release(&app, cx);
+    let (_built, built) = files(&["app.zip"], "PK..");
+    form.update_in(cx, |form, window, cx| {
+        form.add_files(built, cx);
+        form.save(window, cx);
+        assert_eq!(
+            form.error().map(ToString::to_string).as_deref(),
+            Some("Still reading the files added. Try again in a moment.")
+        );
+    });
+    work(cx);
+    assert_eq!(writes(&transport), Vec::<String>::new());
+    assert_eq!(rows(&form, cx), [row("app.zip", "4 bytes")]);
+    assert!(form.read_with(cx, |form, _| form.error().is_none()));
 }
 
 /// The dialog fits the smallest window with more files than it can show: its buttons stay in
