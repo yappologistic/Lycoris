@@ -285,7 +285,7 @@ The current branch's pull request and its checks sit in the title bar.
 - Run a workflow with its inputs.
 - Download artifacts, review a waiting deployment, and look at earlier attempts.
   Re-run and cancel always act on the latest attempt.
-- `F5` also reads a log again that could not be loaded.
+- `F5` also reads a finished job's log again that could not be loaded.
 
 ## Inbox
 

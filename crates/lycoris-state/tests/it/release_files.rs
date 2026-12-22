@@ -1025,6 +1025,67 @@ fn a_release_file_that_is_gone_says_so_and_leaves_nothing(cx: &mut TestAppContex
     fixture.assert_finished();
 }
 
+/// An attempt that could not even open the changed file sent nothing: a file of that size and
+/// name on the release is someone else's, although an earlier attempt lost its answer.
+#[cfg(unix)]
+#[gpui::test]
+fn a_changed_file_that_was_never_sent_is_not_taken_for_uploaded(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let changed = "changed-bytes";
+    let theirs = json!({
+        "id": 1, "name": "a.zip", "size": changed.len(), "state": "uploaded",
+    });
+    let fixture = Fixture::new(
+        vec![
+            created(),
+            exchange("POST", &format!("{UPLOADS}?name=a.zip"), 504, json!({})),
+            listed(vec![]),
+            listed(vec![theirs]),
+        ],
+        cx,
+    );
+    let files = fixture.files(&["a.zip"]);
+    let new = NewReleaseJob {
+        repo: repo(),
+        account: account(),
+        sync_key: None,
+        tag: "v1.0".to_owned(),
+        release: None,
+        save: SaveWrite {
+            label: "Create release v1.0".to_owned(),
+            request: form().create(&reference()),
+        },
+        remove: Vec::new(),
+        files,
+        publish: true,
+    };
+    let job = fixture
+        .uploads
+        .update(cx, |uploads, cx| uploads.start(new, cx));
+    settle(cx);
+    let file = fixture.file_id(job, 0, cx);
+    let path = fixture.folder.path().join("a.zip");
+    std::fs::write(&path, changed).unwrap();
+    let allow = |mode| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for mode in [0o000, 0o644] {
+        allow(mode);
+        fixture
+            .uploads
+            .update(cx, |uploads, cx| uploads.retry_file(job, file, cx));
+        settle(cx);
+    }
+    assert!(
+        matches!(&fixture.states(job, cx)[..], [ReleaseFileState::Failed(why)]
+            if why.contains("already has a file named a.zip")),
+        "{:?}",
+        fixture.states(job, cx)
+    );
+    assert!(!fixture.published());
+}
+
 /// A file that changed before its first attempt, was re-read on retry, and then lost its
 /// upload answer must settle as already uploaded on the next retry instead of being rejected
 /// as someone else's file of the same name.

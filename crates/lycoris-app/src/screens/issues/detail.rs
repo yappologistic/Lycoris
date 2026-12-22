@@ -708,7 +708,6 @@ impl IssueDetailView {
         };
         let request = update.write(&self.repo_ref(), self.number);
         let state = change.result();
-        let before = self.detail(cx).map(|detail| detail.summary.state);
         let Some(task) = self.send(
             write_label(self.number, change),
             request,
@@ -738,7 +737,9 @@ impl IssueDetailView {
                 return;
             }
             this.update(cx, |this, cx| {
-                if let Some(state) = before {
+                // Read now: the scope has taken this edit back and kept the others.
+                let state = this.detail(cx).map(|detail| detail.summary.state);
+                if let Some(state) = state {
                     cx.emit(DetailEvent::StateChanged {
                         number: this.number,
                         state,

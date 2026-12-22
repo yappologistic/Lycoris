@@ -1213,11 +1213,12 @@ async fn send(
             }
             Settled::Free => {}
         }
-        // Record the inspected version before uploading so a failed or cancelled attempt that
-        // loses its answer still knows the exact file it sent.
-        *shared_local.lock() = local.clone();
     }
     let source = local.open().map_err(AssetError::Unreadable)?;
+    // Recorded once the attempt is certain, and before it: one that loses its answer still knows
+    // the exact file it sent. A file that could not be opened leaves the version of the attempt
+    // before, which is the one `unanswered` speaks of.
+    *shared_local.lock() = local.clone();
     let progress = Box::new(move |bytes| sent.store(bytes, Ordering::Relaxed));
     unanswered.store(true, Ordering::Relaxed);
     let sent = client

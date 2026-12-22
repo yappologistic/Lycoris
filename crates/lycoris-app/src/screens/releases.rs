@@ -760,9 +760,7 @@ impl ReleasesScreen {
                     let rendered = rendering.await;
                     this.update(cx, |this, cx| {
                         this.rendering.remove(&tag);
-                        let stay = ["<details", "<img", "!["]
-                            .iter()
-                            .any(|kept| text.contains(kept));
+                        let stay = stays_drawn(&text);
                         let notes = Notes {
                             text,
                             rendered,
@@ -1019,6 +1017,15 @@ impl ReleasesScreen {
     }
 }
 
+/// Whether notes with this `text` stay drawn out of view: an opened section would close, and a
+/// picture would load again. HTML tags count in any case.
+fn stays_drawn(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["<details", "<img", "!["]
+        .iter()
+        .any(|kept| text.contains(kept))
+}
+
 /// The reading column every part of the screen sits in: as wide as the sheet up to
 /// [`metrics::CONVERSATION_WIDTH`], centred beyond that.
 fn release_column() -> Div {
@@ -1132,7 +1139,7 @@ impl Render for ReleasesScreen {
                         self.release(index, release, repo, &weak, cx)
                     })
                     .collect();
-                let (width, view) = (self.scroll.bounds().size.width, cx.entity_id());
+                let (size, view) = (self.scroll.bounds().size, cx.entity_id());
                 div()
                     .relative()
                     .size_full()
@@ -1150,11 +1157,12 @@ impl Render for ReleasesScreen {
                             .children(rows)
                             .children(older),
                     )
-                    // Another width wraps the notes differently: the next frame draws all.
+                    // Another width wraps the notes differently, and a taller list shows more
+                    // of them: the next frame draws what this one left out.
                     .child(
                         canvas(
                             move |list, window, _| {
-                                if list.size.width != width {
+                                if list.size != size {
                                     window.on_next_frame(move |_, cx| cx.notify(view));
                                 }
                             },
@@ -1242,5 +1250,17 @@ impl Render for ReleasesScreen {
                     .as_ref()
                     .map(|(position, menu)| popover_at(*position, menu.clone())),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_with_a_section_or_a_picture_stay_drawn() {
+        assert!(stays_drawn("<DETAILS><SUMMARY>More</SUMMARY>x</DETAILS>"));
+        assert!(stays_drawn("See ![the chart](https://example.com/a.png)"));
+        assert!(!stays_drawn("Fixed the details of <b>images</b>!"));
     }
 }

@@ -84,6 +84,10 @@ pub(crate) fn install(window: &mut Window, cx: &mut Context<'_, Shell>) -> Entit
         }
     })
     .detach();
+    // Tasks may already run when the window is made anew: said once, as nothing changes then.
+    if indicator.read(cx).running.is_some() {
+        indicator.update(cx, |_, cx| cx.notify());
+    }
     indicator
 }
 

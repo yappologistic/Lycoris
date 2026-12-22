@@ -28,13 +28,22 @@ impl Draft {
     /// What is left of these fields once `sent` was committed: a field `sent` still starts keeps
     /// what follows it, any other field stays whole, and so do the co-authors `sent` lacks.
     pub(crate) fn without(&self, sent: &Draft) -> Draft {
-        let rest = |now: &str, sent: &str| match now.strip_prefix(sent) {
-            Some(rest) if !sent.is_empty() => rest.trim_start().to_owned(),
-            _ => now.to_owned(),
-        };
+        fn rest<'a>(now: &'a str, sent: &str) -> Option<&'a str> {
+            now.strip_prefix(sent).filter(|_| !sent.is_empty())
+        }
+        let summary = rest(&self.summary, &sent.summary).map(str::trim_start);
+        // Without the blank lines between the two, but with the indentation of its first line.
+        let description = rest(&self.description, &sent.description).map(|rest| {
+            let text = rest.trim_start();
+            let blank = rest.len() - text.len();
+            match rest[..blank].rfind('\n') {
+                Some(newline) if !text.is_empty() => &rest[newline + 1..],
+                _ => text,
+            }
+        });
         Draft {
-            summary: rest(&self.summary, &sent.summary),
-            description: rest(&self.description, &sent.description),
+            summary: summary.unwrap_or(&self.summary).to_owned(),
+            description: description.unwrap_or(&self.description).to_owned(),
             co_authors: self
                 .co_authors
                 .iter()
@@ -109,6 +118,24 @@ fn is_trailer(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What was typed behind a committed description starts at its own first line, indented as
+    /// it was; blank lines alone are nothing.
+    #[test]
+    fn what_follows_a_committed_description_keeps_its_indentation() {
+        let draft = |description: &str| Draft {
+            description: description.to_owned(),
+            ..Draft::default()
+        };
+        let left = |now: &str| draft(now).without(&draft("Why.")).description;
+        assert_eq!(
+            left("Why.\n\n    code()\n    more()"),
+            "    code()\n    more()"
+        );
+        assert_eq!(left("Why. And how."), "And how.");
+        assert_eq!(left("Why.\n\n  "), "");
+        assert_eq!(left("Rewritten"), "Rewritten");
+    }
 
     #[test]
     fn assembles_summary_and_description() {
