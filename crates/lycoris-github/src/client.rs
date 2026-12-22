@@ -26,7 +26,7 @@ use crate::pagination::{self, Cursor, PageCursor};
 use crate::rate_limit::{self, RateLimit, RateResource};
 use crate::transport::{
     DownloadProgressFn, DownloadSink, Priority, Request, RequestClass, Response, Transport,
-    TransportError,
+    TransportError, UploadProgressFn, UploadSource,
 };
 use crate::{Host, Secret};
 
@@ -285,6 +285,33 @@ impl Client {
             self.inner.rate_limits.lock().insert(limit.resource, limit);
         }
         tracing::debug!(route, status = response.status.as_u16(), "github download");
+        Ok(response)
+    }
+
+    /// Sends an upload ([`Transport::upload`]): `length` bytes from `source` as the body. The
+    /// status is not checked. A path segment [`Client::rest_url`] would refuse is refused by
+    /// the caller, which builds the address from the host.
+    pub(crate) async fn upload(
+        &self,
+        request: Request,
+        source: Box<dyn UploadSource>,
+        length: u64,
+        progress: UploadProgressFn,
+    ) -> Result<Response, ApiError> {
+        let route = request.route();
+        let sent = self
+            .inner
+            .transport
+            .upload(request, source, length, progress);
+        let response = match sent.await {
+            Ok(response) => response,
+            Err(TransportError::Throttled { until }) => {
+                tracing::debug!(route, %until, "github upload held back");
+                return Err(ApiError::RateLimited { reset_at: until });
+            }
+            Err(error) => return Err(error.into()),
+        };
+        tracing::debug!(route, status = response.status.as_u16(), "github upload");
         Ok(response)
     }
 

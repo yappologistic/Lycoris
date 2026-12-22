@@ -38,6 +38,7 @@ mod settings;
 mod sheet;
 mod shell;
 mod small_windows;
+mod split_commit;
 mod stashes;
 mod widths;
 // The Code and Releases screens.

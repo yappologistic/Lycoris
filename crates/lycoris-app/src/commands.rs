@@ -101,6 +101,8 @@ pub struct Command {
     pub category: Category,
     /// When the command is listed.
     pub availability: Availability,
+    /// Taken out of the palette ([`CommandRegistry::retire`]).
+    retired: bool,
 }
 
 impl Command {
@@ -112,6 +114,7 @@ impl Command {
             synonyms: Vec::new(),
             category,
             availability: Availability::Always,
+            retired: false,
         }
     }
 
@@ -128,6 +131,12 @@ impl Command {
     pub fn available(mut self, availability: Availability) -> Self {
         self.availability = availability;
         self
+    }
+
+    /// Whether the command was taken out of the palette. It keeps its place in the registry,
+    /// so an index the open palette holds never names another command.
+    pub fn is_retired(&self) -> bool {
+        self.retired
     }
 
     /// Whether the command can run with focus at `focus` (the element focused before the
@@ -167,8 +176,8 @@ pub(crate) const NOT_AVAILABLE: &str = "Not available right now";
 #[derive(Debug, Default)]
 pub struct CommandRegistry {
     commands: Vec<Command>,
-    /// Action names, most recent first.
-    recent: Vec<&'static str>,
+    /// Their actions, most recent first.
+    recent: Vec<Box<dyn Action>>,
 }
 
 impl Global for CommandRegistry {}
@@ -179,7 +188,18 @@ impl CommandRegistry {
         cx.default_global::<Self>().commands.push(command);
     }
 
-    /// Every registered command, in registration order.
+    /// Takes the commands that dispatch an action like `action` out of the palette.
+    pub fn retire(action: &dyn Action, cx: &mut App) {
+        let registry = cx.default_global::<Self>();
+        for command in &mut registry.commands {
+            if command.action.partial_eq(action) {
+                command.retired = true;
+            }
+        }
+        registry.recent.retain(|recent| !recent.partial_eq(action));
+    }
+
+    /// Every registered command, in registration order, retired ones included.
     pub fn commands(&self) -> &[Command] {
         &self.commands
     }
@@ -189,18 +209,18 @@ impl CommandRegistry {
         self.commands.get(index)
     }
 
-    /// Remembers that the command with `action`'s name ran, for the empty-query list.
+    /// Remembers that the command dispatching `action` ran, for the empty-query list.
     pub fn record_run(&mut self, action: &dyn Action) {
-        let name = action.name();
-        self.recent.retain(|recent| *recent != name);
-        self.recent.insert(0, name);
+        self.recent.retain(|recent| !recent.partial_eq(action));
+        self.recent.insert(0, action.boxed_clone());
         self.recent.truncate(RECENT_LIMIT);
     }
 
     /// The command's place among the recently run ones (0 = most recent), or `None`.
     pub fn recency(&self, action: &dyn Action) -> Option<usize> {
-        let name = action.name();
-        self.recent.iter().position(|recent| *recent == name)
+        self.recent
+            .iter()
+            .position(|recent| recent.partial_eq(action))
     }
 }
 

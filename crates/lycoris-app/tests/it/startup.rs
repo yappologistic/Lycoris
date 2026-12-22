@@ -51,23 +51,14 @@ fn unwritable_log_directory_falls_back_to_stderr() {
 #[gpui::test]
 fn invalid_settings_file_starts_with_defaults(cx: &mut TestAppContext) {
     let dirs = Dirs::new();
-    dirs.write_settings("version = 1\n[appearance\nui_size = ");
+    let broken = "version = 1\n[appearance\nui_size = ";
+    dirs.write_settings(broken);
     let (_shell, cx) = open_shell(Some(dirs.paths.clone()), cx);
     assert_eq!(cx.update(|_, cx| cx.theme().typography.md().size), px(13.));
-    let backups = std::fs::read_dir(dirs.paths.settings_file().parent().unwrap())
-        .unwrap()
-        .filter(|entry| {
-            entry
-                .as_ref()
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("settings.toml.bad-")
-        })
-        .count();
     assert_eq!(
-        backups, 1,
-        "the invalid file is kept as a backup by the store"
+        std::fs::read_to_string(dirs.paths.settings_file()).unwrap(),
+        broken,
+        "the file stays for the user to fix"
     );
 }
 

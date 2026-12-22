@@ -14,6 +14,7 @@
 #              Workspace (the whole window), Sidebar
 #              Changes, ChangesList, CommitEditor, Diff (the diff pane in any screen)
 #              History, HistoryList, HistoryFiles
+#              SplitFiles, SplitDiff ("Split commit…": its file list and its diff)
 #              RebaseEditor, Conflicts (the conflicts panel)
 #              BranchSwitcher, BranchList
 #              StashList, Settings, ChecksPopover
@@ -315,6 +316,33 @@ context = "HistoryList"
 keys = "escape"
 action = "history::Back"
 context = "History"
+
+# Splitting a commit: the file list, and the diff beside it.
+
+[[binding]]
+keys = "down"
+action = "menu::SelectNext"
+context = "SplitFiles"
+
+[[binding]]
+keys = "up"
+action = "menu::SelectPrevious"
+context = "SplitFiles"
+
+[[binding]]
+keys = "space"
+action = "split_commit::ToggleSplitFile"
+context = "SplitFiles"
+
+[[binding]]
+keys = "enter"
+action = "split_commit::PreviewSplitFile"
+context = "SplitFiles"
+
+[[binding]]
+keys = "escape"
+action = "split_commit::BackToFiles"
+context = "(SplitDiff > Diff) && !TextInput"
 
 # Compare: the current branch against another branch, a tag or a commit. Contexts:
 # Compare (the comparison's sheet), CompareList (its Behind and Ahead lists).
@@ -1793,6 +1821,12 @@ context = "Releases && !TextInput && !(Releases > Menu)"
 [[binding]]
 keys = "k"
 action = "menu::SelectPrevious"
+context = "Releases && !TextInput && !(Releases > Menu)"
+
+# The files of the release under the cursor, to download one.
+[[binding]]
+keys = "d"
+action = "releases::DownloadFile"
 context = "Releases && !TextInput && !(Releases > Menu)"
 
 # GitHub's "go to" sequences: G then a letter shows a screen. Never while typing or

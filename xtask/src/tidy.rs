@@ -22,6 +22,7 @@
 //!    `lycoris-app/src/conversation/format.rs`. Every other file draws a `clock::Age` (or
 //!    passes its own words through `clock::column_time`), which writes relative, absolute
 //!    or both as the user chose.
+//! 9. The packages under `packaging/` are at the workspace's version (`packaging.rs`).
 //!
 //! Each rule is a pure function over file contents, so the tests can feed it violations.
 
@@ -110,6 +111,7 @@ pub(crate) fn check(
     check_denylist(root, denylist, &mut problems)?;
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).context("reading Cargo.lock")?;
     check_lockfile(&lock, &mut problems)?;
+    crate::packaging::check(root, &mut problems)?;
     Ok(problems)
 }
 

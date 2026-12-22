@@ -3,8 +3,8 @@
 //!
 //! Each release shows its title, the Latest, Pre-release and Draft marks, its tag, when it
 //! was published and by whom, its notes (Markdown) and its assets: the uploaded files with
-//! their size and download count, and the source archives of the tag. Choosing an asset
-//! opens its download in the browser, which holds the session a private repository needs.
+//! their size and download count, and the source archives of the tag. Choosing a file saves
+//! it (`downloads`); a source archive opens in the browser.
 //! "New release" (in the header, and the palette) opens the [`ReleaseEditor`]; a release's
 //! "Edit" button, its menu and the palette (on the release under the cursor) edit it or delete
 //! it after asking ([`editor`] has the form). A right click on a release's head opens its
@@ -25,6 +25,7 @@
 //! fill behind the release's head) only once a key has put it somewhere, so a mouse user
 //! never sees it. It stays on its release when a refresh moves the rows (a release
 //! published above it), like a release's menu, which acts on the release it was opened on.
+//! `D` lists the files of the release under the cursor, to download one.
 //!
 //! # Speed and requests
 //!
@@ -56,11 +57,10 @@ use lycoris_state::{NewNotice, ReleasesScope, ScopeEvent, ScopeSync};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::menu_actions::{Confirm, SelectNext, SelectPrevious};
 use lycoris_ui::{
-    Button, ButtonSize, Icon, Menu, MenuEntry, RefChip, RefKind, ScrollbarOverlay, StateChip,
-    StateTone, StyledExt as _, count, popover_at,
+    Button, ButtonSize, IconButton, IconButtonSize, Menu, MenuEntry, RefChip, RefKind,
+    ScrollbarOverlay, StateChip, StateTone, StyledExt as _, Surface, popover_at,
 };
 
-use crate::browse::size_text;
 use crate::clock::Age;
 use crate::commands::{Availability, Category, Command, CommandRegistry};
 use crate::github_status::{self, SkeletonDelay, open_web};
@@ -69,9 +69,14 @@ use crate::screens::active_github_repository;
 use crate::shell::ScreenStatus;
 use crate::{AppState, Refresh, Screen, Shell, notices};
 
+mod downloads;
 pub mod editor;
+mod uploads;
 
+pub use downloads::DownloadFolder;
+use downloads::{ReleaseFileRow, asset_line};
 pub use editor::{NotesTab, ReleaseEditor, SaveKind};
+pub use uploads::uploads;
 
 gpui::actions!(
     releases,
@@ -87,6 +92,8 @@ gpui::actions!(
         EditRelease,
         /// Deletes the release under the cursor, after asking.
         DeleteRelease,
+        /// Opens a menu of the files of the release under the cursor, to download one.
+        DownloadFile,
     ]
 );
 
@@ -96,6 +103,13 @@ pub const NEW_RELEASE: &str = "New release…";
 pub const EDIT_RELEASE: &str = "Edit release…";
 /// The palette's and menus' name for [`DeleteRelease`].
 pub const DELETE_RELEASE: &str = "Delete release…";
+
+/// The palette's name for [`DownloadFile`].
+pub const DOWNLOAD_FILE: &str = "Download release file…";
+
+/// How many files the menu of [`DownloadFile`] lists before "More files…": they fit the
+/// smallest window.
+const FILES_IN_MENU: usize = 10;
 
 /// The screen's key context.
 const CONTEXT: &str = "Releases";
@@ -156,6 +170,12 @@ pub(crate) fn init(cx: &mut App) {
             .available(Availability::InFocus),
         cx,
     );
+    CommandRegistry::register(
+        Command::new(DownloadFile, DOWNLOAD_FILE, Category::Repository)
+            .synonyms(&["save asset", "download asset", "release binary"])
+            .available(Availability::InFocus),
+        cx,
+    );
 }
 
 /// Opens the [`ReleaseEditor`] for `repo`: a new release, or `release` to edit.
@@ -207,6 +227,11 @@ fn releases_of(repo: &RemoteRepo, cx: &mut App) -> Entity<ScopeSync<ReleasesScop
         .0
         .insert(scope, sync.clone());
     sync
+}
+
+/// Reads the releases of `repo` again if GitHub has a newer list: a release's files changed.
+fn reread(repo: &RemoteRepo, cx: &mut App) {
+    releases_of(repo, cx).update(cx, ScopeSync::refresh_after_write);
 }
 
 /// One release, recognised again after a refresh: by its id, or by its tag while a list
@@ -303,6 +328,12 @@ impl ReleasesScreen {
                 this.set_shown(shown, cx);
             }));
         }
+        let downloads = crate::screens::actions::artifacts::downloads(cx);
+        subscriptions.push(cx.observe(&downloads, |this, _, cx| {
+            if this.shown {
+                cx.notify();
+            }
+        }));
         let mut screen = ReleasesScreen {
             focus_handle: cx.focus_handle(),
             repo: None,
@@ -383,13 +414,73 @@ impl ReleasesScreen {
                         .ok();
                 }))
         });
-        cx.subscribe(&menu, |this, _, _: &gpui::DismissEvent, cx| {
-            this.row_menu = None;
-            cx.notify();
+        self.show_menu(position, menu, cx);
+    }
+
+    fn show_menu(
+        &mut self,
+        position: Point<Pixels>,
+        menu: Entity<Menu>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        cx.subscribe(&menu, |this, closed, _: &gpui::DismissEvent, cx| {
+            // A menu may have opened another one in its place.
+            if this
+                .row_menu
+                .as_ref()
+                .is_some_and(|(_, menu)| *menu == closed)
+            {
+                this.row_menu = None;
+                cx.notify();
+            }
         })
         .detach();
         self.row_menu = Some((position, menu));
         cx.notify();
+    }
+
+    /// Opens a menu of `entries` at `position` (window coordinates).
+    fn open_menu(
+        &mut self,
+        position: Point<Pixels>,
+        entries: Vec<MenuEntry>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let menu = Menu::build(window, cx, |menu| {
+            entries.into_iter().fold(menu, Menu::entry)
+        });
+        self.show_menu(position, menu, cx);
+    }
+
+    /// Opens the menu of the files of the release under the cursor, from file `first` on.
+    fn open_files_menu(&mut self, first: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let (Some(index), Some(repo)) = (self.cursor, self.repo.clone()) else {
+            return;
+        };
+        let (Some(release), Some(bounds)) = (
+            self.listed(cx).into_iter().nth(index),
+            self.scroll.bounds_for_item(index),
+        ) else {
+            return;
+        };
+        let files = release.assets.iter().skip(first).take(FILES_IN_MENU);
+        let mut entries: Vec<MenuEntry> = files
+            .map(|asset| ReleaseFileRow::of(&repo, &release, asset).in_files_menu(cx))
+            .collect();
+        let next = first + FILES_IN_MENU;
+        if release.assets.len() > next {
+            let screen = cx.weak_entity();
+            entries.push(MenuEntry::new("More files…", move |window, cx| {
+                screen
+                    .update(cx, |screen, cx| screen.open_files_menu(next, window, cx))
+                    .ok();
+            }));
+        }
+        // Below the release's title. The bounds are where the item is unscrolled.
+        let title = Point::new(Pixels::ZERO, cx.theme().panel_header_height());
+        let position = bounds.origin + self.scroll.offset() + title;
+        self.open_menu(position, entries, window, cx);
     }
 
     /// The scope key the editor refreshes once a write is confirmed.
@@ -708,12 +799,12 @@ impl ReleasesScreen {
         release: &Release,
         repo: &RemoteRepo,
         screen: &WeakEntity<Self>,
-        cx: &App,
+        cx: &mut App,
     ) -> AnyElement {
         let screen = screen.clone();
-        let theme = cx.theme();
+        let theme = cx.theme().clone();
         let colors = theme.colors;
-        let typography = theme.typography.clone();
+        let typography = &theme.typography;
         let mut marks: Vec<AnyElement> = Vec::new();
         if release.is_latest {
             marks.push(
@@ -786,22 +877,10 @@ impl ReleasesScreen {
             .iter()
             .enumerate()
             .map(|(row, asset)| {
-                let detail = format!(
-                    "{} · {} {}",
-                    size_text(asset.size),
-                    count(asset.downloads, cx),
-                    if asset.downloads == 1 {
-                        "download"
-                    } else {
-                        "downloads"
-                    }
-                );
-                asset_row(
+                ReleaseFileRow::of(repo, release, asset).render(
                     (index, row),
-                    IconName::Package,
-                    asset.name.clone(),
-                    detail,
-                    asset.url.clone(),
+                    asset.downloads,
+                    &screen,
                     cx,
                 )
             })
@@ -811,14 +890,29 @@ impl ReleasesScreen {
             .enumerate()
         {
             if let Some(url) = release.source_archive(&repo.host, &reference, format) {
-                assets.push(asset_row(
+                let row = asset_line(
                     (index, release.assets.len() + row),
                     IconName::Archive,
                     format!("Source code ({})", format.extension()),
                     String::new(),
-                    url,
+                    None,
                     cx,
-                ));
+                );
+                let id = SharedString::from(format!("release-archive-open-{index}-{format:?}"));
+                let link = url.clone();
+                let open = IconButton::new(id, IconName::ExternalLink)
+                    .size(IconButtonSize::Sm)
+                    .surface(Surface::Panel)
+                    .tooltip("Open in browser", None)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        open_web(&link, cx);
+                    });
+                assets.push(
+                    row.on_click(move |_, _, cx| open_web(&url, cx))
+                        .child(open)
+                        .into_any_element(),
+                );
             }
         }
         let more = release.more_assets.then(|| {
@@ -893,59 +987,6 @@ fn release_column() -> Div {
     div().w_full().max_w(metrics::CONVERSATION_WIDTH).mx_auto()
 }
 
-/// One line of a release's assets: the name, the facts, and the download behind a click.
-fn asset_row(
-    id: (usize, usize),
-    icon: IconName,
-    name: String,
-    detail: String,
-    url: String,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let colors = theme.colors;
-    let typography = theme.typography.clone();
-    let (release, row) = id;
-    div()
-        .id(SharedString::from(format!("release-asset-{release}-{row}")))
-        .debug_selector(move || format!("release-asset-{release}-{row}"))
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(theme.list_row_height())
-        .px(theme.row_padding())
-        .rounded(metrics::RADIUS_MD)
-        .hover(move |style| style.bg(colors.hover_panel))
-        .on_click(move |_, _, cx| open_web(&url, cx))
-        .child(
-            Icon::new(icon)
-                .size(metrics::ICON_SM)
-                .color(colors.text_tertiary),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .type_style(typography.md())
-                .text_color(colors.text_primary)
-                .child(name),
-        )
-        .child(
-            div()
-                .flex_none()
-                .type_style(typography.sm())
-                .text_color(colors.text_tertiary)
-                .child(detail),
-        )
-        .child(
-            Icon::new(IconName::Download)
-                .size(metrics::ICON_SM)
-                .color(colors.text_tertiary),
-        )
-        .into_any_element()
-}
-
 impl Focusable for ReleasesScreen {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -970,6 +1011,10 @@ impl Render for ReleasesScreen {
             .cursor
             .and_then(|cursor| releases.get(cursor))
             .is_some_and(|release| release.id.is_some());
+        let has_files = self
+            .cursor
+            .and_then(|cursor| releases.get(cursor))
+            .is_some_and(|release| !release.assets.is_empty());
         let problem = self
             .sync
             .as_ref()
@@ -1061,6 +1106,11 @@ impl Render for ReleasesScreen {
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &Confirm, _, cx| this.open_selected(cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
+            .when(has_files, |screen| {
+                screen.on_action(cx.listener(|this, _: &DownloadFile, window, cx| {
+                    this.open_files_menu(0, window, cx);
+                }))
+            })
             // Offered only while the cursor is on a release GitHub gave an id for.
             .when(editable, |screen| {
                 screen

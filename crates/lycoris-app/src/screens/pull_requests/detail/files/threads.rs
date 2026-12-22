@@ -6,7 +6,9 @@
 //!   the old) and marks its lines from `start_line`. Only threads on the head's current lines
 //!   are placed: an outdated thread (no `line`) counts the lines of a commit that is no longer
 //!   the head, and a thread on the whole file has no line; both stay in the conversation.
-//!   Only "All commits" shows threads, since the lines of another range number differently.
+//!   Under another commit range a thread is placed where its lines are certain
+//!   (`anchor.rs`), and an outdated one on the very commit it was written on sits where it was
+//!   written.
 //! - **Filter.** A thread the filter hides is not placed, so the toggles act on the diff at
 //!   once (the threads send `Changed` and the tab places them again).
 //! - **Rows.** Each thread is one small view, kept across files and updates under the same
@@ -23,6 +25,7 @@ use gpui::{
 use lycoris_github::{DiffSide as GitHubSide, ReviewThread};
 use lycoris_ui::{Annotation, AnnotationId, LineRef, MarkerTone};
 
+use super::anchor::Placing;
 use crate::review::{ReviewThreadBlock, ReviewThreads, ReviewThreadsEvent, ThreadFilterBar};
 
 /// The id under which the bar's controls are found (`pull-files-threads-unresolved`, …).
@@ -51,12 +54,12 @@ impl FileThreads {
         &self.threads
     }
 
-    /// The annotations of file `path`: one block (with its marker) per thread placed there,
-    /// except threads opened by a comment of the pending review (`pending`, by comment id),
-    /// which `comment.rs` draws as pending.
+    /// The annotations of the shown file: one block (with its marker) per thread `placing`
+    /// puts there, except threads opened by a comment of the pending review (`pending`, by
+    /// comment id), which `comment.rs` draws as pending.
     pub(super) fn annotations(
         &mut self,
-        path: &str,
+        placing: Placing<'_>,
         pending: &HashSet<String>,
         cx: &mut App,
     ) -> Vec<Annotation> {
@@ -65,7 +68,7 @@ impl FileThreads {
             threads.threads().map_or_default(|all| {
                 all.threads
                     .iter()
-                    .filter(|thread| thread.path == path && threads.shows(&thread.id))
+                    .filter(|thread| threads.shows(&thread.id))
                     .filter(|thread| {
                         thread
                             .comments
@@ -73,7 +76,7 @@ impl FileThreads {
                             .is_none_or(|first| !pending.contains(&first.id))
                     })
                     .filter_map(|thread| {
-                        let (at, from) = place(thread)?;
+                        let (at, from) = place(thread, placing)?;
                         Some((thread.id.clone(), at, from, tone(thread)))
                     })
                     .collect()
@@ -125,18 +128,31 @@ impl FileThreads {
     }
 }
 
-/// Where thread `thread` goes: the line it sits under and, for several lines, the first.
-/// `None` for a thread that is outdated or on the whole file (see the module docs).
-fn place(thread: &ReviewThread) -> Option<(LineRef, Option<LineRef>)> {
-    if thread.on_file || thread.outdated {
+/// Where thread `thread` goes in the shown file: the line it sits under and, for several
+/// lines, the first. `None` for a thread on another file, on the whole file, or whose line is
+/// not certain there (see the module docs).
+fn place(thread: &ReviewThread, placing: Placing<'_>) -> Option<(LineRef, Option<LineRef>)> {
+    if thread.on_file {
         return None;
     }
-    let at = line_ref(thread.side, thread.line?)?;
-    let from = thread
-        .start_line
-        .and_then(|start| line_ref(thread.start_side.unwrap_or(thread.side), start))
-        .filter(|from| *from != at);
-    Some((at, from))
+    let start_side = thread.start_side.unwrap_or(thread.side);
+    let lines = |line: Option<u64>, start: Option<u64>| {
+        let at = line_ref(thread.side, line?)?;
+        let from = start
+            .and_then(|start| line_ref(start_side, start))
+            .filter(|from| *from != at);
+        Some((at, from))
+    };
+    if thread.outdated {
+        // The old side of the diff it was written on is not known, so only new lines are.
+        let written_on = thread.comments.first()?.original_commit.as_deref();
+        let on_new = thread.side == GitHubSide::Right && start_side == GitHubSide::Right;
+        return (on_new && placing.written_at(&thread.path, written_on))
+            .then(|| lines(thread.original_line, thread.original_start_line))
+            .flatten();
+    }
+    let (at, from) = lines(thread.line, thread.start_line)?;
+    placing.place(&thread.path, at, from)
 }
 
 fn line_ref(side: GitHubSide, line: u64) -> Option<LineRef> {
@@ -198,6 +214,10 @@ impl Render for ThreadRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn place(thread: &ReviewThread) -> Option<(LineRef, Option<LineRef>)> {
+        super::place(thread, Placing::Whole("src/fetch.rs"))
+    }
 
     fn thread(line: Option<u64>, start: Option<u64>) -> ReviewThread {
         ReviewThread {

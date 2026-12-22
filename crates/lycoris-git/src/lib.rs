@@ -228,7 +228,7 @@ pub use process::{
     GitCommand, GitEnv, GitVersion, Interrupt, InterruptOnDrop, MIN_GIT, Output, Progress,
     ToolCommand, git_version, parse_progress,
 };
-pub use process::{LOGIN_SHELL_READ_LIMIT, LoginShell};
+pub use process::{LOGIN_SHELL_READ_LIMIT, LoginShell, OutputTail};
 pub use process::{STDERR_KEPT_HEAD, STDERR_KEPT_TAIL};
 // The last commands run, for the task centre's "Recent commands".
 pub use merge_tool::MergeToolOutcome;
@@ -286,10 +286,10 @@ pub use contains::{CONTAINED_LIMIT, Containment};
 pub use search::{CommitQuery, QueryError, SearchBatch, SearchDates, SearchEnd, Verdict};
 pub use shallow::{DeepenOutcome, HistoryBasis};
 // Rewriting: cherry-pick onto another branch without a worktree, amend an older commit,
-// move commits to a new branch (module docs of `pick_onto` and `rebase`).
+// move commits to a new branch, split a commit (module docs of `pick_onto` and `rebase`).
 mod pick_onto;
 pub use pick_onto::PickOntoOutcome;
-pub use rebase::{AmendOlder, MoveCommits};
+pub use rebase::{AmendOlder, MoveCommits, SplitMessage, SplitOutcome, SplitPart, SplitRequest};
 // Restoring a file from a commit, patch files and the diff tool (module docs).
 mod diff_tool;
 mod patch;

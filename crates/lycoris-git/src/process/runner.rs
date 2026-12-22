@@ -9,7 +9,11 @@
 //! every [`POLL`] while it waits.
 //!
 //! Cancellation sends SIGTERM to the group (git's handlers remove their `*.lock` files), then
-//! SIGKILL after the grace period if the group is still alive. An interrupt that arrives after
+//! SIGKILL after the grace period if the group is still alive. A run that starts the user's own
+//! programs ([`Run::ctrl_c_first`]) gets SIGINT before those, as Ctrl+C in a terminal sends it:
+//! hook tools put back the changes they set aside on SIGINT, and rarely on SIGTERM. The call
+//! returns only once the whole group is gone, also when git itself ended first and what it
+//! started holds no pipe. An interrupt that arrives after
 //! the child has exited changes nothing: the work is done, so the real result is returned.
 //! A run with a deadline is cancelled the same way when the deadline passes while the child
 //! still runs, and then fails with [`GitError::TimedOut`] instead of [`GitError::Cancelled`].
@@ -143,12 +147,61 @@ pub(crate) struct Run<'a> {
     /// Called on the calling thread with every stderr chunk as it arrives (hook output);
     /// [`Output::stderr`] still keeps it, bounded as its docs say.
     pub(crate) on_stderr: Option<StderrSink<'a>>,
-    /// Time between SIGTERM and SIGKILL after cancellation.
+    /// Whether cancellation starts with SIGINT, a grace period before SIGTERM.
+    pub(crate) ctrl_c_first: bool,
+    /// Time between one signal and the next after cancellation.
     pub(crate) kill_grace: Duration,
     /// How long the pipes may stay quiet after the child exits before the call stops reading.
     pub(crate) pipe_grace: Duration,
     /// How long the child may run before it is cancelled as timed out; `None` waits forever.
     pub(crate) deadline: Option<Duration>,
+}
+
+/// The signals of a cancellation, each stronger than the last, a grace period apart.
+struct Escalation {
+    group: Pid,
+    /// Those not sent yet.
+    signals: &'static [Signal],
+    grace: Duration,
+    /// When the last one was sent; `None` before the cancellation.
+    sent: Option<Instant>,
+}
+
+impl Escalation {
+    /// Sends the next signal when the cancellation has begun and the grace period of the one
+    /// before is over.
+    fn step(&mut self) {
+        if self.sent.is_some_and(|at| at.elapsed() >= self.grace) {
+            self.send_next();
+        }
+    }
+
+    fn send_next(&mut self) {
+        if let Some((signal, rest)) = self.signals.split_first() {
+            signal_group(self.group, *signal);
+            self.signals = rest;
+            self.sent = Some(Instant::now());
+        }
+    }
+
+    /// Whether no further signal is due: none was asked for, or all are sent.
+    fn is_done(&self) -> bool {
+        self.sent.is_none() || self.signals.is_empty()
+    }
+
+    /// After a cancellation, waits until nothing of the group is left, escalating as before.
+    /// A process that git started and that closed its output outlives the pipes; the caller
+    /// must not go on while it may still write to the repository. Gives up a grace period
+    /// after SIGKILL (a process stuck in the kernel).
+    fn wait_until_gone(&mut self) {
+        while let Some(at) = self.sent
+            && !(self.signals.is_empty() && at.elapsed() >= self.grace)
+            && rustix::process::test_kill_process_group(self.group).is_ok()
+        {
+            thread::park_timeout(POLL);
+            self.step();
+        }
+    }
 }
 
 /// Which output pipe an event comes from.
@@ -249,14 +302,10 @@ pub(crate) type StdoutSink<'a> = Box<dyn FnMut(&[u8]) + 'a>;
 pub(crate) type StderrSink<'a> = Box<dyn FnMut(&[u8]) + 'a>;
 
 impl Run<'_> {
-    /// Runs to completion or cancellation, collecting stdout into the [`Output`].
-    pub(crate) fn run(self, interrupt: &Interrupt) -> Result<Output, GitError> {
-        self.run_streaming(interrupt, None)
-    }
-
-    /// Runs to completion or cancellation. With `on_stdout`, every stdout chunk goes to that
-    /// callback on the calling thread, in order, the moment the reader delivers it, and the
-    /// returned [`Output::stdout`] is empty (the output is never held as a whole).
+    /// Runs to completion or cancellation, collecting stdout into the [`Output`]. With
+    /// `on_stdout`, every stdout chunk goes to that callback on the calling thread, in order,
+    /// the moment the reader delivers it, and the returned [`Output::stdout`] is empty (the
+    /// output is never held as a whole).
     pub(crate) fn run_streaming(
         mut self,
         interrupt: &Interrupt,
@@ -295,8 +344,16 @@ impl Run<'_> {
         let mut last_activity = Instant::now();
         let mut stdout = Collected::default();
         let mut stderr = KeptStderr::default();
-        let mut terminated_at: Option<Instant> = None;
-        let mut killed = false;
+        let mut escalation = Escalation {
+            group,
+            signals: if self.ctrl_c_first {
+                &[Signal::INT, Signal::TERM, Signal::KILL]
+            } else {
+                &[Signal::TERM, Signal::KILL]
+            },
+            grace: self.kill_grace,
+            sent: None,
+        };
         let mut timed_out = false;
         loop {
             match events.recv_timeout(POLL) {
@@ -333,21 +390,14 @@ impl Run<'_> {
             let past_deadline = self
                 .deadline
                 .is_some_and(|limit| started.elapsed() >= limit);
-            if (interrupt.is_interrupted() || past_deadline) && terminated_at.is_none() && !exited {
-                signal_group(group, Signal::TERM);
-                terminated_at = Some(Instant::now());
+            if (interrupt.is_interrupted() || past_deadline) && escalation.sent.is_none() && !exited
+            {
+                escalation.send_next();
                 timed_out = !interrupt.is_interrupted();
             }
-            if let Some(at) = terminated_at
-                && !killed
-                && at.elapsed() >= self.kill_grace
-            {
-                // Also reaches descendants that ignore SIGTERM after the child itself exited.
-                signal_group(group, Signal::KILL);
-                killed = true;
-            }
-            let escalation_done = terminated_at.is_none() || killed;
-            if exited && escalation_done && last_activity.elapsed() >= self.pipe_grace {
+            // Also reaches descendants that ignore a signal after the child itself exited.
+            escalation.step();
+            if exited && escalation.is_done() && last_activity.elapsed() >= self.pipe_grace {
                 tracing::warn!(
                     command = %self.display,
                     "a background process still holds the output pipes; not waiting for it"
@@ -355,6 +405,7 @@ impl Run<'_> {
                 break;
             }
         }
+        escalation.wait_until_gone();
 
         if let Some(writer) = stdin_writer
             && writer.is_finished()
@@ -373,7 +424,7 @@ impl Run<'_> {
         let stdout = stdout.finish().map_err(io_error)?;
         let stderr = stderr.finish().map_err(io_error)?;
         // A child that finished its work before the signal reached it reports its real result.
-        if terminated_at.is_some() && !status.success() {
+        if escalation.sent.is_some() && !status.success() {
             return Err(match self.deadline {
                 Some(after) if timed_out => GitError::TimedOut {
                     command: self.display,
@@ -508,6 +559,7 @@ mod tests {
             stdin: None,
             on_progress: None,
             on_stderr: None,
+            ctrl_c_first: false,
             kill_grace: DEFAULT_KILL_GRACE,
             pipe_grace: DEFAULT_PIPE_GRACE,
             deadline: None,
@@ -522,7 +574,7 @@ mod tests {
         run.kill_grace = Duration::from_millis(200);
         run.on_progress = Some(Box::new(move |_| trigger.interrupt()));
         let started = Instant::now();
-        let result = run.run(&interrupt);
+        let result = run.run_streaming(&interrupt, None);
         assert!(
             matches!(result, Err(GitError::Cancelled { .. })),
             "{result:?}"
@@ -535,6 +587,43 @@ mod tests {
         );
     }
 
+    /// What the child started may hold no pipe: the call still ends it, and sends SIGINT first
+    /// when asked, so that it can clean up.
+    #[test]
+    fn a_cancelled_group_is_gone_when_the_call_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cleaned, late) = (dir.path().join("cleaned"), dir.path().join("late"));
+        for (ctrl_c_first, body) in [
+            // Puts things back on Ctrl+C, slowly.
+            (
+                true,
+                format!("trap 'sleep 0.3; touch {}; exit 1' INT", cleaned.display()),
+            ),
+            // Ignores everything it can.
+            (true, "trap '' INT TERM".to_owned()),
+            (false, "trap '' TERM".to_owned()),
+        ] {
+            let interrupt = Interrupt::new();
+            let trigger = interrupt.clone();
+            let mut run = shell(&format!(
+                "sh -c \"{body}; echo 'Counting objects: 1' >&2; exec >/dev/null 2>&1; \
+                 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.2; done; touch {}\"",
+                late.display()
+            ));
+            run.ctrl_c_first = ctrl_c_first;
+            run.kill_grace = Duration::from_millis(if body.contains("sleep") { 5000 } else { 200 });
+            run.on_progress = Some(Box::new(move |_| trigger.interrupt()));
+            let result = run.run_streaming(&interrupt, None);
+            assert!(
+                matches!(result, Err(GitError::Cancelled { .. })),
+                "{result:?}"
+            );
+            assert!(cleaned.exists(), "{body}: it had time to clean up");
+        }
+        thread::park_timeout(Duration::from_secs(3));
+        assert!(!late.exists(), "nothing went on running");
+    }
+
     #[test]
     fn a_background_job_holding_the_pipes_does_not_hang_the_call() {
         // Like a hook that starts a job without redirecting its output: `sleep` inherits both
@@ -542,7 +631,7 @@ mod tests {
         let mut run = shell("echo out; echo err >&2; sleep 5 &");
         run.pipe_grace = Duration::from_millis(200);
         let started = Instant::now();
-        let output = run.run(&Interrupt::new()).unwrap();
+        let output = run.run_streaming(&Interrupt::new(), None).unwrap();
         assert!(output.success());
         assert_eq!(output.stdout, b"out\n");
         assert_eq!(output.stderr, b"err\n");
@@ -562,7 +651,7 @@ mod tests {
         let mut run = shell("echo done; (sleep 0.2; echo 'Counting objects: 1' >&2; sleep 3) &");
         run.pipe_grace = Duration::from_millis(600);
         run.on_progress = Some(Box::new(move |_| trigger.interrupt()));
-        let output = run.run(&interrupt).unwrap();
+        let output = run.run_streaming(&interrupt, None).unwrap();
         assert!(interrupt.is_interrupted(), "the progress line arrived");
         assert!(output.success());
         assert_eq!(output.stdout, b"done\n");
@@ -573,7 +662,7 @@ mod tests {
         let mut run = shell("sleep 60");
         run.deadline = Some(Duration::from_millis(200));
         let started = Instant::now();
-        let result = run.run(&Interrupt::new());
+        let result = run.run_streaming(&Interrupt::new(), None);
         assert!(
             matches!(result, Err(GitError::TimedOut { after, .. }) if after == Duration::from_millis(200)),
             "{result:?}"
@@ -589,7 +678,7 @@ mod tests {
     fn a_child_that_finishes_before_its_deadline_returns_its_result() {
         let mut run = shell("echo quick");
         run.deadline = Some(Duration::from_secs(30));
-        let output = run.run(&Interrupt::new()).unwrap();
+        let output = run.run_streaming(&Interrupt::new(), None).unwrap();
         assert!(output.success());
         assert_eq!(output.stdout, b"quick\n");
     }
@@ -598,7 +687,7 @@ mod tests {
     fn an_interrupt_set_before_spawning_runs_nothing() {
         let interrupt = Interrupt::new();
         interrupt.interrupt();
-        let result = shell("exit 0").run(&interrupt);
+        let result = shell("exit 0").run_streaming(&interrupt, None);
         assert!(matches!(result, Err(GitError::Cancelled { .. })));
     }
 
@@ -627,7 +716,7 @@ mod tests {
         run.on_progress = Some(Box::new(move |progress: Progress| {
             sink.borrow_mut().push((progress.done, progress.finished));
         }));
-        let output = run.run(&Interrupt::new()).unwrap();
+        let output = run.run_streaming(&Interrupt::new(), None).unwrap();
         assert!(output.success());
         assert_eq!(*seen.borrow(), vec![(1, false), (2, true)]);
         assert!(output.stderr.ends_with(b"not progress\n"));

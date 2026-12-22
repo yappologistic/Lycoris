@@ -20,7 +20,10 @@
 //! - Editing adds **Delete release**, which closes the editor and asks first
 //!   (`confirm_delete`): the release and its assets go, the tag stays.
 //!
-//! Assets cannot be uploaded here; the release's page on GitHub can.
+//! - **Files** can be added, removed and replaced (`files`). A release with files to upload
+//!   is saved as a draft first and published last, so it is never public without them.
+
+mod files;
 
 use bstr::ByteSlice as _;
 use gpui::{
@@ -40,6 +43,7 @@ use lycoris_ui::{
     TextAreaEvent, TextInput, TextInputEvent, Toggle,
 };
 
+use self::files::Files;
 use crate::markdown::{self, LinkContext, MarkdownView, Rendered};
 use crate::operations::dialog::ConfirmDialog;
 use crate::shell::{close_dialog, dialog_handler};
@@ -87,7 +91,7 @@ impl SaveKind {
     }
 
     /// The notice after GitHub accepted it: "Published v1.2".
-    fn done(self, tag: &str) -> String {
+    pub(super) fn done(self, tag: &str) -> String {
         match self {
             SaveKind::Publish => format!("Published {tag}"),
             SaveKind::SaveDraft => format!("Saved the draft of {tag}"),
@@ -118,7 +122,10 @@ pub struct ReleaseEditor {
     generating: Option<Task<()>>,
     saving: Option<Task<()>>,
     error: Option<SharedString>,
-    _subscriptions: Vec<Subscription>,
+    files: Files,
+    /// The job with its files is done: the dialog closes when it is next drawn.
+    finished: bool,
+    subscriptions: Vec<Subscription>,
 }
 
 impl std::fmt::Debug for ReleaseEditor {
@@ -227,7 +234,13 @@ impl ReleaseEditor {
         }));
         let first = if release.is_some() { &title } else { &tag };
         first.focus_handle(cx).focus(window, cx);
-        ReleaseEditor {
+        let on_release = release.map_or_else(Vec::new, |release| {
+            let assets = release.assets.iter();
+            assets
+                .map(|asset| (asset.name.clone(), asset.size))
+                .collect()
+        });
+        let mut editor = ReleaseEditor {
             repo,
             editing: release.and_then(|release| {
                 Some(Editing {
@@ -260,8 +273,12 @@ impl ReleaseEditor {
             generating: None,
             saving: None,
             error: None,
-            _subscriptions: subscriptions,
-        }
+            files: Files::of(on_release),
+            finished: false,
+            subscriptions,
+        };
+        editor.follow_uploads(cx);
+        editor
     }
 
     /// A field changed: the last refusal no longer applies.
@@ -496,6 +513,11 @@ impl ReleaseEditor {
         if self.saving.is_some() {
             return;
         }
+        if self.is_looking() {
+            self.error = Some("Still reading the files added. Try again in a moment.".into());
+            cx.notify();
+            return;
+        }
         let form = match self.form(cx) {
             Ok(form) => form,
             Err(error) => {
@@ -515,6 +537,10 @@ impl ReleaseEditor {
             cx.notify();
             return;
         };
+        if self.saves_with_files() {
+            self.save_with_files(form, account, cx);
+            return;
+        }
         let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
         let kind = self.save_kind();
         let (label, request) = match &self.editing {
@@ -649,12 +675,15 @@ pub(crate) fn confirm_delete(
                 sync_key.clone(),
                 cx,
             );
-            let tag = tag.clone();
+            let (repo, tag) = (repo.clone(), tag.clone());
             cx.spawn(async move |cx| {
                 let outcome = result.await;
                 cx.update(|cx| {
                     let notice = match outcome {
-                        Ok(_) => NewNotice::success(format!("Deleted release {tag}")),
+                        Ok(_) => {
+                            super::uploads(cx).update(cx, |uploads, _| uploads.forget(&repo, id));
+                            NewNotice::success(format!("Deleted release {tag}"))
+                        }
                         Err(error) => NewNotice::error(format!("Couldn't delete release {tag}"))
                             .detail(refusal(&error, "deleting a release").to_string()),
                     };
@@ -822,7 +851,11 @@ impl ReleaseEditor {
 }
 
 impl Render for ReleaseEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.close_when_finished(window, cx);
+        let uploading = self.is_uploading(cx);
+        let saving = self.saving.is_some() || uploading;
+        let files = self.render_files(cx);
         let theme = cx.theme();
         let (danger, typography) = (theme.colors.danger, theme.typography.clone());
         let kind = self.save_kind();
@@ -871,7 +904,7 @@ impl Render for ReleaseEditor {
                     .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
             )
         });
-        Dialog::new("release-editor", heading)
+        let dialog = Dialog::new("release-editor", heading)
             .width(DialogWidth::Lg)
             .on_confirm(dialog_handler(cx, Self::save))
             .on_cancel(close_dialog)
@@ -883,21 +916,34 @@ impl Render for ReleaseEditor {
                     .child(self.render_tag(cx))
                     .child(Self::labelled("Title", self.title.clone(), cx))
                     .child(self.render_notes(cx))
+                    .child(files)
                     .child(toggles)
                     .children(error),
             )
             .when_some(delete, Dialog::footer)
             .footer(
-                Button::new("release-cancel", "Cancel")
+                // Closing does not stop the uploads, so it is not called cancelling then.
+                Button::new("release-cancel", if uploading { "Close" } else { "Cancel" })
                     .ghost()
+                    .when(uploading, |button| {
+                        button.tooltip("The upload goes on in the background", None)
+                    })
                     .on_click(|_, window, cx| close_dialog(window, cx)),
             )
             .footer(
                 Button::new("release-save", kind.label())
                     .primary()
-                    .disabled(!can_save && self.saving.is_none())
-                    .loading(self.saving.is_some())
+                    .disabled(!can_save && !saving)
+                    .loading(saving)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-            )
+            );
+        div()
+            .size_full()
+            // GPUI asks `can_drop` only of an element that styles a drag over it.
+            .can_drop(self.remember_drag())
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style)
+            .relative()
+            .child(dialog)
+            .child(self.drop_target(cx))
     }
 }

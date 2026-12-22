@@ -1,6 +1,6 @@
 //! `cherry_pick`, checked against git picking the same commits.
 
-use lycoris_git::{IntegrationOutcome, Operation};
+use lycoris_git::{GitError, IntegrationOutcome, Operation};
 use lycoris_testkit::TestRepo;
 
 use crate::sequencer::{DIVERGED, fixture, history, message, oid};
@@ -165,4 +165,20 @@ fn nothing_to_pick_is_empty() {
         open(&repo).cherry_pick(&[], false).unwrap(),
         IntegrationOutcome::Empty
     );
+}
+
+/// git would pick the commits before the merge and then stop with "no -m option was given".
+#[test]
+fn a_merge_commit_among_the_commits_picks_nothing_and_says_why() {
+    let repo = fixture(&format!(
+        "{SOURCE}\nswitch -c target\nswitch main\nmerge --no-ff topic\nswitch target"
+    ));
+    let head = oid(&repo, "HEAD");
+    let result = open(&repo).cherry_pick(&[oid(&repo, "topic~2"), oid(&repo, "main")], false);
+    let Err(GitError::Refused { reason }) = &result else {
+        panic!("expected a refusal, got {result:?}");
+    };
+    assert!(reason.contains("is a merge commit"), "{reason}");
+    assert_eq!(oid(&repo, "HEAD"), head, "nothing was picked");
+    assert_eq!(open(&repo).operation().unwrap(), Operation::None);
 }

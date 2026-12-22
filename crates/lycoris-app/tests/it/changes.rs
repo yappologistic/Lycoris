@@ -1696,3 +1696,44 @@ fn double_clicking_a_file_opens_it_in_the_editor_once(cx: &mut TestAppContext) {
         .join("a.txt");
     assert_eq!(launches, [file.to_string_lossy()], "one launch, of a.txt");
 }
+
+/// Cancel in the task list stops a commit: nothing is committed, nothing is reported as failed
+/// or offered for undo, and the message waits in the fields for the next try.
+#[gpui::test]
+fn a_cancelled_commit_keeps_the_message_and_leaves_nothing_to_undo(cx: &mut TestAppContext) {
+    let (app, cx) = open(THREE_FILES, cx);
+    let repo = app.repo();
+    let head = repo.rev_parse("HEAD");
+    keys(cx, "space");
+    write_message(cx, "Second thoughts", "Not yet");
+
+    // Cancels the commit as the task list shows it running.
+    let tasks = crate::support::app_state(cx, |state, _| state.tasks.clone());
+    let cancelled = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = cancelled.clone();
+    let cancelling = cx.update(|_, cx| {
+        cx.observe(&tasks, move |tasks, cx| {
+            tasks.update(cx, |tasks, _| {
+                let committing = tasks.running().find(|task| task.label == "Committing");
+                if let Some(id) = committing.map(|task| task.id)
+                    && tasks.cancel(id)
+                {
+                    count.set(count.get() + 1);
+                }
+            });
+        })
+    });
+    keys(cx, "ctrl-enter");
+    assert!(cancelled.get() > 0, "the running commit can be cancelled");
+    drop(cancelling);
+    assert_eq!(repo.rev_parse("HEAD"), head);
+    assert_eq!(xy(repo, "a.txt"), "M.", "the change stays staged");
+    assert!(!has(cx, "commit-problem"));
+    let notices =
+        crate::support::app_state(cx, |state, cx| state.notices.read(cx).notices().to_vec());
+    assert!(notices.is_empty(), "{notices:?}");
+    assert_eq!(repo.git(&["for-each-ref", "refs/lycoris"]), "");
+
+    keys(cx, "ctrl-enter");
+    assert_eq!(head_message(repo), "Second thoughts\n\nNot yet\n\n");
+}

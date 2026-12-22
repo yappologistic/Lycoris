@@ -10,6 +10,9 @@
 //! - writes run one at a time, in the order they were sent, and each starts at least
 //!   [`WRITE_SPACING`] after the previous one finished ("wait at least one second between each
 //!   request" and "make requests serially", GitHub's REST best-practices page);
+//! - uploads ([`Transport::upload`]) are writes too, one at a time, but in a lane of their own:
+//!   a large file takes minutes to send, and a comment must not wait for it. They still wait
+//!   while the host itself is held;
 //! - after a response, rate-limit headers are recorded per budget ([`RateResource`]) and a
 //!   refusal holds requests back. Budgets are read only from answers to requests that carried
 //!   the token ([`Request::carries_token`]): an anonymous request to the same host (an image a
@@ -68,7 +71,7 @@ use parking_lot::Mutex;
 use crate::rate_limit::{self, RateLimit, RateResource, Refusal};
 use crate::transport::{
     DownloadProgressFn, DownloadSink, Priority, Request, RequestClass, Response, Transport,
-    TransportError,
+    TransportError, UploadProgressFn, UploadSource,
 };
 
 /// Reads one host runs at once.
@@ -163,7 +166,7 @@ impl Scheduler {
 impl Transport for Scheduler {
     fn send(&self, request: Request) -> BoxFuture<'static, Result<Response, TransportError>> {
         let shared = self.shared.clone();
-        async move { shared.send(request, None).await }.boxed()
+        async move { shared.send(request, Payload::Plain).await }.boxed()
     }
 
     /// A download waits for its turn and is observed like any request, then streams through
@@ -175,27 +178,65 @@ impl Transport for Scheduler {
         progress: DownloadProgressFn,
     ) -> BoxFuture<'static, Result<Response, TransportError>> {
         let shared = self.shared.clone();
-        async move { shared.send(request, Some((sink, progress))).await }.boxed()
+        async move {
+            shared
+                .send(request, Payload::Download(sink, progress))
+                .await
+        }
+        .boxed()
+    }
+
+    /// An upload waits behind the uploads before it, then streams through the wrapped
+    /// transport's own `upload`.
+    fn upload(
+        &self,
+        request: Request,
+        source: Box<dyn UploadSource>,
+        length: u64,
+        progress: UploadProgressFn,
+    ) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let shared = self.shared.clone();
+        async move {
+            shared
+                .send(request, Payload::Upload(source, length, progress))
+                .await
+        }
+        .boxed()
     }
 }
 
+/// How a request goes through the wrapped transport.
+enum Payload {
+    /// [`Transport::send`].
+    Plain,
+    /// [`Transport::download`] into this sink.
+    Download(Box<dyn DownloadSink>, DownloadProgressFn),
+    /// [`Transport::upload`] of this many bytes from this source.
+    Upload(Box<dyn UploadSource>, u64, UploadProgressFn),
+}
+
 impl Shared {
-    /// Sends `request` in its turn; with `download`, as a [`Transport::download`] into that
-    /// sink.
+    /// Sends `request` in its turn, the way `payload` says.
     async fn send(
         self: Arc<Self>,
         request: Request,
-        download: Option<(Box<dyn DownloadSink>, DownloadProgressFn)>,
+        payload: Payload,
     ) -> Result<Response, TransportError> {
-        let lane = request.url().host_str().unwrap_or_default().to_owned();
+        let host = request.url().host_str().unwrap_or_default().to_owned();
+        let lane = match payload {
+            Payload::Upload(..) => format!("{host} uploads"),
+            Payload::Plain | Payload::Download(..) => host.clone(),
+        };
         let resource = resource_of(&request);
         let class = request.request_class();
         let priority = request.request_priority();
         let budget = request.carries_token();
 
+        self.check_held(&host, resource, priority)?;
         self.check_held(&lane, resource, priority)?;
         let mut permit = self.clone().acquire(lane.clone(), class, priority).await;
         // A refusal may have arrived while this request waited for its turn.
+        self.check_held(&host, resource, priority)?;
         self.check_held(&lane, resource, priority)?;
         if class == RequestClass::Write
             && let Some(wait) = self.write_wait(&lane)
@@ -203,9 +244,16 @@ impl Shared {
             self.clock.sleep(wait).await;
         }
         permit.sent = true;
-        let response = match download {
-            Some((sink, progress)) => self.transport.download(request, sink, progress).await,
-            None => self.transport.send(request).await,
+        let response = match payload {
+            Payload::Plain => self.transport.send(request).await,
+            Payload::Download(sink, progress) => {
+                self.transport.download(request, sink, progress).await
+            }
+            Payload::Upload(source, length, progress) => {
+                self.transport
+                    .upload(request, source, length, progress)
+                    .await
+            }
         };
         if let Ok(response) = &response {
             self.observe(&lane, resource, budget, response);

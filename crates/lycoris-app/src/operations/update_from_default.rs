@@ -96,7 +96,7 @@ pub fn source_remote(remotes: &[Remote], target: ContributionTarget) -> Option<&
 
 /// What the fetch job found for the next step.
 struct Fetched {
-    /// The default branch as git resolves it (`upstream/main`) and its commit; `None` when
+    /// The default branch's short name (`upstream/main`) and its commit; `None` when
     /// the remote has none this clone knows.
     target: Option<(BString, Oid)>,
     /// Rebase rather than merge.
@@ -252,7 +252,7 @@ fn fetch_and_update(
     .detach();
 }
 
-/// The step after the fetch: the current branch, the default branch as git resolves it
+/// The step after the fetch: the current branch, the default branch's short name
 /// (`upstream/main`) and its commit.
 #[derive(Clone)]
 struct Update {
@@ -264,7 +264,7 @@ struct Update {
 /// Merges the default branch into the current one.
 fn merge(model: &Entity<RepositoryModel>, update: Update, window: &mut Window, cx: &mut App) {
     let request = MergeRequest {
-        theirs: update.name.as_bytes().into(),
+        theirs: format!("refs/remotes/{}", update.name).into(),
         no_ff: false,
         squash: false,
     };

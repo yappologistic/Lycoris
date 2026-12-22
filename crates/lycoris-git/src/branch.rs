@@ -573,14 +573,15 @@ impl Repository {
     }
 
     /// Sets the upstream of the local branch `branch` to `upstream` (a remote-tracking branch
-    /// such as `origin/main`), or removes it when `upstream` is `None`.
+    /// such as `origin/main`), or removes it when `upstream` is `None`. git gets the full ref
+    /// name, so a tag or a local branch that is also called `origin/main` is not in the way.
     ///
     /// Not destructive and not recorded in the oplog.
     pub fn set_upstream(&self, branch: &str, upstream: Option<&str>) -> Result<(), GitError> {
         let command = match upstream {
             Some(upstream) => self.git().args([
                 "branch",
-                &format!("--set-upstream-to={upstream}"),
+                &format!("--set-upstream-to=refs/remotes/{upstream}"),
                 "--end-of-options",
                 branch,
             ]),

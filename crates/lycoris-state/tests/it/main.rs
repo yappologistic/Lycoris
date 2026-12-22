@@ -117,6 +117,8 @@ mod saved_replies;
 mod actions_deployments;
 #[cfg(test)]
 mod artifact_downloads;
+#[cfg(test)]
+mod release_files;
 // History: search updates, compare and containment reads.
 #[cfg(test)]
 mod history_search;

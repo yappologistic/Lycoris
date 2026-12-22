@@ -1,6 +1,6 @@
 //! The rewrites that take more than one git step: reverting
 //! several commits, amending an older commit with the staged changes, moving the newest
-//! commits to a new branch, and cherry-picking onto another branch.
+//! commits to a new branch, splitting a commit, and cherry-picking onto another branch.
 //!
 //! Each is one function over a repository's model, usable from any screen:
 //!
@@ -18,6 +18,7 @@
 //! | [`revert_many`] | `git revert --no-edit <newest> … <oldest>` | `Revert` |
 //! | [`amend_older`] | `git commit --fixup`, then a history edit melding it | `Amend` |
 //! | [`move_to_new_branch`] | new branch at `HEAD`, the current one moved back | `MoveCommits` |
+//! | `split_commit` | `commit-tree` for the two halves and the commits above, a leased `update-ref` | `HistoryEdit` |
 //! | [`cherry_pick_onto`] | `merge-tree` + `commit-tree` + a leased `update-ref` (another branch); `git cherry-pick` (the current one) | `CherryPick` |
 //!
 //! # Threading
@@ -29,10 +30,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bstr::ByteSlice as _;
-use gpui::{App, AppContext as _, Entity, Global, SharedString, Window};
+use gpui::{App, AppContext as _, Entity, Global, SharedString, Task, Window};
 use lycoris_git::{
     AmendOlder, CaptureScope, CheckoutTarget, GitError, Head, IntegrationOutcome, MoveCommits, Oid,
-    OpKind, Operation, PathScope, PickOntoOutcome, PlanError, RefError, Repository,
+    OpKind, Operation, PathScope, PickOntoOutcome, PlanError, RefError, Repository, SplitOutcome,
+    SplitRequest,
 };
 use lycoris_state::{Job, JobOutcome, NewNotice, Notice, NoticeAction, NoticeId, RepositoryModel};
 use lycoris_store::RepoId;
@@ -255,12 +257,85 @@ fn queue_amend(
 
 /// Whether rewriting `target` and the commits above it rewrites commits a remote has.
 /// Blocks.
-fn reaches_pushed(repository: &Repository, target: Oid) -> Result<bool, PlanError> {
+pub(crate) fn reaches_pushed(repository: &Repository, target: Oid) -> Result<bool, PlanError> {
     Ok(match repository.first_parent(target)? {
         Some(base) => repository
             .rebase_preview(base)
             .is_ok_and(|preview| preview.already_pushed),
         None => repository.any_on_remote(&[target])?,
+    })
+}
+
+// ---- Split a commit ----
+
+/// What a split did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Split {
+    /// Two commits took the original's place; the second one.
+    Done(Oid),
+    /// Nothing changed, for this reason.
+    Refused(String),
+    /// git failed; the queue posted why.
+    Failed,
+}
+
+/// Refusal: a merge commit.
+pub const MERGE_NOT_SPLIT: &str = "A merge commit can't be split";
+/// Refusal: nothing goes into the first commit.
+pub const FIRST_HALF_EMPTY: &str = "Choose what goes into the first commit";
+/// Refusal: everything goes into the first commit.
+pub const SECOND_HALF_EMPTY: &str = "Leave something for the second commit";
+/// Refusal: a rewrite while another operation is open.
+pub const OPERATION_OPEN: &str = "Finish the operation in progress first";
+
+/// Splits a commit of the current branch as `request` says; a finished split is announced
+/// with Undo. `warned` says that the user was told the rewrite reaches pushed commits;
+/// without it such a rewrite is refused with the sentence, nothing changed.
+pub(crate) fn split_commit(
+    model: &Entity<RepositoryModel>,
+    request: SplitRequest,
+    warned: bool,
+    cx: &mut App,
+) -> Task<Split> {
+    let repo = model.read(cx).id;
+    let commit = request.commit;
+    let job = Job::local(format!("Splitting {}", short(commit)), move |job| {
+        let repository = job.repository();
+        if !warned && reaches_pushed(repository, commit)? {
+            return Ok(Split::Refused(super::PUSHED_HISTORY_WARNING.to_owned()));
+        }
+        let refused = |sentence: &str| Ok(Split::Refused(sentence.to_owned()));
+        match repository.split_commit(&request) {
+            Ok(SplitOutcome::Done { second, .. }) => Ok(Split::Done(second)),
+            Ok(SplitOutcome::EmptyFirst) => refused(FIRST_HALF_EMPTY),
+            Ok(SplitOutcome::EmptySecond) => refused(SECOND_HALF_EMPTY),
+            Ok(SplitOutcome::EmptyMessage) => refused("Both commits need a message"),
+            Ok(SplitOutcome::IsMerge) => refused(MERGE_NOT_SPLIT),
+            Ok(SplitOutcome::OperationInProgress) => refused(OPERATION_OPEN),
+            Ok(SplitOutcome::BranchMoved) => refused(&Refusal::Stale.message()),
+            Err(error) => match Refusal::of(&error) {
+                Some(refusal) => refused(&refusal.message()),
+                None => Err(error),
+            },
+        }
+    })
+    .destructive(OpKind::HistoryEdit, CaptureScope::new());
+    let task = model.update(cx, |model, cx| model.enqueue(job, cx));
+    cx.spawn(async move |cx| {
+        let Ok(outcome) = task.await else {
+            return Split::Failed;
+        };
+        if matches!(outcome.value, Split::Done(_)) {
+            cx.update(|cx| {
+                let mut notice =
+                    NewNotice::success(format!("Split {} into two commits", short(commit)));
+                if let Some(entry) = outcome.oplog {
+                    notice = notice.undo(entry);
+                }
+                notices::post(notice.scope(repo), cx);
+            });
+        }
+        outcome.value
     })
 }
 

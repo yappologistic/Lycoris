@@ -1,0 +1,86 @@
+# Maintainer: put your name and address here before publishing
+#
+# Lycoris built from source, for the Arch User Repository. Before publishing a version:
+# replace SKIP with the archive's checksum (updpkgsums) and write .SRCINFO
+# (makepkg --printsrcinfo > .SRCINFO). `cargo xtask tidy` keeps pkgver at the workspace's
+# version, and xtask's tests keep the files below those of `cargo xtask install`.
+
+pkgname=lycoris
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='Git client with GitHub pull requests, issues and Actions'
+arch=('x86_64')
+url='https://github.com/yappologistic/Lycoris'
+license=('GPL-3.0-or-later')
+depends=(
+  'gcc-libs'
+  'git>=2.41'
+  'glibc'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  # Opened at run time, not linked.
+  'libglvnd'
+  'vulkan-icd-loader'
+  'wayland'
+)
+makedepends=(
+  # Rust 1.100 or newer; cargo says so when it is older.
+  'cargo'
+  'fontconfig'
+  'freetype2'
+)
+optdepends=(
+  'vulkan-driver: hardware rendering'
+  'openssh: SSH remotes and SSH commit signing'
+  'gnupg: GPG commit signing'
+  'glib2: show a file in the file manager'
+  'git-lfs: repositories that use Git LFS'
+  'github-cli: sign in with its session'
+  'org.freedesktop.secrets: remember sign-ins'
+  'xdg-desktop-portal: file choosers and the desktop colour scheme'
+)
+# makepkg's own LTO flags break the C code cargo builds; the release profile has LTO.
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "Lycoris-$pkgver"
+  # The distribution's toolchain, not the one rust-toolchain.toml pins for development.
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  cd "Lycoris-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --package lycoris-app --bin lycoris
+}
+
+package() {
+  cd "Lycoris-$pkgver"
+  local id=dev.lycoris.Lycoris
+  local share="$pkgdir/usr/share"
+
+  install -Dm755 target/release/lycoris -t "$pkgdir/usr/bin"
+  install -Dm644 "assets/linux/$id.desktop" -t "$share/applications"
+  install -Dm644 "assets/linux/$id.metainfo.xml" -t "$share/metainfo"
+
+  local size
+  for size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "assets/icons/hicolor/${size}x$size/apps/$id.png" \
+      -t "$share/icons/hicolor/${size}x$size/apps"
+  done
+  install -Dm644 "assets/icons/hicolor/scalable/apps/$id.svg" \
+    -t "$share/icons/hicolor/scalable/apps"
+  install -Dm644 "assets/icons/hicolor/symbolic/apps/$id-symbolic.svg" \
+    -t "$share/icons/hicolor/symbolic/apps"
+
+  local licenses="$share/licenses/$pkgname"
+  install -Dm644 LICENSE THIRD-PARTY-NOTICES -t "$licenses"
+  install -Dm644 assets/fonts/{Inter,JetBrainsMono}-OFL.txt -t "$licenses"
+  install -Dm644 assets/icons/ui/LICENSE "$licenses/Lucide-LICENSE.txt"
+  install -Dm644 assets/themes/THEME-NOTICES "$licenses/THEME-NOTICES.txt"
+}

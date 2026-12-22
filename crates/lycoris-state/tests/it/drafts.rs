@@ -145,9 +145,23 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
                     line: 40,
                     start_line: Some(38),
                     right: true,
+                    commits: None,
                 },
             ),
             Draft::text("Off by one?"),
+        ),
+        (
+            key(
+                DraftItem::Pull(7),
+                DraftSlot::NewThread {
+                    path: "src/a/b.rs".into(),
+                    line: 40,
+                    start_line: Some(38),
+                    right: true,
+                    commits: Some("since:1a2b3c".into()),
+                },
+            ),
+            Draft::text("The same lines, seen since the last review"),
         ),
         (
             key(
@@ -157,6 +171,7 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
                     line: 3,
                     start_line: None,
                     right: false,
+                    commits: None,
                 },
             ),
             Draft::text("Typo"),

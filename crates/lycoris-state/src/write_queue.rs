@@ -16,7 +16,7 @@
 //! For each job the queue:
 //!
 //! 1. marks its task running in the [`TaskCenter`](crate::TaskCenter), or ends it as cancelled
-//!    without running it when the user cancelled the network job while it waited;
+//!    without running it when the user cancelled it while it waited;
 //! 2. for a destructive job, records the oplog entry first (capture, `DataDb::record_op`,
 //!    `keep_alive`) and refuses to run the job when that fails;
 //! 3. runs the engine call with a [`JobContext`] (repository, cancel flag, progress);
@@ -36,7 +36,8 @@
 //!
 //! Reads never wait for the queue: refreshes, history pages and diffs run alongside a job.
 //! Dropping the task [`RepositoryModel::enqueue`] returns does not cancel the job; only the task
-//! centre's Cancel does, and only for network jobs.
+//! centre's Cancel does, and only for network jobs and the local ones that say they can be stopped
+//! ([`Job::cancellable`]: a commit).
 
 use std::collections::VecDeque;
 
@@ -154,6 +155,10 @@ fn lane_may_start(
 }
 
 /// How the queue treats a job, apart from its engine call.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the independent choices of `Job`"
+)]
 pub(crate) struct Spec {
     pub(crate) kind: JobKind,
     pub(crate) label: SharedString,
@@ -166,6 +171,8 @@ pub(crate) struct Spec {
     pub(crate) beside: bool,
     /// Whether a local job still never runs beside a fetch ([`Job::waits_for_fetch`]).
     pub(crate) waits_for_fetch: bool,
+    /// Whether the task centre offers Cancel ([`Job::cancellable`]).
+    pub(crate) cancellable: bool,
     pub(crate) retry: Option<Retry>,
 }
 
@@ -179,7 +186,7 @@ type Complete = Box<dyn FnOnce(Result<Completed, Refused>, &SharedString) -> End
 /// Why the queue did not run a job.
 enum Refused {
     NotOpen,
-    /// The network job was cancelled before it started.
+    /// The job was cancelled before it started.
     Cancelled,
     Record(RecordError),
 }
@@ -239,6 +246,7 @@ impl RepositoryModel {
             refresh: job.refresh,
             beside: job.beside,
             waits_for_fetch: job.waits_for_fetch,
+            cancellable: job.cancellable,
             retry: Some(retry),
         };
         let run = job.run;
@@ -292,7 +300,7 @@ impl RepositoryModel {
         });
 
         let interrupt = Interrupt::new();
-        let cancel = (spec.kind == JobKind::Network).then(|| interrupt.clone());
+        let cancel = spec.cancellable.then(|| interrupt.clone());
         let now = cx.background_executor().now();
         let repo = self.id;
         let label = spec.label;
@@ -391,7 +399,7 @@ async fn run_job(
         retry,
         complete,
     };
-    // Only network jobs hand their interrupt to the task centre, so only they get here.
+    // Only cancellable jobs hand their interrupt to the task centre, so only they get here.
     if interrupt.is_interrupted() {
         end_running(this, lane, cx);
         finish.conclude(this, Err(Refused::Cancelled), cx);

@@ -34,14 +34,20 @@ impl Render for PickerHost {
 fn synthetic_candidates(count: usize) -> Vec<Candidate> {
     let oid: Oid = "ab".repeat(20).parse().unwrap();
     (0..count)
-        .map(|i| Candidate {
-            name: if i % 10 == 0 {
-                format!("feat/topic-{i:04}").into()
+        .map(|i| {
+            let (name, full_name) = if i % 10 == 0 {
+                let name = format!("feat/topic-{i:04}");
+                (name.clone(), format!("refs/heads/{name}"))
             } else {
-                format!("origin/branch-{i:04}").into()
-            },
-            oid,
-            remote: i % 10 != 0,
+                let name = format!("origin/branch-{i:04}");
+                (name.clone(), format!("refs/remotes/{name}"))
+            };
+            Candidate {
+                name: name.into(),
+                full_name: full_name.into(),
+                oid,
+                remote: i % 10 != 0,
+            }
         })
         .collect()
 }

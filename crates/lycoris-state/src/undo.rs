@@ -400,6 +400,7 @@ impl RepositoryModel {
             refresh: crate::jobs::DEFAULT_REFRESH,
             beside: false,
             waits_for_fetch: false,
+            cancellable: false,
             retry: None,
         };
         self.push(
@@ -546,6 +547,7 @@ impl RepositoryModel {
             refresh: crate::jobs::DEFAULT_REFRESH,
             beside: false,
             waits_for_fetch: false,
+            cancellable: false,
             retry: None,
         };
         self.push(spec, run, cx)

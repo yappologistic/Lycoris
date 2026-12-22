@@ -78,6 +78,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use gpui::http_client::StatusCode;
 use gpui::{AppContext as _, AsyncApp, Context, Entity, EventEmitter, Task};
 use lycoris_git::RemoteRepo;
 use lycoris_github::auth::{DeviceFlow, DeviceFlowError, ServerMeta};
@@ -1308,8 +1309,22 @@ fn read_stored_accounts(
     found
 }
 
-/// Whether GitHub answered a renewal with a client error (4xx, not a rate limit): the
-/// refresh token cannot be used, unlike after no answer or a failure on GitHub's side.
+/// Whether a status says nothing about the token or code that was sent: a failure on GitHub's
+/// side (5xx), a proxy that wants its own sign-in (407), a request that took too long (408), or
+/// too many requests (429). The same request can succeed later.
+fn is_no_verdict(status: StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::PROXY_AUTHENTICATION_REQUIRED
+                | StatusCode::REQUEST_TIMEOUT
+                | StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
+/// Whether GitHub answered a renewal with a client error that is a verdict on it (a 4xx other
+/// than those of [`is_no_verdict`]): the refresh token cannot be used, unlike after no answer
+/// or a failure on GitHub's side.
 fn is_refusal(error: &ApiError) -> bool {
     match error {
         ApiError::Unauthorized
@@ -1317,7 +1332,7 @@ fn is_refusal(error: &ApiError) -> bool {
         | ApiError::NotFound
         | ApiError::Validation { .. }
         | ApiError::AlreadyExists { .. } => true,
-        ApiError::Http { status, .. } => status.is_client_error(),
+        ApiError::Http { status, .. } => status.is_client_error() && !is_no_verdict(*status),
         _ => false,
     }
 }
@@ -1366,8 +1381,9 @@ async fn recover(
             let flow = DeviceFlow::new(host, refresh.client_id.clone(), services.transport.clone());
             let renewed = match flow.refresh(&refresh.token).await {
                 Ok(renewed) => renewed,
-                // No answer, a 5xx, a rate limit or a page that is not OAuth JSON (a captive
-                // portal) says nothing about the refresh token; a 4xx is GitHub refusing.
+                // No answer, a 5xx, a rate limit, a proxy's or a timeout's status, or a page
+                // that is not OAuth JSON (a captive portal) says nothing about the refresh
+                // token; any other 4xx is GitHub refusing.
                 Err(DeviceFlowError::Api(error)) if !is_refusal(&error) => {
                     tracing::info!(account = %key, %error, "could not reach GitHub to renew the token");
                     return Recovery::Unreachable(error);

@@ -120,3 +120,6 @@ mod proptest_invariants;
 // Creating, editing and deleting releases; generated notes.
 #[cfg(test)]
 mod release_writes;
+// The files of a release: upload, download, delete.
+#[cfg(test)]
+mod release_assets;

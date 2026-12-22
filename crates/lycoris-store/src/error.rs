@@ -26,6 +26,15 @@ pub enum StoreError {
         source: io::Error,
     },
 
+    /// `settings.toml` is not valid TOML, so nothing was written to it: it is the user's to fix.
+    #[error("{} is not valid TOML: {message}", path.display())]
+    InvalidSettings {
+        /// The settings file.
+        path: PathBuf,
+        /// The parser's description of the problem.
+        message: String,
+    },
+
     /// The settings could not be serialized to TOML.
     #[error("failed to serialize settings")]
     SerializeSettings(#[source] toml::ser::Error),

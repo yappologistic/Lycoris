@@ -14,7 +14,8 @@ impl Repository {
     /// operation is `Operation::CherryPick`, with `sequence` when commits remain); `WouldOverwrite`
     /// when local changes are in the way; `Empty` when every commit was already applied.
     /// Commits whose changes are already in HEAD are left out, as rebase does. An empty
-    /// `commits` is `Empty`. A merge commit cannot be picked this way ([`GitError::Failed`]).
+    /// `commits` is `Empty`. A merge commit cannot be picked this way: with one among
+    /// `commits` nothing is picked, and [`GitError::Refused`] says what to pick instead.
     ///
     /// Destructive: the write queue records an oplog entry (`OpKind::CherryPick`) before it
     /// runs.
@@ -27,6 +28,18 @@ impl Repository {
             return Ok(IntegrationOutcome::Empty);
         }
         let ordered = self.history_order(commits)?;
+        // git would pick the commits before the merge, then stop with "no -m option was given".
+        for oid in &ordered {
+            if self.commit(*oid)?.parents.len() > 1 {
+                return Err(GitError::Refused {
+                    reason: format!(
+                        "{} is a merge commit, which has no single change to pick. Pick the \
+                         commits it brought in instead.",
+                        oid.short(7)
+                    ),
+                });
+            }
+        }
         let head_before = self.head()?.oid();
         let mut command = self.git().arg("cherry-pick");
         if record_origin {

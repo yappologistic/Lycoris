@@ -346,17 +346,17 @@ fn open_pull_after<'a>(
 // ---------------------------------------------------------------------------------------
 // Helpers
 
-fn redraw(cx: &mut VisualTestContext) {
+pub(crate) fn redraw(cx: &mut VisualTestContext) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 }
 
-fn drawn(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+pub(crate) fn drawn(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     redraw(cx);
     cx.debug_bounds(selector).is_some()
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
+pub(crate) fn click(selector: &'static str, cx: &mut VisualTestContext) {
     redraw(cx);
     let bounds = cx.debug_bounds(selector);
     assert!(bounds.is_some(), "`{selector}` is drawn");
@@ -427,6 +427,20 @@ fn reads_of(gate: &Gate, url: &str) -> usize {
 pub(crate) fn assert_all_served(gate: &Gate) {
     assert_eq!(gate.replay.unmatched(), Vec::<String>::new(), "unmatched");
     assert_eq!(gate.replay.unused(), Vec::<String>::new(), "unused");
+}
+
+/// Lets the reads that follow a checkout go unanswered (`reason` says why the test cannot
+/// name them): every request without an answer must start with one of `reads` (`GET url`),
+/// and everything the test did serve must have been used.
+pub(crate) fn allow_only_reads(gate: &Gate, reads: &[&str], reason: &'static str) {
+    for request in gate.replay.unmatched() {
+        assert!(
+            reads.iter().any(|read| request.starts_with(read)),
+            "unexpected request: {request}"
+        );
+    }
+    assert_eq!(gate.replay.unused(), Vec::<String>::new(), "unused");
+    gate.replay.allow_unmatched(reason);
 }
 
 /// Confirms a merge whose head branch is ticked for deletion, holding the delete until the
@@ -1642,7 +1656,7 @@ fn an_unchanged_poll_under_the_merge_box_draws_no_frame(cx: &mut TestAppContext)
 // "Resolve conflicts" opens the conflict editor or github.com.
 
 /// GitHub's word that #1347 conflicts with its base.
-fn conflicting(repository: &mut Value) {
+pub(crate) fn conflicting(repository: &mut Value) {
     let pull = &mut repository["pullRequest"];
     pull["mergeStateStatus"] = "DIRTY".into();
     pull["mergeable"] = "CONFLICTING".into();
@@ -1658,7 +1672,15 @@ fn resolve_conflicts_opens_the_pull_request_on_github_when_not_checked_out(
     assert_eq!(
         cx.opened_url().as_deref(),
         Some("https://github.com/octocat/Hello-World/pull/1347/conflicts"),
-        "the clone has no branch tracking octocat/Hello-World's fetch-scheduler"
+        "the clone has no remote for octocat/Hello-World"
+    );
+    let clone =
+        lycoris_state::NoticeAction::Custom(lycoris_app::pull_requests::CLONE_ACTION.into());
+    assert!(
+        crate::operations::all_notices(cx)
+            .iter()
+            .any(|notice| notice.actions.contains(&clone)),
+        "and it can be cloned"
     );
     assert!(app.shell.read_with(cx, |shell, _| shell.dialog().is_none()));
 }

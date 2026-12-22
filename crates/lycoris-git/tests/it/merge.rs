@@ -347,3 +347,85 @@ fn resume_merge_follows_a_soft_reset_of_a_merge_commit_and_refuses_anything_else
     assert_eq!(oid(&repo, "HEAD"), main);
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }
+
+/// `CLEAN` with a remote-tracking `origin/topic` at `topic`'s first commit, and tags called
+/// `topic` and `origin/topic` at `base`, which `main` already has: taking a tag for the branch
+/// merges nothing.
+fn tagged_like_its_branches() -> TestRepo {
+    let repo = fixture(CLEAN);
+    repo.git(&["update-ref", "refs/remotes/origin/topic", "topic~1"]);
+    repo.git(&["tag", "topic", "behind"]);
+    repo.git(&["tag", "origin/topic", "behind"]);
+    repo
+}
+
+#[test]
+fn a_branch_that_shares_its_name_with_a_tag_is_the_one_merged() {
+    for (theirs, title) in [
+        ("refs/heads/topic", "Merge branch 'topic'"),
+        (
+            "refs/remotes/origin/topic",
+            "Merge remote-tracking branch 'origin/topic'",
+        ),
+    ] {
+        let repo = tagged_like_its_branches();
+        let (main, tip) = (oid(&repo, "HEAD"), oid(&repo, theirs));
+        let engine = open(&repo);
+        assert_eq!(
+            engine.merge(&request(theirs, false)).unwrap(),
+            IntegrationOutcome::Done {
+                head: oid(&repo, "HEAD")
+            },
+            "{theirs}"
+        );
+        assert_eq!(
+            repo.git(&["log", "-1", "--format=%P"]).trim_end(),
+            format!("{main} {tip}")
+        );
+        assert_eq!(message(&repo, "HEAD"), format!("{title}\n"));
+        // Again: the branch is merged now, and there is no title to make.
+        assert_eq!(
+            engine.merge(&request(theirs, false)).unwrap(),
+            IntegrationOutcome::UpToDate
+        );
+    }
+}
+
+#[test]
+fn the_message_for_a_branch_named_like_a_tag_follows_gits_rules() {
+    let repo = tagged_like_its_branches();
+    repo.git(&["switch", "-q", "-c", "work"]);
+    repo.git(&["config", "merge.log", "true"]);
+    open(&repo)
+        .merge(&request("refs/heads/topic", false))
+        .unwrap();
+    // The oracle: the same merge where no tag is in the way.
+    let twin = fixture(CLEAN);
+    twin.git(&["switch", "-q", "-c", "work"]);
+    twin.git(&["config", "merge.log", "true"]);
+    twin.git(&["merge", "-q", "--no-edit", "topic"]);
+    assert_eq!(message(&repo, "HEAD"), message(&twin, "HEAD"));
+    assert!(message(&repo, "HEAD").starts_with("Merge branch 'topic' into work\n"));
+}
+
+#[test]
+fn a_branch_that_shares_its_name_with_a_tag_is_the_one_squashed() {
+    let repo = tagged_like_its_branches();
+    let outcome = open(&repo)
+        .merge(&MergeRequest {
+            theirs: "refs/heads/topic".into(),
+            no_ff: false,
+            squash: true,
+        })
+        .unwrap();
+    assert_eq!(
+        outcome,
+        IntegrationOutcome::Done {
+            head: oid(&repo, "HEAD")
+        }
+    );
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-only"]),
+        "t.txt\nt2.txt\n"
+    );
+}

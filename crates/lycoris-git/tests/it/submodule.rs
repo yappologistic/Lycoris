@@ -297,3 +297,33 @@ fn update_never_runs_a_command_from_a_submodule_url() {
     assert!(result.is_err(), "the clone of the submodule is refused");
     assert!(!marker.exists(), "no command ran");
 }
+
+/// A gitlink `.gitmodules` does not declare, over a folder whose `.git` is no repository: git
+/// would look further up and answer with this repository's own commit.
+#[test]
+fn an_empty_git_folder_is_not_a_submodule_checked_out_at_our_own_commit() {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let head = repo.rev_parse("HEAD");
+    repo.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("160000,{head},vendor/lib"),
+    ]);
+    let folder = repo.path().join("vendor/lib");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+
+    let found = open(&repo).submodules().unwrap();
+    let found = by_path(&found, "vendor/lib");
+    assert_eq!(found.checked_out, None);
+    assert_eq!(found.state, SubmoduleState::NotInitialized);
+
+    // With a repository of its own there, that one's commit counts.
+    std::fs::remove_dir(folder.join(".git")).unwrap();
+    repo.git(&["clone", "-q", ".", "vendor/lib"]);
+    let found = open(&repo).submodules().unwrap();
+    assert_eq!(
+        by_path(&found, "vendor/lib").state,
+        SubmoduleState::UpToDate
+    );
+}

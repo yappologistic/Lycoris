@@ -8,7 +8,7 @@
 //! [`ReleaseId::delete`] the `DELETE`. [`SavedRelease`] reads GitHub's answer to the first two.
 //! [`Client::generate_release_notes`] asks GitHub to write notes from the merged pull requests
 //! since the previous release (`POST …/releases/generate-notes`); it changes nothing, so it is
-//! sent at once rather than queued. Uploading assets is not part of this build.
+//! sent at once rather than queued. The uploaded files are the `release_assets` module's.
 //!
 //! The source archives github.com lists under every release are not in the API's answer; they
 //! are plain URLs of the tag ([`Release::source_archive`]).
@@ -304,6 +304,16 @@ impl ReleaseId {
     pub fn delete(self, repo: &RepoRef) -> WriteRequest {
         let id = self.0.to_string();
         WriteRequest::delete(&["repos", &repo.owner, &repo.name, "releases", &id], None)
+    }
+
+    /// `PATCH /repos/{owner}/{repo}/releases/{id}` with only `draft: false`: publishes a draft
+    /// whose text and files are already as they should be.
+    pub fn publish(self, repo: &RepoRef) -> WriteRequest {
+        let id = self.0.to_string();
+        WriteRequest::patch(
+            &["repos", &repo.owner, &repo.name, "releases", &id],
+            serde_json::json!({ "draft": false }),
+        )
     }
 }
 

@@ -539,7 +539,9 @@ mod saved_replies;
 pub use saved_replies::{SavedReplies, SavedRepliesState};
 // Actions: artifact downloads, deployment review, earlier attempts, running a workflow.
 mod downloads;
-pub use downloads::{ArtifactRequest, DOWNLOAD_PROGRESS_TICK, DownloadState, Downloads};
+pub use downloads::{
+    ArtifactRequest, AssetRequest, DOWNLOAD_PROGRESS_TICK, Destination, DownloadState, Downloads,
+};
 pub use runs::{
     ActionsReadError, DispatchFormKey, cached_dispatch_trigger, load_dispatch_trigger,
     load_run_attempt, submit_deployment_review, submit_workflow_dispatch,
@@ -560,3 +562,8 @@ mod about;
 mod releases;
 pub use about::{ABOUT_FRESH_FOR, About, AboutScope, ContributorsScope, TopContributors};
 pub use releases::{RELEASES_INTERVAL, Releases, ReleasesScope};
+mod release_uploads;
+pub use release_uploads::{
+    LocalFile, NewReleaseJob, ReleaseDone, ReleaseFile, ReleaseFileId, ReleaseFileState,
+    ReleaseJob, ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent, SaveWrite,
+};

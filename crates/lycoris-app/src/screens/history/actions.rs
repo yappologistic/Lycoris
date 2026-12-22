@@ -70,6 +70,8 @@ actions!(
         /// Moves the selected commits, the newest unpushed ones of the current branch, to a
         /// new branch.
         MoveToNewBranch,
+        /// Opens the split editor, which makes two commits of the selected one.
+        SplitCommit,
         /// Resets the current branch to the selected commit (soft, mixed or hard).
         ResetToHere,
         /// Opens the selected commit on GitHub.

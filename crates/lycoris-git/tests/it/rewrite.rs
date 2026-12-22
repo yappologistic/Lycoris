@@ -742,7 +742,7 @@ fn stashing_paths_takes_only_those_paths() {
                 .unwrap()
                 .file_name()
                 .to_string_lossy()
-                .starts_with("lycoris-stash-index")),
+                .starts_with("lycoris-scratch-index")),
         "the scratch index is gone"
     );
     assert_eq!(

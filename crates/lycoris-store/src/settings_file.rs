@@ -9,9 +9,11 @@
 //! - a value of the wrong type or an unknown enum string is dropped, the key takes its
 //!   default, and the rest of the file still applies;
 //! - a number outside its range is clamped;
-//! - a file that is not valid TOML is renamed to `settings.toml.bad-<UTC timestamp>` and
-//!   all defaults load at start ([`load_settings`]); a reload while the app runs
-//!   ([`read_settings`]) leaves it in place and reports it, so the caller keeps its settings.
+//! - a file that cannot be used at all (not valid TOML, unreadable) stays exactly where and
+//!   as it is, symbolic link or not: at start all defaults load ([`load_settings`]), a reload
+//!   ([`read_settings`]) reports it so the caller keeps its settings, and a save refuses to
+//!   write ([`StoreError::InvalidSettings`]). Once the user has fixed it, [`carry_changes`]
+//!   adds what was changed in the app meanwhile.
 //!
 //! Saving keeps the user's file: it is parsed with `toml_edit` and only the values that
 //! differ from the settings being saved are rewritten in place, so comments, key order,
@@ -21,7 +23,6 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
 
 use serde::Deserialize as _;
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
@@ -53,6 +54,13 @@ pub enum SettingsWarning {
         /// What was wrong, from the parser.
         message: String,
     },
+    /// A `[[commands]]` entry that cannot be used; it is left out and the others still load.
+    UnusableCommand {
+        /// The entry, by name or by its place in the file.
+        entry: String,
+        /// What is wrong with it.
+        message: String,
+    },
     /// A number outside its allowed range was moved to the nearest bound.
     Clamped {
         /// Dotted path, such as `appearance.ui_size`.
@@ -67,15 +75,12 @@ pub enum SettingsWarning {
         /// The `version` in the file.
         found: u32,
     },
-    /// The file is not valid TOML. Defaults loaded and the file was moved aside.
+    /// The file is not valid TOML. It is left as it is.
     InvalidFile {
-        /// Where the file was moved, or `None` if moving it failed (it is then overwritten
-        /// by the next save).
-        backup: Option<PathBuf>,
         /// The parser's description of the problem.
         message: String,
     },
-    /// The file exists but could not be read. Defaults loaded.
+    /// The file exists but could not be read.
     Unreadable {
         /// The OS error.
         message: String,
@@ -89,6 +94,9 @@ impl fmt::Display for SettingsWarning {
             SettingsWarning::InvalidValue { key, message } => {
                 write!(f, "invalid value for `{key}`, using the default: {message}")
             }
+            SettingsWarning::UnusableCommand { entry, message } => {
+                write!(f, "{entry} is left out: {message}")
+            }
             SettingsWarning::Clamped { key, found, used } => {
                 write!(f, "`{key}` = {found} is out of range, using {used}")
             }
@@ -96,53 +104,29 @@ impl fmt::Display for SettingsWarning {
                 f,
                 "settings file version {found} is newer than {SETTINGS_VERSION}; newer keys are kept but unused"
             ),
-            SettingsWarning::InvalidFile {
-                backup: Some(backup),
-                message,
-            } => write!(
-                f,
-                "settings file is not valid TOML, using defaults (moved to {}): {message}",
-                backup.display()
-            ),
-            SettingsWarning::InvalidFile {
-                backup: None,
-                message,
-            } => {
-                write!(
-                    f,
-                    "settings file is not valid TOML, using defaults: {message}"
-                )
+            SettingsWarning::InvalidFile { message } => {
+                write!(f, "settings file is not valid TOML: {message}")
             }
             SettingsWarning::Unreadable { message } => {
-                write!(
-                    f,
-                    "settings file could not be read, using defaults: {message}"
-                )
+                write!(f, "settings file could not be read: {message}")
             }
         }
     }
 }
 
 /// Reads `paths.settings_file()` at start. A missing file gives the defaults with no
-/// warnings; the file is not created here. A file that is not valid TOML is moved aside and
-/// the defaults load (see the module docs).
+/// warnings; the file is not created here. A file that cannot be used at all gives the defaults
+/// and one warning, and is not touched (see the module docs).
 pub fn load_settings(paths: &Paths) -> (Settings, Vec<SettingsWarning>) {
     match read_settings(paths) {
         Ok(loaded) => loaded,
-        Err(SettingsWarning::InvalidFile { message, .. }) => {
-            let backup = back_up_invalid(&paths.settings_file());
-            (
-                Settings::default(),
-                vec![SettingsWarning::InvalidFile { backup, message }],
-            )
-        }
         Err(problem) => (Settings::default(), vec![problem]),
     }
 }
 
 /// Reads `paths.settings_file()` and changes nothing on disk, for a reload while the app
 /// runs. A missing file gives the defaults, as in [`load_settings`]. A file that cannot be
-/// used at all, [`SettingsWarning::InvalidFile`] (with no backup) or
+/// used at all, [`SettingsWarning::InvalidFile`] or
 /// [`SettingsWarning::Unreadable`], is the error: the caller keeps the settings it has,
 /// since the user is most likely still editing the file.
 pub fn read_settings(paths: &Paths) -> Result<(Settings, Vec<SettingsWarning>), SettingsWarning> {
@@ -162,7 +146,6 @@ pub fn read_settings(paths: &Paths) -> Result<(Settings, Vec<SettingsWarning>), 
     let table = text
         .parse::<toml::Table>()
         .map_err(|error| SettingsWarning::InvalidFile {
-            backup: None,
             message: error.message().to_owned(),
         })?;
 
@@ -179,6 +162,12 @@ pub fn read_settings(paths: &Paths) -> Result<(Settings, Vec<SettingsWarning>), 
             .into_iter()
             .map(|key| SettingsWarning::UnknownKey { key }),
     );
+    warnings.extend(settings.commands.problems().iter().map(|problem| {
+        SettingsWarning::UnusableCommand {
+            entry: problem.entry.clone(),
+            message: problem.message.clone(),
+        }
+    }));
     clamp_ranges(&mut settings, &mut warnings);
     Ok((settings, warnings))
 }
@@ -213,8 +202,8 @@ fn forget_retired(settings: &mut Settings) {
 /// the comments and spacing around it), a key missing from the file is added only when its
 /// value differs from the default (a short hand-written file stays short), and a key the
 /// settings no longer hold is removed. Loading the result always gives back `settings`.
-/// With no file, the full documented file is written. A file that stopped being valid TOML
-/// since it was loaded is moved aside first, as [`load_settings`] does.
+/// With no file, the full documented file is written. A file that is not valid TOML is the
+/// user's to fix: nothing is written and the error is [`StoreError::InvalidSettings`].
 pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<(), StoreError> {
     let path = paths.settings_file();
     let text = match fs::read_to_string(&path) {
@@ -227,9 +216,10 @@ pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<(), StoreErro
                 document.to_string()
             }
             Err(error) => {
-                tracing::warn!(%error, "settings file became invalid before a save; replacing it");
-                back_up_invalid(&path);
-                full_file(settings)?
+                return Err(StoreError::InvalidSettings {
+                    path,
+                    message: error.message().to_owned(),
+                });
             }
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => full_file(settings)?,
@@ -242,6 +232,46 @@ pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<(), StoreErro
         }
     };
     write_atomic(&path, text.as_bytes())
+}
+
+/// `file` with the changes made in the app on top: every value that differs between `base` (the
+/// settings the app had when it lost touch with the file) and `mine` (the ones it has now) is
+/// taken from `mine`, every other one from `file`. For a file that could not be used for a
+/// while: what the user wrote into it and what they changed in the app both survive. Lists
+/// are one value.
+pub fn carry_changes(
+    file: &Settings,
+    base: &Settings,
+    mine: &Settings,
+) -> Result<Settings, StoreError> {
+    let table = |settings| toml::Table::try_from(settings).map_err(StoreError::SerializeSettings);
+    let mut merged = table(file)?;
+    carry_table(&mut merged, &table(base)?, &table(mine)?);
+    // Every value came from valid settings, so there is nothing to warn about.
+    Ok(deserialize_lenient(merged, &mut Vec::new()))
+}
+
+/// [`carry_changes`] for one table.
+fn carry_table(file: &mut toml::Table, base: &toml::Table, mine: &toml::Table) {
+    for key in base.keys().filter(|key| !mine.contains_key(*key)) {
+        file.remove(key);
+    }
+    for (key, value) in mine {
+        let before = base.get(key);
+        if before == Some(value) {
+            continue;
+        }
+        match (file.get_mut(key), before, value) {
+            (
+                Some(toml::Value::Table(file)),
+                Some(toml::Value::Table(before)),
+                toml::Value::Table(value),
+            ) => carry_table(file, before, value),
+            _ => {
+                file.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 /// The complete documented settings file for `settings`, every key in declaration order.
@@ -540,25 +570,5 @@ fn clamp_f32(
             used: f64::from(used),
         });
         *value = used;
-    }
-}
-
-/// Renames an unparsable settings file to `settings.toml.bad-<timestamp>`, adding a counter
-/// if that name is taken. Returns the new path, or `None` if the rename failed.
-fn back_up_invalid(path: &Path) -> Option<PathBuf> {
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
-    let file_name = path.file_name()?.to_string_lossy().into_owned();
-    let mut backup = path.with_file_name(format!("{file_name}.bad-{stamp}"));
-    let mut counter = 1;
-    while backup.exists() {
-        backup = path.with_file_name(format!("{file_name}.bad-{stamp}-{counter}"));
-        counter += 1;
-    }
-    match fs::rename(path, &backup) {
-        Ok(()) => Some(backup),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "could not move the invalid settings file aside");
-            None
-        }
     }
 }

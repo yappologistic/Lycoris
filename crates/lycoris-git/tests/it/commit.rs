@@ -1,6 +1,9 @@
 //! Committing: message fidelity, hooks, signing, amend, the first commit.
 
-use lycoris_git::{CoAuthor, CommitOutcome, CommitRequest, Oid};
+use lycoris_git::{
+    CoAuthor, CommitOutcome, CommitRequest, DiffRequest, DiffTarget, GitError, IntegrationOutcome,
+    Interrupt, MergeRequest, Oid, Operation,
+};
 use lycoris_testkit::TestRepo;
 
 use crate::support::open;
@@ -339,7 +342,7 @@ fn a_template_of_only_comments_is_none_and_a_missing_one_is_an_error() {
     repo.git(&["config", "commit.template", "missing.txt"]);
     assert!(matches!(
         open(&repo).commit_template(),
-        Err(lycoris_git::GitError::ReadFile { .. })
+        Err(GitError::ReadFile { .. })
     ));
 }
 
@@ -393,7 +396,9 @@ fn a_hook_finds_the_tools_the_login_shell_puts_on_path() {
     .unwrap();
     let mut lines = Vec::new();
     let outcome = engine
-        .create_commit_reporting(&request("two"), |line| lines.push(line.to_owned()))
+        .create_commit_reporting(&request("two"), &Interrupt::new(), |line| {
+            lines.push(line.to_owned());
+        })
         .unwrap();
     committed(outcome);
     assert_eq!(
@@ -418,7 +423,7 @@ fn hook_lines_arrive_while_the_hook_runs() {
     );
     let mut seen = Vec::new();
     let outcome = open(&repo)
-        .create_commit_reporting(&request("two"), |line| {
+        .create_commit_reporting(&request("two"), &Interrupt::new(), |line| {
             seen.push((line.to_owned(), marker.exists()));
         })
         .unwrap();
@@ -448,7 +453,7 @@ fn an_amend_that_would_empty_the_commit_is_refused_and_never_blamed_on_a_hook() 
     };
     let engine = open(&repo);
     let outcome = engine.create_commit(&amend);
-    let Err(lycoris_git::GitError::Refused { reason }) = &outcome else {
+    let Err(GitError::Refused { reason }) = &outcome else {
         panic!("expected a refusal, got {outcome:?}");
     };
     assert!(reason.contains("empty"), "{reason}");
@@ -465,4 +470,202 @@ fn an_amend_that_would_empty_the_commit_is_refused_and_never_blamed_on_a_hook() 
     };
     committed(engine.create_commit(&allowed).unwrap());
     assert_eq!(repo.git(&["diff", "HEAD~1", "HEAD", "--name-only"]), "");
+}
+
+// Cancelling.
+
+/// Commits with `request`, cancelling as soon as a hook has printed "waiting".
+fn cancelled_while_waiting(
+    repo: &TestRepo,
+    request: &CommitRequest,
+) -> Result<CommitOutcome, GitError> {
+    let interrupt = Interrupt::new();
+    open(repo).create_commit_reporting(request, &interrupt, |line| {
+        if line == "waiting" {
+            interrupt.interrupt();
+        }
+    })
+}
+
+/// What a cancelled commit must leave alone: `HEAD`, the staged entries, the status, the
+/// stashes, and no lock file anywhere in the git directory.
+fn state(repo: &TestRepo) -> [String; 5] {
+    [
+        repo.rev_parse("HEAD"),
+        repo.git(&["ls-files", "--stage"]),
+        repo.git(&["status", "--porcelain"]),
+        repo.git(&["diff"]),
+        repo.git(&["stash", "list"]),
+    ]
+}
+
+fn lock_files(repo: &TestRepo) -> Vec<String> {
+    let mut folders = vec![repo.path().join(".git")];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "lock")
+            {
+                found.push(path.display().to_string());
+            }
+        }
+    }
+    found
+}
+
+/// One file with a staged and a further unstaged change, and an untracked file.
+const PARTLY_STAGED: &str = "
+    write a.txt one
+    write b.txt one
+    commit first
+    write a.txt two
+    add a.txt
+    write a.txt three
+    write b.txt two
+    write new.txt new
+";
+
+#[test]
+fn a_cancelled_commit_changes_nothing_and_ends_its_hook() {
+    for amend in [false, true] {
+        let repo = TestRepo::script(PARTLY_STAGED);
+        let ticks = repo.home().join("ticks");
+        // It stages something itself, then hangs, with a child that holds no pipe and that
+        // Ctrl+C does not reach (a shell starts its background jobs that way).
+        hook(
+            &repo,
+            "pre-commit",
+            &format!(
+                "git add b.txt\n\
+                 (while :; do echo tick >> '{}'; sleep 0.1; done) >/dev/null 2>&1 &\n\
+                 echo waiting >&2\nsleep 600",
+                ticks.display()
+            ),
+        );
+        let before = state(&repo);
+        let result = cancelled_while_waiting(
+            &repo,
+            &CommitRequest {
+                amend,
+                ..request("two")
+            },
+        );
+        assert!(
+            matches!(result, Err(GitError::Cancelled { .. })),
+            "{result:?}"
+        );
+        assert_eq!(state(&repo), before);
+        assert_eq!(lock_files(&repo), Vec::<String>::new());
+        let written = std::fs::read(&ticks).unwrap_or_default().len();
+        std::thread::park_timeout(std::time::Duration::from_millis(500));
+        let later = std::fs::read(&ticks).unwrap_or_default().len();
+        assert_eq!(later, written, "what the hook started is gone");
+
+        // Nothing is in the way of the next commit.
+        hook(&repo, "pre-commit", "exit 0");
+        committed(open(&repo).create_commit(&request("two")).unwrap());
+    }
+}
+
+/// Checks of the staged changes read them with `git diff`, and the user's external diff program
+/// stays out of what Lycoris reads itself.
+#[test]
+fn a_hook_can_look_at_the_changes_with_git_diff() {
+    let repo = TestRepo::script(PARTLY_STAGED);
+    hook(
+        &repo,
+        "pre-commit",
+        "git diff --cached | grep -q '^+two$' || exit 1\ngit diff | grep -q '^+three$'",
+    );
+    committed(open(&repo).create_commit(&request("two")).unwrap());
+
+    repo.git(&["config", "diff.external", "false"]);
+    let diff = open(&repo)
+        .diff(&DiffRequest::new(DiffTarget::Unstaged), &Interrupt::new())
+        .unwrap();
+    assert_eq!(diff.files.len(), 2);
+}
+
+/// Hook tools set the unstaged changes aside while they check the staged ones, and put them
+/// back when they are stopped with Ctrl+C.
+#[test]
+fn a_hook_that_set_changes_aside_can_put_them_back_when_cancelled() {
+    let repo = TestRepo::script(PARTLY_STAGED);
+    // The line comes once the hook is inside its long step: a shell that is just starting one
+    // may miss the signal.
+    hook(
+        &repo,
+        "pre-commit",
+        "git diff --binary > .git/aside\ngit checkout -q -- .\n\
+         trap 'sleep 0.3; git apply .git/aside; exit 1' INT\n\
+         (sleep 0.5; echo waiting >&2) &\nsleep 600",
+    );
+    let before = state(&repo);
+    let result = cancelled_while_waiting(&repo, &request("two"));
+    assert!(
+        matches!(result, Err(GitError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert_eq!(state(&repo), before);
+}
+
+#[test]
+fn a_commit_that_landed_before_the_cancel_is_reported_as_made() {
+    let repo = TestRepo::script(PARTLY_STAGED);
+    hook(&repo, "post-commit", "echo waiting >&2\nsleep 600");
+    let first = repo.rev_parse("HEAD");
+    let oid = committed(cancelled_while_waiting(&repo, &request("two")).unwrap());
+    assert_eq!(repo.rev_parse("HEAD"), oid.to_string());
+    assert_eq!(repo.rev_parse("HEAD~1"), first);
+    assert_eq!(repo.git(&["diff", "--cached"]), "");
+
+    // Amending: the parent is the first commit again.
+    let amended = committed(
+        cancelled_while_waiting(
+            &repo,
+            &CommitRequest {
+                amend: true,
+                ..request("reworded")
+            },
+        )
+        .unwrap(),
+    );
+    assert_ne!(amended, oid);
+    assert_eq!(repo.rev_parse("HEAD~1"), first);
+    assert_eq!(lock_files(&repo), Vec::<String>::new());
+}
+
+#[test]
+fn a_cancelled_merge_commit_leaves_the_merge_in_progress() {
+    let repo = TestRepo::script(
+        "write a.txt base\ncommit first\nbranch topic\nwrite a.txt main\ncommit main\n\
+         switch topic\nwrite a.txt topic\ncommit topic\nswitch main",
+    );
+    let outcome = open(&repo)
+        .merge(&MergeRequest {
+            theirs: "refs/heads/topic".into(),
+            no_ff: false,
+            squash: false,
+        })
+        .unwrap();
+    assert!(matches!(outcome, IntegrationOutcome::Stopped { .. }));
+    repo.write("a.txt", "both\n");
+    repo.git(&["add", "a.txt"]);
+    hook(&repo, "commit-msg", "echo waiting >&2\nsleep 600");
+    let before = state(&repo);
+    let result = cancelled_while_waiting(&repo, &request("Merge topic"));
+    assert!(
+        matches!(result, Err(GitError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert_eq!(state(&repo), before);
+    assert!(matches!(
+        open(&repo).operation().unwrap(),
+        Operation::Merge { .. }
+    ));
 }

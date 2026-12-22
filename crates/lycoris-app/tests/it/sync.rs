@@ -341,6 +341,40 @@ fn force_push_over_a_fetched_commit_never_integrated_is_refused_and_offers_pull(
     );
 }
 
+/// In a fork the branch pulls from the parent and pushes to the fork: Pull would never bring in
+/// the fork's commits, so the dialog offers to merge that branch.
+#[gpui::test]
+fn force_push_over_a_forks_commit_offers_to_merge_that_branch(cx: &mut TestAppContext) {
+    let (origin, seed, repo) = rewritten_history();
+    move_remote(&seed, "c.txt");
+    let parent = TestRepo::new_bare();
+    repo.git(&["remote", "add", "upstream", parent.path().to_str().unwrap()]);
+    repo.git(&["push", "-q", "upstream", "HEAD:refs/heads/main"]);
+    repo.git(&["fetch", "-q", "--all"]);
+    repo.git(&["branch", "-q", "--set-upstream-to=upstream/main"]);
+    repo.git(&["config", "branch.main.pushRemote", "origin"]);
+    let theirs = origin.rev_parse("main");
+    let (app, cx) = TestApp::with(repo, cx);
+
+    open_force_push(&app, cx);
+    assert!(
+        cx.debug_bounds("force-push-pull").is_none(),
+        "a pull brings in upstream/main, not the fork's commit"
+    );
+    assert!(cx.debug_bounds("force-push-merge").is_some());
+    press(cx, "enter");
+
+    let picker =
+        dialog::<lycoris_app::operations::MergePicker>(&app, cx).expect("the merge picker opens");
+    let selected = picker.read_with(cx, |picker, _| {
+        picker
+            .selection()
+            .map(|candidate| candidate.name.to_string())
+    });
+    assert_eq!(selected.as_deref(), Some("origin/main"));
+    assert_eq!(origin.rev_parse("main"), theirs, "their commit survives");
+}
+
 #[gpui::test]
 fn replace_anyway_names_the_lost_commits_then_replaces_them_with_the_lease(
     cx: &mut TestAppContext,

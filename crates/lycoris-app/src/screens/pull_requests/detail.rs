@@ -61,7 +61,7 @@ use crate::github_status;
 use crate::panes::Pane;
 use crate::pull_requests::{
     Back, ChangeBase, Close, Comment as CommentAction, CopyLink, EditTitle, OpenOnGitHub, Reopen,
-    ShowChecks, ShowCommits, ShowConversation,
+    ResolveConflicts, ShowChecks, ShowCommits, ShowConversation,
 };
 use crate::review::{OpenReview, SubmitReviewEvent, SubmitReviewPanel};
 // Review threads in the conversation (they follow the conversation's reads).
@@ -1626,6 +1626,14 @@ impl Render for PullRequestDetail {
                 detail.on_action(cx.listener(|this, _: &OpenReview, window, cx| {
                     if this.review_panel.is_none() {
                         this.toggle_review_panel(window, cx);
+                    }
+                }))
+            })
+            .when(self.merge_box.read(cx).conflicts().is_some(), |detail| {
+                detail.on_action(cx.listener(|this, _: &ResolveConflicts, _, cx| {
+                    let conflicts = this.merge_box.read(cx).conflicts().cloned();
+                    if let Some(conflicts) = conflicts {
+                        crate::pull_requests::resolve::resolve(&conflicts, cx);
                     }
                 }))
             })

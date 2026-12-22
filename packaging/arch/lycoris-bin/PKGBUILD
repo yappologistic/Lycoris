@@ -1,0 +1,48 @@
+# Maintainer: put your name and address here before publishing
+#
+# The archive of `cargo xtask dist` as a package, for the Arch User Repository. It needs that
+# archive on the version's GitHub release. Before publishing a version: replace SKIP with the
+# archive's checksum (updpkgsums) and write .SRCINFO (makepkg --printsrcinfo > .SRCINFO).
+# `cargo xtask tidy` keeps pkgver at the workspace's version.
+
+pkgname=lycoris-bin
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='Git client with GitHub pull requests, issues and Actions (prebuilt)'
+arch=('x86_64')
+url='https://github.com/yappologistic/Lycoris'
+license=('GPL-3.0-or-later')
+depends=(
+  'gcc-libs'
+  'git>=2.41'
+  'glibc'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  # Opened at run time, not linked.
+  'libglvnd'
+  'vulkan-icd-loader'
+  'wayland'
+)
+optdepends=(
+  'vulkan-driver: hardware rendering'
+  'openssh: SSH remotes and SSH commit signing'
+  'gnupg: GPG commit signing'
+  'glib2: show a file in the file manager'
+  'git-lfs: repositories that use Git LFS'
+  'github-cli: sign in with its session'
+  'org.freedesktop.secrets: remember sign-ins'
+  'xdg-desktop-portal: file choosers and the desktop colour scheme'
+)
+provides=("lycoris=$pkgver")
+conflicts=('lycoris')
+# The binary is already stripped.
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/lycoris-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  # The archive holds the tree of an install prefix.
+  install -d "$pkgdir/usr"
+  cp -r "lycoris-$pkgver-x86_64-linux/." "$pkgdir/usr/"
+}

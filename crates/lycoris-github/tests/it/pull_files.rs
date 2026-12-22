@@ -29,6 +29,11 @@ fn files_are_read_over_every_page_with_their_patches() {
         ["README.md", "docs/guide.md", "logo.png", "src/backoff.rs"],
         "the second page, linked under /repositories/<id>, is followed"
     );
+    assert_eq!(
+        value.head.as_deref(),
+        Some("6dcb09b5b57875f334f61aebed695e2e4193db5e"),
+        "the commit the patches are numbered at"
+    );
     let readme = &value.files[0];
     assert_eq!(readme.status, FileChange::Modified);
     assert_eq!((readme.additions, readme.deletions), (2, 1));

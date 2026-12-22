@@ -667,3 +667,18 @@ fn ctrl_enter_in_the_conflicts_panel_continues_the_merge(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(parents(&app).len(), 3, "Ctrl+Enter continued the merge");
 }
+
+/// A tag with the branch's name is what git takes for it when it is given the short name.
+#[gpui::test]
+fn the_picker_merges_the_branch_and_not_a_tag_of_the_same_name(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&format!("{DIVERGED}\ntag feature main~1"), cx);
+    let feature = app.repo().rev_parse("refs/heads/feature");
+    merge(&app, "feature", cx);
+    assert_eq!(parents(&app).get(2), Some(&feature));
+    assert_eq!(
+        app.repo().git(&["log", "-1", "--format=%s"]),
+        "Merge branch 'feature'\n"
+    );
+    let toast = last_toast(cx).expect("a toast reports the merge");
+    assert_eq!(toast.title.as_ref(), "Merged feature into main");
+}

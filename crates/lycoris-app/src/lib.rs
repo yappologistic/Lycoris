@@ -80,6 +80,7 @@ pub mod clock;
 mod commands;
 pub mod conflicts;
 pub mod conversation;
+pub mod custom_commands;
 mod desktop_accent;
 pub mod desktop_notifications;
 mod diff_pane;
@@ -258,6 +259,8 @@ pub fn init(services: AppServices, cx: &mut App) {
     // Worktrees and the Git LFS banners.
     worktrees::init(cx);
     lfs::init(cx);
+    // The user's own commands, last: the palette lists them after the app's.
+    custom_commands::init(cx);
     keymap::init(keymap_file, cx);
     // Closing the last window quits, as users expect on Linux, unless the user asked
     // Lycoris to keep running.

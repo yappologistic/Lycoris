@@ -623,6 +623,11 @@ impl IssueCreateView {
         let writes = state.github.writes.clone();
         let drafts = state.drafts.clone();
         let draft = self.draft.clone();
+        // What is kept while the issue is sent. Once the sheet was cancelled and opened again,
+        // the user may have written another issue by the time GitHub answers this one.
+        let sent = draft
+            .as_ref()
+            .and_then(|key| drafts.read(cx).get(key).cloned());
         let submitted = writes.update(cx, |writes, cx| writes.submit(write, cx));
         // The write goes on in the queue when the sheet is cancelled meanwhile, so the answer
         // is awaited apart from the sheet: an issue GitHub made has no draft left, sheet or no
@@ -634,7 +639,13 @@ impl IssueCreateView {
                 .await
                 .map(|body| CreatedIssue::from_response(&body));
             if let (Ok(Ok(_)), Some(key)) = (&result, &draft) {
-                cx.update(|cx| drafts.update(cx, |store, cx| store.clear(key, cx)));
+                cx.update(|cx| {
+                    drafts.update(cx, |store, cx| {
+                        if store.get(key) == sent.as_ref() {
+                            store.clear(key, cx);
+                        }
+                    });
+                });
             }
             // Nobody listens once the sheet is gone.
             let _ = answer.send(result);

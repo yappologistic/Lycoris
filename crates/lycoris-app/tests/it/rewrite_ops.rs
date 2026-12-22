@@ -165,6 +165,8 @@ fn graph(repo: &TestRepo) -> String {
 #[gpui::test]
 fn ctrl_shift_u_fetches_and_merges_the_default_branch(cx: &mut TestAppContext) {
     let (origin, repo) = behind_default();
+    // A tag of the same name is not the default branch.
+    repo.git(&["tag", "origin/main", "main"]);
     let (app, cx) = TestApp::with(repo, cx);
     let repo = app.repo();
     let (first, topic) = (repo.rev_parse("main"), repo.rev_parse("HEAD"));
@@ -172,7 +174,11 @@ fn ctrl_shift_u_fetches_and_merges_the_default_branch(cx: &mut TestAppContext) {
 
     press_keys(&app, "ctrl-shift-u", cx);
 
-    assert_eq!(repo.rev_parse("origin/main"), remote, "it fetched");
+    assert_eq!(
+        repo.rev_parse("refs/remotes/origin/main"),
+        remote,
+        "it fetched"
+    );
     let merge = repo.rev_parse("HEAD");
     assert_eq!(
         graph(repo),

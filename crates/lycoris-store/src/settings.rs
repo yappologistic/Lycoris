@@ -6,12 +6,16 @@
 //! section and written back on save, so a newer version's settings survive a round trip
 //! through an older one. Loading and saving live in `settings_file`.
 
+mod user_commands;
+
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+pub use user_commands::{UserCommand, UserCommandProblem, UserCommands};
 
 /// The settings file format version this build writes.
 pub const SETTINGS_VERSION: u32 = 1;
@@ -46,6 +50,9 @@ pub struct Settings {
     pub commit: CommitSettings,
     /// Where new worktrees go.
     pub worktrees: WorktreeSettings,
+    /// The user's own palette commands, left out of the file while there are none.
+    #[serde(skip_serializing_if = "UserCommands::is_empty")]
+    pub commands: UserCommands,
     #[serde(flatten)]
     pub(crate) unknown: toml::Table,
 }
@@ -66,6 +73,7 @@ impl Default for Settings {
             background: BackgroundSettings::default(),
             commit: CommitSettings::default(),
             worktrees: WorktreeSettings::default(),
+            commands: UserCommands::default(),
             unknown: toml::Table::new(),
         }
     }

@@ -22,7 +22,7 @@ use lycoris_git::{
 use lycoris_state::{Job, JobOutcome, NewNotice, RepositoryModel};
 
 use super::abilities::Abilities;
-use super::actions::{AmendWithStaged, CherryPickOnto, MoveToNewBranch};
+use super::actions::{AmendWithStaged, CherryPickOnto, MoveToNewBranch, SplitCommit};
 use super::dialogs::{MoveToBranchDialog, PickOntoDialog};
 use super::list::CommitList;
 use crate::AppState;
@@ -46,6 +46,11 @@ pub(crate) fn register_commands(cx: &mut App) {
             Category::History,
         )
         .synonyms(&["wrong branch", "extract commits", "move to branch"]),
+        Command::new(SplitCommit, super::split::SPLIT_COMMIT, Category::History).synonyms(&[
+            "divide commit",
+            "two commits",
+            "break up commit",
+        ]),
         Command::new(
             CherryPickOnto,
             "Cherry-pick onto another branch…",
@@ -140,6 +145,18 @@ pub(crate) fn move_to_new_branch(list: &Entity<CommitList>, window: &mut Window,
         return;
     }
     MoveToBranchDialog::open(selected.model, selected.commits, branch, below, window, cx);
+}
+
+/// "Split commit…": opens the split editor on the selected commit, or says why it cannot be
+/// split.
+pub(crate) fn split_commit(list: &Entity<CommitList>, window: &mut Window, cx: &mut App) {
+    let Some(selected) = selected(list, cx) else {
+        return;
+    };
+    let (true, [commit]) = (selected.abilities.split, selected.commits.as_slice()) else {
+        return;
+    };
+    super::SplitCommitSheet::open(&selected.model, *commit, window, cx);
 }
 
 /// "Cherry-pick onto…": asks for the local branch.

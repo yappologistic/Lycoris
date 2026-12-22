@@ -40,8 +40,12 @@ Lycoris never refuses to start over a configuration file:
 | A key this version does not know | kept as it is, and reported |
 | A value of the wrong type, or an unknown choice | that key takes its default; the rest applies |
 | A number outside its range | moved to the nearest allowed value |
-| The file is not valid TOML when Lycoris starts | it is renamed `settings.toml.bad-<UTC timestamp>` and the defaults load |
-| The file stops being valid TOML while Lycoris runs (an edit with a typo) | nothing changes: the settings in use stay, the file stays where it is, and a notice says what is wrong until it is fixed |
+| A `[[commands]]` entry that cannot be used | that command is left out and named in a notice; the others stay |
+| The file is not valid TOML when Lycoris starts | the defaults load, the file stays as it is, and a notice says what is wrong until it is fixed |
+| The file stops being valid TOML while Lycoris runs (an edit with a typo) | nothing changes: the settings in use stay, the file stays as it is, and a notice says what is wrong until it is fixed |
+
+Lycoris never writes over or moves a `settings.toml` it cannot read.
+Settings changed in the app meanwhile apply at once and are written to the file as soon as it is valid again; everything else in the file is kept.
 
 A `keymap.toml` that is not valid TOML changes nothing: the bindings that worked stay, and a notice says what is wrong.
 A single broken entry is skipped and named in the notice; the other entries load.
@@ -181,6 +185,43 @@ folder = ""            # where new worktrees go; see below
 
 With `folder` empty, a new worktree goes beside the repository, in `<repository>-worktrees/<branch>`.
 With a folder set, it goes in `<folder>/<repository name>/<branch>`; a leading `~` is your home folder.
+
+### `[[commands]]`
+
+Your own commands for the command palette (`Ctrl+K`), one entry each:
+
+```toml
+[[commands]]
+name = "Run the tests"
+run = "cargo test"
+
+[[commands]]
+name = "Deploy this branch"
+run = '''./deploy.sh "$LYCORIS_BRANCH"'''
+confirm = true         # ask first; off by default
+```
+
+`name` is the title in the palette: one line of at most 60 characters, and no two commands share one.
+`run` is a command line for `/bin/sh`.
+A key that is not one of these three makes the entry unusable, so a misspelt `confirm` never runs a command unasked.
+
+A command runs in the folder of the repository that is open, with the environment your git hooks get.
+It also gets these variables, empty when there is nothing to name:
+
+| Variable | Value |
+| --- | --- |
+| `LYCORIS_REPOSITORY` | the repository's folder |
+| `LYCORIS_BRANCH` | the current branch |
+| `LYCORIS_COMMIT` | the commit shown in History while that screen is open, otherwise the current commit |
+| `LYCORIS_FILE` | the file whose diff Changes or History shows, relative to the repository |
+
+Put them in double quotes, as above: branch and file names can hold spaces and other special characters.
+A command has no terminal and gets no input, so it cannot ask questions.
+
+The task list shows a command's last lines while it runs, and Cancel stops it with everything it started.
+Quitting Lycoris sends it the same signal as Ctrl+C; a command that ignores that signal keeps running.
+Git work in the repository goes on meanwhile.
+Commands come only from this file: nothing inside a repository can add or change one.
 
 ## Themes
 

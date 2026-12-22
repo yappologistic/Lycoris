@@ -19,6 +19,7 @@ mod create;
 mod indicator;
 mod list;
 mod pages;
+pub(crate) mod resolve;
 pub(crate) mod urls;
 /// The pull request dashboard, the Inbox's "Pull requests" segment; declared here so
 /// its files stay under `dashboard/`.
@@ -35,7 +36,7 @@ use lycoris_state::RepositoryModel;
 
 pub use actions::{
     Back, ChangeBase, Close, Comment, CopyLink, Create, EditTitle, OpenOnGitHub, OpenPullRequest,
-    Preview, Reopen, ShowChecks, ShowCommits, ShowConversation,
+    Preview, Reopen, ResolveConflicts, ShowChecks, ShowCommits, ShowConversation,
 };
 pub use collaborators::collaborators;
 pub(crate) use create::remote_branches;
@@ -44,6 +45,8 @@ pub use dashboard::saved::SavedQueryDialog;
 pub use dashboard::view::Dashboard;
 pub(crate) use list::{check_out, empty_text, listed_repo, matches, pull_row};
 pub(crate) use pages::{branch_page, compare_page};
+pub use resolve::CLONE_ACTION;
+pub use resolve::track::{PUSH_ACTION, SWITCH_BACK_ACTION};
 
 use crate::commands::{Availability, Category, Command, CommandRegistry};
 use crate::navigation::in_main_window;
@@ -119,6 +122,7 @@ pub(crate) const CREATE_NAME: &str = "Create pull request…";
 /// Installs the collaborator cache and registers the pull request actions and commands.
 pub(crate) fn init(cx: &mut App) {
     collaborators::install(cx);
+    resolve::init(cx);
     cx.observe_new(|shell: &mut Shell, window: Option<&mut Window>, cx| {
         let Some(window) = window else {
             return;
@@ -198,6 +202,13 @@ pub(crate) fn init(cx: &mut App) {
         Command::new(ChangeBase, "Change base branch…", Category::PullRequests)
             .synonyms(&["edit base", "retarget pull request", "merge into"])
             .available(Availability::InFocus),
+        Command::new(
+            ResolveConflicts,
+            "Resolve pull request conflicts",
+            Category::PullRequests,
+        )
+        .synonyms(&["merge base", "fix conflicts", "resolve conflicts"])
+        .available(Availability::InFocus),
         Command::new(CopyLink, "Copy pull request link", Category::PullRequests)
             .synonyms(&["url", "share", "copy pr link"])
             .available(Availability::InFocus),

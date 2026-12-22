@@ -47,7 +47,7 @@ impl Refusal {
     }
 
     /// The refusal behind `error`, or `None` when it is a real failure.
-    fn of(error: &PlanError) -> Option<Refusal> {
+    pub(crate) fn of(error: &PlanError) -> Option<Refusal> {
         Some(match error {
             PlanError::Stale => Refusal::Stale,
             PlanError::ContainsMerges { .. } => Refusal::ContainsMerges,

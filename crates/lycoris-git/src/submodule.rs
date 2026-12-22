@@ -137,14 +137,25 @@ impl Repository {
     /// [`SubmoduleState::Conflicted`] as for a declared submodule.
     fn read_undeclared(&self, submodule: &mut Submodule) -> Result<(), GitError> {
         let directory = self.work_dir().join(submodule.path.to_path_lossy());
-        // Without a `.git` of its own, git would answer for this repository instead.
+        // Without a `.git` of its own, git would answer for this repository instead. It would
+        // too for a `.git` that is no repository (an empty folder), so it may not look further
+        // up than `directory`.
         if std::fs::symlink_metadata(directory.join(".git")).is_err() {
             return Ok(());
         }
+        let above = std::fs::canonicalize(self.work_dir())
+            .map(|root| root.join(submodule.path.to_path_lossy()))
+            .ok()
+            .and_then(|directory| directory.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| self.work_dir().to_path_buf());
+        let env = self
+            .env()
+            .clone()
+            .with_var("GIT_CEILING_DIRECTORIES", above);
         // That repository's own configuration applies to this run and nobody vouched for
         // it: no file monitor of its choosing is started (the run reads no index anyway).
         let output = GitCommand::new(&directory)
-            .env(self.env())
+            .env(&env)
             .without_fsmonitor()
             .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
             .background_read()

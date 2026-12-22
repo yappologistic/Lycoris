@@ -89,32 +89,52 @@ fn covers(path: &[u8], candidate: &[u8]) -> bool {
             .is_some_and(|rest| rest.starts_with(b"/"))
 }
 
-/// A copy of the index in the git directory, removed on drop.
+/// A temporary index in the git directory, removed on drop.
 #[derive(Debug)]
-struct ScratchIndex {
+pub(crate) struct ScratchIndex {
     path: PathBuf,
 }
 
 impl ScratchIndex {
     /// Copies `<git_dir>/index` to a new file beside it.
     fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
-        let sequence = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = git_dir.join(format!(
-            "lycoris-stash-index-{}-{sequence}",
-            std::process::id()
-        ));
-        std::fs::copy(git_dir.join("index"), &path).map_err(|source| GitError::WriteFile {
-            path: path.clone(),
-            source,
+        let scratch = ScratchIndex::empty(git_dir);
+        std::fs::copy(git_dir.join("index"), &scratch.path).map_err(|source| {
+            GitError::WriteFile {
+                path: scratch.path.clone(),
+                source,
+            }
         })?;
-        Ok(ScratchIndex { path })
+        Ok(scratch)
+    }
+
+    /// Names a new index beside `<git_dir>/index`; the first git command that writes it
+    /// creates the file.
+    pub(crate) fn empty(git_dir: &Path) -> ScratchIndex {
+        let sequence = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
+        ScratchIndex {
+            path: git_dir.join(format!(
+                "lycoris-scratch-index-{}-{sequence}",
+                std::process::id()
+            )),
+        }
+    }
+
+    /// The file, for `GIT_INDEX_FILE`.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 }
 
 impl Drop for ScratchIndex {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_file(&self.path) {
-            tracing::warn!(path = %self.path.display(), %error, "cannot remove a scratch index");
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => {}
+            // Never written.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(path = %self.path.display(), %error, "cannot remove a scratch index");
+            }
         }
     }
 }

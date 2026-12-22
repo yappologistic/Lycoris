@@ -1116,10 +1116,19 @@ mod tests {
                 }
                 assert_invariants(&buf, mode, max_chars);
 
-                for op in &ops {
+                // Typing is one edit per grapheme, and several edits can end at the text they
+                // started from, so each one is checked on its own.
+                let edits = ops.iter().flat_map(|op| match op {
+                    Op::TypeText(typed) => typed
+                        .graphemes(true)
+                        .map(|grapheme| Op::TypeText(grapheme.to_owned()))
+                        .collect(),
+                    op => vec![op.clone()],
+                });
+                for op in edits {
                     let before_text = buf.text().to_owned();
                     let before_version = buf.version();
-                    apply_op(&mut buf, op);
+                    apply_op(&mut buf, &op);
                     assert_invariants(&buf, mode, max_chars);
                     // Version counter changes iff text bytes changed.
                     assert_eq!(

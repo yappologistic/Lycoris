@@ -80,18 +80,23 @@ pub(crate) fn offer_on_return(
         let Some(stash) = read.await else {
             return;
         };
-        cx.update(|cx| {
-            let repo = model.read(cx).id;
-            let id = notices::post(
-                NewNotice::info(format!("Your changes on {branch} are in a stash"))
-                    .action(NoticeAction::Custom(RESTORE_STASH.into()))
-                    .scope(repo),
-                cx,
-            );
-            cx.default_global::<Offers>().0.insert(id, (model, stash));
-        });
+        cx.update(|cx| offer(&model, &branch, stash, cx));
     })
     .detach();
+}
+
+/// Offers `stash`, the changes made on `branch`, back with [`RESTORE_STASH`].
+pub(crate) fn offer(model: &Entity<RepositoryModel>, branch: &str, stash: Oid, cx: &mut App) {
+    let repo = model.read(cx).id;
+    let id = notices::post(
+        NewNotice::info(format!("Your changes on {branch} are in a stash"))
+            .action(NoticeAction::Custom(RESTORE_STASH.into()))
+            .scope(repo),
+        cx,
+    );
+    cx.default_global::<Offers>()
+        .0
+        .insert(id, (model.clone(), stash));
 }
 
 /// Pops the stash `notice` offers and dismisses it.

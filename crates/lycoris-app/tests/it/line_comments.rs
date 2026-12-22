@@ -90,7 +90,7 @@ fn review_flow(comment: &Value) -> Vec<String> {
 }
 
 /// The `variables` of every GraphQL request named `operation`, in order.
-fn sent(transport: &ReplayTransport, operation: &str) -> Vec<Value> {
+pub(crate) fn sent(transport: &ReplayTransport, operation: &str) -> Vec<Value> {
     transport
         .requests()
         .iter()
@@ -205,6 +205,7 @@ fn draft(
             line,
             start_line,
             right,
+            commits: None,
         },
     });
     cx.update(|_, cx| {
@@ -277,6 +278,36 @@ fn keys_alone_add_a_review_comment_on_one_line(cx: &mut TestAppContext) {
         None,
         "sent, so no draft"
     );
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// GitHub's file list is one commit older than the head the review knows: a line of it is not
+/// sent as a line of the newer commit, where the same number may be another line.
+#[gpui::test]
+fn a_file_list_older_than_the_head_is_not_commented_on_at_the_head(cx: &mut TestAppContext) {
+    const BODY: &str = "Cap the shift at six?";
+    let older = "0".repeat(40);
+    let mut flow: Vec<String> = github_files_tab()
+        .into_iter()
+        .map(|exchange| exchange.replace(&format!("ref={HEAD}"), &format!("ref={older}")))
+        .collect();
+    flow.push(pending_read(None));
+    // The refused send reads the review again.
+    flow.push(pending_read(None));
+    let (app, transport, cx) = signed_in(widgets(), flow, cx);
+    let tab = diff_of("src/backoff.rs", &app, cx);
+    cx.simulate_keystrokes("down shift-c");
+    redraw(cx);
+    cx.simulate_input(BODY);
+    cx.simulate_keystrokes("ctrl-enter");
+    redraw(cx);
+    assert_eq!(
+        sent(&transport, "AddPullRequestReview"),
+        Vec::<Value>::new(),
+        "not sent to a commit the lines were not read at"
+    );
+    assert_eq!(composer_text(&tab, cx).as_deref(), Some(BODY));
+    assert!(drawn("line-comment-error", cx), "and says so");
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 

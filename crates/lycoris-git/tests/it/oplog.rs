@@ -23,8 +23,8 @@ use crate::support::open;
 pub(crate) struct State {
     head: String,
     refs: String,
-    index: String,
-    files: BTreeMap<String, (bool, Vec<u8>)>,
+    pub(crate) index: String,
+    pub(crate) files: BTreeMap<String, (bool, Vec<u8>)>,
     stashes: String,
     branch_config: String,
 }
