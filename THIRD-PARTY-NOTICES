@@ -194,12 +194,12 @@ atspi-proxies 0.13.0
   Repository: https://github.com/odilia-app/atspi
   Texts: [16]
 
-aws-lc-rs 1.19.0
+aws-lc-rs 1.20.0
   License: ISC AND (Apache-2.0 OR ISC) (used under Apache-2.0 AND ISC)
   Repository: https://github.com/aws/aws-lc-rs
   Texts: [17]
 
-aws-lc-sys 0.47.0
+aws-lc-sys 0.48.0
   License: ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) (used under Apache-2.0 AND BSD-3-Clause AND ISC AND MIT)
   Repository: https://github.com/aws/aws-lc-rs
   Texts: [18]
