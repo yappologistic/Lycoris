@@ -1180,7 +1180,7 @@ httparse 1.10.1
   Repository: https://github.com/seanmonstar/httparse
   Texts: [108]
 
-hyper 1.13.0
+hyper 1.13.1
   License: MIT (used under MIT)
   Repository: https://github.com/hyperium/hyper
   Texts: [109]
@@ -1190,7 +1190,7 @@ hyper-rustls 0.27.10
   Repository: https://github.com/rustls/hyper-rustls
   Texts: [110]
 
-hyper-util 0.1.21
+hyper-util 0.1.22
   License: MIT (used under MIT)
   Repository: https://github.com/hyperium/hyper-util
   Texts: [111]
@@ -1459,7 +1459,7 @@ miniz_oxide 0.9.1
   Repository: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
   Texts: [132] [132]
 
-mio 1.2.5
+mio 1.2.6
   License: MIT (used under MIT)
   Repository: https://github.com/tokio-rs/mio
   Texts: [133]
@@ -2173,7 +2173,7 @@ smol_str 0.3.7
   Repository: https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str
   Texts: [1]
 
-socket2 0.6.5
+socket2 0.6.7
   License: MIT OR Apache-2.0 (used under MIT)
   Repository: https://github.com/rust-lang/socket2
   Texts: [19]
@@ -2343,7 +2343,7 @@ tinyvec 1.13.3
   Repository: https://github.com/Lokathor/tinyvec
   Texts: [1]
 
-tokio 1.54.1
+tokio 1.54.2
   License: MIT (used under MIT)
   Repository: https://github.com/tokio-rs/tokio
   Texts: [210]
