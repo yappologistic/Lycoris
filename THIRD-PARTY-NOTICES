@@ -23,21 +23,21 @@ accesskit 0.25.2
   The crate ships no license file; the standard MIT text applies.
   Texts: [1]
 
-accesskit_atspi_common 0.21.1
+accesskit_atspi_common 0.21.2
   License: MIT OR Apache-2.0 (used under MIT)
   Repository: https://github.com/AccessKit/accesskit
   Authors: The AccessKit contributors
   The crate ships no license file; the standard MIT text applies.
   Texts: [1]
 
-accesskit_consumer 0.39.2
+accesskit_consumer 0.39.3
   License: MIT OR Apache-2.0 (used under MIT)
   Repository: https://github.com/AccessKit/accesskit
   Authors: The AccessKit contributors
   The crate ships no license file; the standard MIT text applies.
   Texts: [1]
 
-accesskit_unix 0.24.1
+accesskit_unix 0.24.2
   License: MIT OR Apache-2.0 (used under MIT)
   Repository: https://github.com/AccessKit/accesskit
   Authors: The AccessKit contributors
@@ -284,7 +284,7 @@ calloop 0.14.5
   Repository: https://github.com/Smithay/calloop
   Texts: [30]
 
-calloop-wayland-source 0.4.1
+calloop-wayland-source 0.4.2
   License: MIT (used under MIT)
   Repository: https://github.com/smithay/calloop-wayland-source
   Texts: [31]
@@ -304,7 +304,7 @@ cfg-if 1.0.5
   Repository: https://github.com/rust-lang/cfg-if
   Texts: [19]
 
-chrono 0.4.45
+chrono 0.4.46
   License: MIT OR Apache-2.0 (used under MIT)
   Repository: https://github.com/chronotope/chrono
   Texts: [34]
