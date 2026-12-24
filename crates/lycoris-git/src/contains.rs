@@ -13,7 +13,7 @@
 use bstr::{BString, ByteSlice as _};
 
 use crate::graph::HybridGraph;
-use crate::ref_scan::RefTargets;
+use crate::ref_scan::{RefTargets, present};
 use crate::{GitError, Interrupt, Oid, Repository};
 
 /// The most names of each kind a [`Containment`] lists.
@@ -44,7 +44,7 @@ impl Repository {
     /// The branches, remote-tracking branches and tags that contain commit `oid`, the first
     /// [`CONTAINED_LIMIT`] of each. Hidden ref namespaces are left out.
     pub fn contains(&self, oid: Oid, interrupt: &Interrupt) -> Result<Containment, GitError> {
-        if let Some(containment) = self.contains_in_graph(oid, interrupt)? {
+        if let Some(containment) = self.list_refs(|| self.contains_in_graph(oid, interrupt))? {
             return Ok(containment);
         }
         let mut containment = Containment::default();
@@ -100,7 +100,7 @@ impl Repository {
         let mut remotes: Vec<(BString, Oid)> = Vec::new();
         let mut tags: Vec<(BString, Oid)> = Vec::new();
 
-        for reference in iter {
+        for reference in iter.filter_map(|listed| present(&repo, listed)) {
             let mut reference = match reference {
                 Ok(reference) => reference,
                 Err(error) if crate::UnreadableRef::undecodable(&error).is_some() => continue,
