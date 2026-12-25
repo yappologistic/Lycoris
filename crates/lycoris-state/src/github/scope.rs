@@ -1149,11 +1149,14 @@ impl<S: GitHubScope> ScopeSync<S> {
         let now = cx.background_executor().now();
         let age = self.checked_at.map(|at| now.saturating_duration_since(at));
         let fresh = age.is_some_and(|age| age < self.scope.fresh_for());
-        let waiting = match &self.problem {
-            Some(ScopeProblem::RateLimited { until }) => *until > Utc::now(),
-            Some(ScopeProblem::NoAccess | ScopeProblem::SsoRequired { .. }) => true,
-            _ => false,
+        let limited_for = match &self.problem {
+            Some(ScopeProblem::RateLimited { until }) => (*until - Utc::now()).to_std().ok(),
+            _ => None,
         };
+        let refused = matches!(
+            &self.problem,
+            Some(ScopeProblem::NoAccess | ScopeProblem::SsoRequired { .. })
+        );
         if fresh {
             // A poll already due later stays where it is: focus must not push it back. One
             // that hiding dropped comes back when it was due, not a whole interval from now,
@@ -1161,7 +1164,12 @@ impl<S: GitHubScope> ScopeSync<S> {
             if self.timer.is_none() {
                 self.schedule_poll_after(age.unwrap_or_default(), cx);
             }
-        } else if !waiting {
+        } else if let Some(wait) = limited_for {
+            // Hiding dropped the retry planned for the reset.
+            if self.timer.is_none() {
+                self.schedule_in(wait, cx);
+            }
+        } else if !refused {
             self.revalidate(Asked::Background, cx);
         }
     }
