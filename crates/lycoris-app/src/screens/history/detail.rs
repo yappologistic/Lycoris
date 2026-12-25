@@ -481,7 +481,7 @@ impl DetailPane {
             || {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(motion::LOADING_DELAY).await;
-                    let _ = this.update(cx, |this, cx| this.show_incoming(cx));
+                    let _ = this.update(cx, Self::show_incoming);
                 })
             },
             |passed| passed.patience,
