@@ -75,8 +75,6 @@ pub struct ConflictPanel {
     /// Asks git whether the files changed since the operation stopped
     /// (`Repository::resolution_work`), to decide `resolved_all`.
     work: Option<Task<()>>,
-    /// Waits for the latest resolution, to show markers it found.
-    resolving: Option<Task<()>>,
     /// A staging key was pressed on the selected file: the guidance says to resolve it
     /// first, until another file is selected.
     staging_refused: bool,
@@ -115,7 +113,6 @@ impl ConflictPanel {
             selected: 0,
             read: None,
             work: None,
-            resolving: None,
             staging_refused: false,
             scroll: ScrollHandle::new(),
             menu: None,
@@ -173,12 +170,11 @@ impl ConflictPanel {
         if resolution == Resolution::MarkResolved && file.markers == Some(true) {
             return;
         }
-        self.run_resolution(&model, file, resolution, cx);
+        Self::run_resolution(&model, file, resolution, cx);
     }
 
     /// Runs the resolution job for `file` (see [`Self::resolve`]).
     fn run_resolution(
-        &mut self,
         model: &Entity<RepositoryModel>,
         file: ConflictedFile,
         resolution: Resolution,
@@ -205,7 +201,9 @@ impl ConflictPanel {
         // Failures are posted by the queue.
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         let repo = model.read(cx).id;
-        self.resolving = Some(cx.spawn(async move |panel, cx| {
+        // Detached: the next file is often resolved before this one is done, and each says how
+        // it ended.
+        cx.spawn(async move |panel, cx| {
             let Ok(outcome) = task.await else {
                 return;
             };
@@ -236,7 +234,8 @@ impl ConflictPanel {
                 });
                 cx.notify();
             });
-        }));
+        })
+        .detach();
     }
 
     /// Resolves the selected file as `resolution` says when the panel offers that resolution
@@ -355,6 +354,13 @@ impl ConflictPanel {
         cx.notify();
     }
 
+    /// Closes the resolutions menu as Esc does (its subscriber gives the focus back).
+    fn close_menu(&self, cx: &mut Context<'_, Self>) {
+        if let Some((_, menu)) = &self.menu {
+            menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+        }
+    }
+
     /// Answers a staging or discarding key pressed on the selected file (in this panel or in
     /// its diff): an unmerged file is resolved as a whole, so the guidance says how, until
     /// another file is selected.
@@ -396,7 +402,7 @@ impl ConflictPanel {
         .destructive(OpKind::Resolve, scope);
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         let repo = model.read(cx).id;
-        self.resolving = Some(cx.spawn(async move |_, cx| {
+        cx.spawn(async move |_, cx| {
             // Failures to run git at all are posted by the queue.
             let Ok(outcome) = task.await else {
                 return;
@@ -423,7 +429,8 @@ impl ConflictPanel {
                 }
             };
             cx.update(|cx| notices::post(notice.scope(repo), cx));
-        }));
+        })
+        .detach();
     }
 
     /// Opens the selected file in the editor (failures are posted as notices).
@@ -498,6 +505,7 @@ impl ConflictPanel {
             .and_then(|model| model.read(cx).repository().cloned());
         let (Some(snapshot), Some(repository)) = (snapshot, repository) else {
             self.files.clear();
+            self.close_menu(cx);
             self.operation = None;
             self.resolved_all = false;
             self.read = None;
@@ -533,6 +541,10 @@ impl ConflictPanel {
         // The refusal was about the file that was selected; once it is resolved it no
         // longer applies.
         self.staging_refused &= kept.is_some();
+        // An open menu was about that file too: its entries must not reach the next one.
+        if kept.is_none() {
+            self.close_menu(cx);
+        }
         self.selected = kept
             .unwrap_or(self.selected)
             .min(self.files.len().saturating_sub(1));

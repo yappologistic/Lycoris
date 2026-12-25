@@ -308,6 +308,56 @@ fn shift_f10_on_the_conflicts_panel_offers_its_resolutions(cx: &mut TestAppConte
     assert_eq!(xy(app.repo(), "a.txt"), "M.", "marked resolved as edited");
 }
 
+/// The menu was opened for one file. When that file is resolved elsewhere meanwhile, the
+/// selection moves on to the next one, which the menu must not resolve in its place.
+#[gpui::test]
+fn the_resolutions_menu_never_resolves_another_file(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&many_conflicts(2), cx);
+    refresh(cx);
+    let before = app.repo().read("f01.txt");
+    keys(cx, "shift-f10");
+    assert!(!panel_has_focus(&app, cx), "the menu has the focus");
+
+    app.repo().git(&["add", "f00.txt"]);
+    refresh(cx);
+    assert!(
+        panel_has_focus(&app, cx),
+        "its file is gone: so is the menu"
+    );
+    keys(cx, "enter");
+    assert_eq!(xy(app.repo(), "f01.txt"), "UU");
+    assert_eq!(app.repo().read("f01.txt"), before);
+}
+
+/// Two files marked resolved one right after the other: the first still has markers, which is
+/// said although the second is on its way already.
+#[gpui::test]
+fn a_refused_resolution_is_said_when_the_next_file_follows_at_once(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&many_conflicts(2), cx);
+    let conflicted = app.repo().read("f00.txt");
+    app.repo().write("f00.txt", "merged\n");
+    app.repo().write("f01.txt", "merged\n");
+    refresh(cx);
+    let panel = conflict_panel(cx);
+    cx.run_until_parked();
+    // Undone in the editor since the panel looked.
+    app.repo().write("f00.txt", &conflicted);
+    panel.update(cx, |panel, cx| {
+        panel.resolve(Resolution::MarkResolved, cx);
+        panel.select(1, cx);
+        panel.resolve(Resolution::MarkResolved, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(xy(app.repo(), "f00.txt"), "UU");
+    assert_eq!(xy(app.repo(), "f01.txt"), "M.");
+    let said: Vec<String> = all_notices(cx)
+        .iter()
+        .map(|notice| notice.title.to_string())
+        .collect();
+    let refusal = "f00.txt still has conflict markers; edit them out first";
+    assert!(said.contains(&refusal.to_owned()), "{said:?}");
+}
+
 /// A stash applied with conflicts on `files` files, `f00.txt` and on.
 fn many_conflicts(files: usize) -> String {
     let mut script = String::new();
