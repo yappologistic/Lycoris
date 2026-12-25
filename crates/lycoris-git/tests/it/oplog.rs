@@ -1036,6 +1036,26 @@ fn records_from_a_newer_build_or_damaged_bytes_fail_with_typed_errors() {
     ));
 }
 
+/// The version a record is written as: 3 with a file left out by a sparse checkout, 2 when it
+/// names the operation it was made in, 1 otherwise.
+pub(crate) fn oldest_version(record: &OpRecord) -> u8 {
+    let left_out = record.snapshots.iter().any(|snapshot| {
+        let Snapshot::Path(path) = snapshot else {
+            return false;
+        };
+        let states = [Some(&path.before), path.after.as_ref()];
+        states
+            .into_iter()
+            .flatten()
+            .any(|state| state.worktree == WorktreeState::LeftOut)
+    });
+    match (left_out, &record.made_in) {
+        (true, _) => 3,
+        (false, Some(_)) => 2,
+        (false, None) => 1,
+    }
+}
+
 /// A build that predates a version refuses the record, so an old version is kept where it will do.
 #[test]
 fn a_record_has_the_oldest_version_that_will_do() {

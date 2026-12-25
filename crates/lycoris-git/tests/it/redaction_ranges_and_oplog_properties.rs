@@ -29,6 +29,7 @@ use lycoris_git::{
 use lycoris_testkit::TestRepo;
 use proptest::prelude::*;
 
+use crate::oplog::oldest_version;
 use crate::support::{env, open};
 
 // ---------------------------------------------------------------------------------------
@@ -592,7 +593,7 @@ fn oplog_chain_encoding_round_trips_and_rejects_corrupt_bytes() {
             // Single-record encode (v1 when made_in is None, v2 when Some) decodes via decode_chain.
             for record in &chain {
                 let bytes = record.encode();
-                let expected_version = if record.made_in.is_some() { 2 } else { 1 };
+                let expected_version = oldest_version(record);
                 prop_assert_eq!(bytes[4], expected_version);
                 prop_assert_eq!(OpRecord::decode(&bytes).unwrap(), record.clone());
                 prop_assert_eq!(
