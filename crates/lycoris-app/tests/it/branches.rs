@@ -177,6 +177,102 @@ fn rename_renames_the_branch_here_and_on_the_remote(cx: &mut TestAppContext) {
     );
 }
 
+/// A clone on `topic`, a branch its origin has too, and that origin.
+fn clone_on_topic() -> (TestRepo, TestRepo) {
+    let origin = TestRepo::new_bare();
+    let seed = TestRepo::clone_of(&origin);
+    seed.run("write a.txt one\ncommit first\ngit push -q origin HEAD");
+    seed.run("branch topic\nswitch topic\ngit push -q -u origin topic");
+    let repo = TestRepo::clone_of(&origin);
+    repo.run("switch topic");
+    (repo, origin)
+}
+
+/// Presses Enter and, before git has done anything, Escape.
+fn confirm_then_cancel(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        for key in ["enter", "escape"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    cx.run_until_parked();
+}
+
+/// Cancelled before the remote was asked, a rename leaves it alone, and says so.
+#[gpui::test]
+fn cancelling_a_rename_leaves_the_remote_alone_and_says_so(cx: &mut TestAppContext) {
+    let (repo, origin) = clone_on_topic();
+    let (app, cx) = TestApp::with(repo, cx);
+    keys(cx, "ctrl-shift-r");
+    let rename = dialog::<RenameBranchDialog>(&app, cx).expect("the rename dialog opens");
+    let field = rename.read_with(cx, |dialog, _| dialog.name_field().clone());
+    set_text(&field, "renamed", cx);
+    drop(rename);
+    confirm_then_cancel(cx);
+
+    assert!(dialog::<RenameBranchDialog>(&app, cx).is_none());
+    assert_eq!(current_branch(app.repo()), "renamed");
+    let refs = remote_refs(&origin);
+    assert!(refs.contains("refs/heads/topic"), "{refs}");
+    assert!(!refs.contains("refs/heads/renamed"), "{refs}");
+    let said = crate::operations::all_notices(cx);
+    assert!(
+        said.iter()
+            .any(|notice| notice.title.starts_with("topic is still on origin. Only ")),
+        "a notice says what is left: {said:?}"
+    );
+}
+
+/// The same for a delete.
+#[gpui::test]
+fn cancelling_a_delete_leaves_the_remote_alone_and_says_so(cx: &mut TestAppContext) {
+    let (repo, origin) = clone_on_topic();
+    repo.run("switch main");
+    let (app, cx) = TestApp::with(repo, cx);
+    open(cx, |model, window, cx| {
+        DeleteBranchDialog::new(model, "topic".to_owned(), window, cx)
+    });
+    // "Also delete origin/topic".
+    let also = cx
+        .debug_bounds("delete-on-remote")
+        .expect("the box is drawn");
+    let checkbox = gpui::point(also.left() + gpui::px(8.), also.center().y);
+    cx.simulate_click(checkbox, gpui::Modifiers::none());
+    let delete = dialog::<DeleteBranchDialog>(&app, cx).expect("the delete dialog opens");
+    delete.update_in(cx, DeleteBranchDialog::delete);
+    drop(delete);
+    app.shell.update_in(cx, Shell::close_dialog);
+    cx.run_until_parked();
+
+    assert!(dialog::<DeleteBranchDialog>(&app, cx).is_none());
+    assert_eq!(local_branches(app.repo()), ["main"]);
+    let refs = remote_refs(&origin);
+    assert!(refs.contains("refs/heads/topic"), "{refs}");
+    let said = crate::operations::all_notices(cx);
+    assert!(
+        said.iter()
+            .any(|notice| notice.title.starts_with("topic is still on origin. Only ")),
+        "a notice says what is left: {said:?}"
+    );
+}
+
+/// A branch git refused after the dialog was closed is not missed silently.
+#[gpui::test]
+fn a_branch_refused_after_the_dialog_closed_is_said(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(TWO_BRANCHES, cx);
+    open(cx, |model, window, cx| {
+        CreateBranchDialog::new(model, None, "main".into(), "feature", window, cx)
+    });
+    confirm_then_cancel(cx);
+    assert!(dialog::<CreateBranchDialog>(&app, cx).is_none());
+
+    let toast = last_toast(cx).expect("a notice says why");
+    assert_eq!(
+        toast.title.as_ref(),
+        "Couldn't create the branch feature: A branch named \u{201c}feature\u{201d} already exists."
+    );
+}
+
 #[gpui::test]
 fn deleting_a_branch_can_be_undone(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(TWO_BRANCHES, cx);
@@ -337,6 +433,35 @@ fn diverged_with_changes(edit: &str) -> String {
         "write a.txt base\nwrite b.txt base\ncommit first\nbranch feature\nswitch feature\n\
          write a.txt feature\ncommit feature work\nswitch main\nwrite {edit} edited"
     )
+}
+
+/// git switches nothing during a merge. The toast says so instead of only that it failed, and
+/// shows the whole sentence: one line cut it off.
+#[gpui::test]
+fn a_refused_switch_says_why_in_the_toast(cx: &mut TestAppContext) {
+    let script = "write a.txt base\ncommit first\nswitch -c feature\nwrite b.txt b\ncommit more\n\
+                  switch main\nwrite c.txt c\ncommit moved\nmerge -q --no-ff --no-commit feature";
+    let (app, cx) = TestApp::with_repo(script, cx);
+    set_on_switch(SwitchWithChanges::Bring, cx);
+    switch_to_feature(cx);
+
+    assert_eq!(current_branch(app.repo()), "main");
+    let titles: Vec<String> = crate::operations::toasts(cx)
+        .iter()
+        .map(|toast| toast.title.to_string())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "A merge, rebase, cherry-pick or revert is in progress. Finish or abort it, then \
+             switch branches."
+        ]
+    );
+    let toast = cx.debug_bounds("toast").expect("the toast is drawn");
+    assert!(
+        toast.size.height > lycoris_theme::metrics::TOAST_HEIGHT,
+        "it goes on in a second line: {toast:?}"
+    );
 }
 
 fn switch_to_feature(cx: &mut VisualTestContext) {
@@ -598,6 +723,76 @@ fn the_switcher_asks_in_place_and_enter_brings_the_changes(cx: &mut TestAppConte
         cx.debug_bounds("branch-switcher").is_none(),
         "the popover closed"
     );
+}
+
+/// What is asked for right after a new branch lands on it, not on the one that is left.
+#[gpui::test]
+fn work_asked_for_behind_a_new_branch_lands_on_that_branch(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    cx.simulate_input("topic");
+    cx.run_until_parked();
+    let model = active_model(cx).unwrap();
+    let on = cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        let next = lycoris_state::Job::local("Asking where it runs", |job| job.repository().head());
+        model.update(cx, |model, cx| model.enqueue(next, cx))
+    });
+    cx.run_until_parked();
+    let head = cx.foreground_executor().block_test(on).unwrap().value;
+    let name = head.branch_name().map(ToString::to_string);
+    assert_eq!(name.as_deref(), Some("topic"));
+}
+
+/// Closing the switcher while git still makes the branch (it waits for a fetch, say) left the
+/// new branch unused: the next commit landed on the old one.
+#[gpui::test]
+fn closing_the_switcher_while_a_branch_is_made_still_switches_to_it(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    cx.simulate_input("topic");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        for key in ["enter", "escape"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("branch-switcher").is_none());
+    assert_eq!(
+        app.repo().git(&["branch", "--show-current"]).trim(),
+        "topic"
+    );
+}
+
+/// A failing post-checkout hook does not undo git's switch: the branch stays, the switcher
+/// closes, and a notice repeats what the hook said.
+#[gpui::test]
+fn a_new_branch_stays_when_the_hook_after_the_switch_fails(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write a.txt one\ncommit first\n\
+         write .git/hooks/post-checkout #!/bin/sh\\necho HOOK-SAYS-NO >&2\\nexit 2\\n\n\
+         chmod +x .git/hooks/post-checkout",
+        cx,
+    );
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    cx.simulate_input("topic");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(current_branch(app.repo()), "topic");
+    let said: Vec<String> = crate::operations::all_notices(cx)
+        .into_iter()
+        .map(|notice| notice.title.to_string())
+        .collect();
+    assert_eq!(
+        said,
+        ["Switched to topic, but git reported a problem: HOOK-SAYS-NO"]
+    );
+    assert!(cx.debug_bounds("branch-switcher").is_none());
 }
 
 #[gpui::test]

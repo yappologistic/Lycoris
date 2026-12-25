@@ -202,6 +202,8 @@ impl Repository {
         let mut more = 0;
         let mut unreadable = false;
         self.git()
+            // Where git would use a commit-graph, `HybridGraph` found it unusable.
+            .config("core.commitGraph", "false")
             .args(["rev-list", "--topo-order", "--end-of-options"])
             .arg(format!("{without}..{tip}"))
             .background_read()

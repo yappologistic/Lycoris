@@ -28,7 +28,7 @@ use super::list::CommitList;
 use crate::AppState;
 use crate::commands::{Availability, Category, Command, CommandRegistry};
 use crate::notices;
-use crate::operations::{Rerun, report_integration, rewrite};
+use crate::operations::{Rerun, report_integration, rewrite, still_checked_out};
 
 /// Registers the palette commands of the rewrites on a selection. Called from the History
 /// screen's `init`.
@@ -239,11 +239,20 @@ pub(crate) fn cherry_pick(
     run(model, job, label, Some(rerun), window, cx);
 }
 
-/// Resets the current branch to `oid` and posts a toast with Undo.
-pub(crate) fn reset(model: &Entity<RepositoryModel>, oid: Oid, mode: ResetMode, cx: &mut App) {
+/// Resets `branch` (`None`: a detached HEAD) to `oid` and posts a toast with Undo. Refused when
+/// something else, such as a terminal, checked out another branch since the user chose.
+pub(crate) fn reset(
+    model: &Entity<RepositoryModel>,
+    branch: Option<SharedString>,
+    oid: Oid,
+    mode: ResetMode,
+    cx: &mut App,
+) {
     let repo = model.read(cx).id;
     let job = Job::local("Resetting branch", move |job| {
-        job.repository().reset(oid, mode)
+        let repository = job.repository();
+        still_checked_out(repository, branch.as_deref(), "reset")?;
+        repository.reset(oid, mode)
     })
     .destructive(OpKind::Reset, CaptureScope::reset(oid, mode));
     let task = model.update(cx, |model, cx| model.enqueue(job, cx));

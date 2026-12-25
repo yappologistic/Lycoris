@@ -325,3 +325,31 @@ fn an_empty_history_says_so_and_offers_nothing_to_restore(cx: &mut TestAppContex
     assert_eq!(state(app.repo()), before);
     assert!(last_toast(cx).is_none());
 }
+
+/// The list follows the selection from the keyboard: an operation below the fold is seen
+/// before Enter restores the repository to before it.
+#[gpui::test]
+fn the_list_scrolls_to_the_selected_operation(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt zero\ncommit c0", cx);
+    for step in 0..16 {
+        create_branch(Box::leak(format!("topic-{step}").into_boxed_str()), cx);
+    }
+    let panel = open(&app, cx);
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("undo-history-list")
+            .expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("undo-history-row-15", cx));
+    for _ in 0..15 {
+        cx.simulate_keystrokes("down");
+    }
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.selected_index()),
+        Some(15)
+    );
+    assert!(in_view("undo-history-row-15", cx));
+}

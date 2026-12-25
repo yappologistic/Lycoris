@@ -343,14 +343,24 @@ impl FileViewer {
             self.apply_line(cx);
             return;
         }
-        self.content = FileContent::Reading;
-        self.size = None;
-        self.bidi = false;
-        self.rendered = None;
+        // The open file at another commit (a new commit was made, another branch chosen): what
+        // is shown stays until the new version is in, and the reader stays where they were.
+        let again = self.has_text()
+            && self.target.as_ref().is_some_and(|shown| {
+                shown.path == target.path
+                    && shown.repository.work_dir() == target.repository.work_dir()
+            });
+        if !again {
+            self.content = FileContent::Reading;
+            self.size = None;
+            self.bidi = false;
+            self.rendered = None;
+            self.preview = true;
+            self.preview_scroll.set_offset(gpui::Point::default());
+        }
         self.render = None;
         self.proxy = None;
         self.proxy_unanswered = false;
-        self.preview = true;
         self.pending_line = line;
         let kind = MediaKind::of(target.path.as_bytes());
         let repository = Arc::clone(&target.repository);
@@ -368,16 +378,18 @@ impl FileViewer {
         });
         self.read = Some(cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
-            this.update_in(cx, |this, window, cx| this.loaded(read, window, cx))
+            this.update_in(cx, |this, window, cx| this.loaded(read, again, window, cx))
                 .ok();
         }));
         cx.notify();
     }
 
-    /// Takes what the background read found.
+    /// Takes what the background read found; `again` when it is another version of the file
+    /// already shown.
     fn loaded(
         &mut self,
         read: Result<(u64, Read), GitError>,
+        again: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -420,7 +432,11 @@ impl FileViewer {
                 let ligatures = super::code_ligatures(cx);
                 self.code.update(cx, |code, cx| {
                     code.set_ligatures(ligatures, cx);
-                    code.set_source(Path::new(&name), Arc::clone(&text), cx);
+                    if again {
+                        code.update_source(Path::new(&name), Arc::clone(&text), cx);
+                    } else {
+                        code.set_source(Path::new(&name), Arc::clone(&text), cx);
+                    }
                 });
                 if kind == MediaKind::Svg {
                     self.show_picture(&target, cx);
@@ -1018,10 +1034,14 @@ impl FileViewer {
     /// column keeps its place, so nothing moves when the text lands).
     fn preview_body(&self) -> AnyElement {
         let rendered = self.rendered.clone().map(|rendered| {
-            div().w_full().max_w(metrics::CONVERSATION_WIDTH).child(
-                MarkdownView::new("code-markdown", rendered)
-                    .scroll_anchors(self.preview_scroll.clone()),
-            )
+            div()
+                .debug_selector(|| "code-markdown-text".into())
+                .w_full()
+                .max_w(metrics::CONVERSATION_WIDTH)
+                .child(
+                    MarkdownView::new("code-markdown", rendered)
+                        .scroll_anchors(self.preview_scroll.clone()),
+                )
         });
         div()
             .relative()

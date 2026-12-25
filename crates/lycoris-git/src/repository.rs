@@ -122,7 +122,8 @@ impl Repository {
     ///
     /// Refuses, as git does, a repository whose files belong to another user unless it is
     /// listed in `safe.directory` ([`OpenError::DubiousOwnership`]), and refuses bare
-    /// repositories ([`OpenError::Bare`]). A path that is not a folder (a file, even one inside
+    /// repositories ([`OpenError::Bare`]) and those with SHA-256 object names
+    /// ([`OpenError::Sha256`]). A path that is not a folder (a file, even one inside
     /// a work tree) is [`OpenError::NotARepository`].
     #[tracing::instrument(skip_all, fields(path = %path.display()))]
     pub fn discover_with(path: &Path, options: RepositoryOptions) -> Result<Repository, OpenError> {
@@ -343,11 +344,26 @@ fn open_error(path: &Path, source: gix::Error) -> OpenError {
         Some(Upwards::NoTrustedGitRepository { candidate, .. }) => OpenError::DubiousOwnership {
             path: candidate.clone(),
         },
+        _ if names_an_object_format(&source) => OpenError::Sha256 {
+            path: path.to_owned(),
+        },
         _ => OpenError::Gix {
             path: path.to_owned(),
             source,
         },
     }
+}
+
+/// Whether opening failed on `extensions.objectFormat`: SHA-256, the one format git has besides
+/// the SHA-1 this build reads.
+fn names_an_object_format(error: &gix::Error) -> bool {
+    error.metadata().any(|values| {
+        matches!(
+            values.get("key"),
+            Some(gix::error::MetadataValue::String(key))
+                if key.eq_ignore_ascii_case("extensions.objectFormat")
+        )
+    })
 }
 
 /// Whether git reads `value` as a boolean (`git_parse_maybe_bool`): the words, empty, or an

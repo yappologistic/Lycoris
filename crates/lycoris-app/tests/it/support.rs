@@ -293,6 +293,27 @@ pub(crate) fn active_model(cx: &mut VisualTestContext) -> Option<Entity<Reposito
     app_state(cx, |state, cx| state.workspace.read(cx).active(cx).cloned())
 }
 
+/// Every write to GitHub so far with how often `path` was read after it, before the next write.
+///
+/// Each confirmed write starts a read of what it changed and drops one still running, which may
+/// predate it. So of two writes confirmed close together the first can go without a read of its
+/// own, depending on the order the tasks run in; the last one never does. The app sends writes a
+/// second apart; the replayed answers come at once.
+pub(crate) fn reads_after_writes(transport: &ReplayTransport, path: &str) -> Vec<(String, usize)> {
+    let mut writes: Vec<(String, usize)> = Vec::new();
+    for request in transport.requests() {
+        let (method, asked) = (request.method().as_str(), request.url().path());
+        if method != "GET" && asked != "/graphql" {
+            writes.push((format!("{method} {asked}"), 0));
+        } else if asked == path
+            && let Some((_, reads)) = writes.last_mut()
+        {
+            *reads += 1;
+        }
+    }
+    writes
+}
+
 /// Double-clicks at `position`, with the app idle again before the second click.
 pub(crate) fn double_click_at(position: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
     let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::none());

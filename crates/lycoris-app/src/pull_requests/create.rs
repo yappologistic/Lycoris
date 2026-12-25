@@ -17,6 +17,10 @@
 //!   GitHub's validation messages are shown as it words them.
 //! - **Success** closes the dialog, shows the pull request in the title bar at once and posts
 //!   "Created #N" with Open.
+//! - **Closing the dialog** before GitHub is asked for the pull request cancels it; a branch
+//!   being pushed is still pushed, which a notice says. Once GitHub is asked, closing stops
+//!   nothing: the pull request still gets its reviewers, labels and assignees, and a notice
+//!   says how it ended.
 //! - **Draft**: what the user typed in the title and body is kept per branch in the
 //!   [`DraftStore`](lycoris_state::DraftStore) and comes back when the dialog reopens for that
 //!   branch, also after a restart, in its first frame; prefilled text is not kept. Creating
@@ -48,7 +52,6 @@ use lycoris_github::{
 use lycoris_state::{
     Draft, DraftItem, DraftKey, DraftSlot, GitHubDraftKey, NewNotice, NoticeAction, RepositoryModel,
 };
-use lycoris_store::RepoId;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
     BranchName, Button, Dialog, DialogWidth, Placeholder, Select, StyledExt as _, Surface, Tabs,
@@ -64,7 +67,7 @@ use metadata::CreateMetadata;
 use super::context::{GitHubRepo, HeadBranch, remote_repo};
 use crate::markdown::{self, LinkContext, MarkdownView, Rendered};
 use crate::screens::branches::ops;
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler, is_open};
 use crate::sync::SyncController;
 use crate::{AppState, notices};
 
@@ -103,6 +106,9 @@ pub(crate) enum ChangesState {
     /// The comparison.
     Loaded(Entity<ChangesView>),
 }
+
+/// What [`FormError::AlreadyExists`] says.
+const ALREADY_EXISTS: &str = "This branch already has an open pull request.";
 
 /// Why the last attempt did not create the pull request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -778,48 +784,49 @@ impl CreatePullRequestDialog {
             return;
         }
         self.error = None;
-        let repo_id = self.model.read(cx).id;
         let window_handle = window.window_handle();
-        self.submitting = Some(cx.spawn(async move |this, cx| {
+        // Held until the work ends: once GitHub is asked, closing the dialog stops none of it
+        // (module docs).
+        let dialog = cx.entity();
+        self.submitting = Some(cx.spawn(async move |_, cx| {
+            let pushes = push.is_some();
             if let Some(push) = push {
                 match push.await {
                     Some(PushOutcome::Pushed { .. }) => {}
                     // A rejection was reported where pushes report it; a failed job by the
                     // task list.
                     Some(PushOutcome::Rejected { .. }) | None => {
-                        this.update(cx, |this, cx| {
-                            this.submitting = None;
-                            this.error = Some(FormError::Other(
-                                "The branch was not pushed, so no pull request was created."
-                                    .to_owned(),
-                            ));
-                            cx.notify();
-                        })
-                        .ok();
+                        let error = FormError::Other(
+                            "The branch was not pushed, so no pull request was created.".to_owned(),
+                        );
+                        if cx.update(|cx| is_open(dialog.entity_id(), cx)) {
+                            dialog.update(cx, |this, cx| this.failed(error, cx));
+                        }
                         return;
                     }
                 }
             }
             let below = below.await;
+            // The last moment to cancel: a pull request is public, and tells its reviewers.
+            if !cx.update(|cx| is_open(dialog.entity_id(), cx)) {
+                if pushes {
+                    dialog.update(cx, |this, cx| this.pushed_only(cx));
+                }
+                return;
+            }
             let created = client.create_pull(&base_repo, &new).await;
             let pull = match created {
                 Ok(pull) => {
-                    this.update(cx, |this, cx| {
+                    dialog.update(cx, |this, cx| {
                         if let Some(key) = &this.kept {
                             let store = AppState::global(cx).drafts.clone();
                             store.update(cx, |store, cx| store.clear(key, cx));
                         }
-                    })
-                    .ok();
+                    });
                     pull
                 }
                 Err(error) => {
-                    this.update(cx, |this, cx| {
-                        this.submitting = None;
-                        this.error = Some(form_error(error));
-                        cx.notify();
-                    })
-                    .ok();
+                    dialog.update(cx, |this, cx| this.failed(form_error(error), cx));
                     return;
                 }
             };
@@ -854,10 +861,45 @@ impl CreatePullRequestDialog {
                 refused.push(("its stack", error));
             }
             cx.update_window(window_handle, |_, window, cx| {
-                finish(pull, &refused, repo_id, window, cx);
+                close_if_shown(dialog.entity_id(), window, cx);
             })
             .ok();
+            cx.update(|cx| {
+                let model = dialog.read(cx).model.clone();
+                finish(pull, &refused, &model, cx);
+            });
         }));
+        cx.notify();
+    }
+
+    /// The dialog was closed while the branch was pushed: says what was done and what was not.
+    fn pushed_only(&self, cx: &mut App) {
+        let title = format!(
+            "{} was pushed; no pull request was created",
+            self.head.local
+        );
+        notices::post(NewNotice::info(title).scope(self.model.read(cx).id), cx);
+    }
+
+    /// No pull request was created: the dialog says why, or a notice when it was closed
+    /// meanwhile.
+    fn failed(&mut self, error: FormError, cx: &mut Context<'_, Self>) {
+        self.submitting = None;
+        if !is_open(cx.entity_id(), cx) {
+            let (why, url) = match &error {
+                FormError::AlreadyExists { url } => (ALREADY_EXISTS.to_owned(), url.clone()),
+                FormError::Refused(messages) => (messages.join(" "), None),
+                FormError::Other(message) => (message.clone(), None),
+            };
+            let head = &self.head.local;
+            let title = format!("Couldn't create the pull request from {head}: {why}");
+            let mut notice = NewNotice::error(title).scope(self.model.read(cx).id);
+            if let Some(url) = url {
+                notice = notice.action(NoticeAction::Open(url.into()));
+            }
+            notices::post(notice, cx);
+        }
+        self.error = Some(error);
         cx.notify();
     }
 
@@ -923,20 +965,21 @@ pub(crate) fn created_text(number: u64, refused: &[&str]) -> String {
     }
 }
 
-/// Closes the dialog, shows the new pull request in the title bar and says it was created.
+/// Shows the new pull request in the title bar, when its repository is still the one there,
+/// and says it was created.
 fn finish(
     pull: PullSummary,
     refused: &[(&'static str, ApiError)],
-    repo_id: RepoId,
-    window: &mut Window,
+    model: &Entity<RepositoryModel>,
     cx: &mut App,
 ) {
-    close_dialog(window, cx);
     let (number, url) = (pull.number, pull.url.clone());
-    AppState::global(cx)
-        .sync
-        .clone()
-        .update(cx, |sync, cx| sync.pull_created(pull, cx));
+    let state = AppState::global(cx);
+    if state.workspace.read(cx).active(cx) == Some(model) {
+        let sync = state.sync.clone();
+        sync.update(cx, |sync, cx| sync.pull_created(pull, cx));
+    }
+    let repo_id = model.read(cx).id;
     let what: Vec<&str> = refused.iter().map(|(what, _)| *what).collect();
     let notice = match refused.first() {
         None => NewNotice::success(created_text(number, &what)),
@@ -1157,9 +1200,7 @@ impl CreatePullRequestDialog {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(text(
-                        "This branch already has an open pull request.".to_owned(),
-                    ))
+                    .child(text(ALREADY_EXISTS.to_owned()))
                     .when_some(url, |row, url| {
                         row.child(
                             Button::new("pr-open-existing", "Open pull request")

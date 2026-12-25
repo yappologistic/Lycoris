@@ -12,7 +12,7 @@
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement as _, Subscription, Task,
-    Window, div,
+    WeakEntity, Window, div,
 };
 use lycoris_git::{
     ConfigScope, GitEnv, GitError, config_get_global, config_get_global_flag, config_set_global,
@@ -99,6 +99,9 @@ pub struct GitPageChanged;
 /// The Git page's state.
 pub struct GitPage {
     config: Option<GitConfig>,
+    /// The repository `config`'s own identity was read from: what is typed there is saved
+    /// there, also when another repository became active meanwhile.
+    repository: Option<WeakEntity<RepositoryModel>>,
     name: Entity<TextInput>,
     email: Entity<TextInput>,
     local_name: Entity<TextInput>,
@@ -206,6 +209,7 @@ impl GitPage {
         .collect();
         Self {
             config: None,
+            repository: None,
             name,
             email,
             local_name,
@@ -273,10 +277,21 @@ impl GitPage {
         cx.emit(GitPageChanged);
     }
 
-    /// Reads the configuration in the background (global, and the active repository's).
+    /// Reads the configuration in the background (global, and the active repository's). An
+    /// identity still being typed for the repository shown until now is saved there first.
     pub fn load(&mut self, cx: &mut Context<'_, Self>) {
         let env = git_env(cx);
-        let repository = active_model(cx).and_then(|model| model.read(cx).repository().cloned());
+        let model = active_model(cx);
+        let shown = model.as_ref().map(Entity::downgrade);
+        if self.repository != shown {
+            for field in [Field::LocalName, Field::LocalEmail] {
+                if self.typed.contains(&field) {
+                    self.typed.retain(|typed| *typed != field);
+                    self.save_field(field, cx);
+                }
+            }
+        }
+        let repository = model.and_then(|model| model.read(cx).repository().cloned());
         let read = cx.background_spawn(async move {
             let global = |key: &str| config_get_global(key, &env).ok().flatten();
             // As git reads them: a bare `gpgsign` is on, not empty.
@@ -302,7 +317,10 @@ impl GitPage {
         });
         self.load = Some(cx.spawn(async move |this, cx| {
             let config = read.await;
-            let _ = this.update(cx, |this, cx| this.loaded(config, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.repository = shown;
+                this.loaded(config, cx);
+            });
         }));
     }
 
@@ -415,14 +433,14 @@ impl GitPage {
         }));
     }
 
-    /// Writes `entries` to the active repository's configuration through its write queue,
+    /// Writes `entries` to the configuration of the repository shown through its write queue,
     /// which reopens the repository afterwards and reports failures itself.
     fn write_local(
         &mut self,
         entries: Vec<(&'static str, Option<String>)>,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(model) = active_model(cx) else {
+        let Some(model) = self.repository.as_ref().and_then(WeakEntity::upgrade) else {
             return;
         };
         let job = Job::local("Saving the repository's identity", move |job| {
@@ -525,7 +543,8 @@ impl GitPage {
     pub(crate) fn items(page: &Entity<GitPage>, cx: &App) -> Vec<Item> {
         let this = page.read(cx);
         let config = this.config.clone().unwrap_or_default();
-        let repository = active_model(cx).and_then(|model| {
+        let shown = this.repository.as_ref().and_then(WeakEntity::upgrade);
+        let repository = shown.or_else(|| active_model(cx)).and_then(|model| {
             let model = model.read(cx);
             model
                 .repository()

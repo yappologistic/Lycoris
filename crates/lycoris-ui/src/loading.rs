@@ -2,8 +2,9 @@
 //!
 //! Work that finishes within [`motion::LOADING_DELAY`] shows nothing. Once an indicator is
 //! visible it stays at least [`motion::LOADING_MINIMUM`], so it never flashes. [`Spinner`]
-//! applies the delay itself; [`LoadingGate`] tells the owner of the work how long to keep the
-//! indicator after the work ends.
+//! applies the delay itself, as [`loading_shows`] does for anything else drawn while work runs
+//! (the delay is no motion: it also holds under reduced motion); [`LoadingGate`] tells the owner
+//! of the work how long to keep the indicator after the work ends.
 //!
 //! A spinner may turn for minutes (a CI job in progress), so it turns in the scene GPUI
 //! already painted: the window moves the icon and presents again without rendering any view,
@@ -12,8 +13,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, App, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Styled as _, TimedTransformation, Transformation, Window, div, svg,
+    App, AppContext as _, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    Styled as _, Task, TimedTransformation, Transformation, Window, div, svg,
 };
 use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, metrics, motion};
@@ -21,7 +22,7 @@ use lycoris_theme::{ActiveTheme as _, metrics, motion};
 /// A turning `loader-circle` icon, 800 ms per turn.
 ///
 /// It stays invisible for [`motion::LOADING_DELAY`] after it first renders, so quick work
-/// never shows it (the only frames it asks the view for). The turning itself never
+/// never shows it (one more frame, when the delay ends). The turning itself never
 /// re-renders the view (see the module docs). Keep the same id while the work runs: a new id
 /// restarts the delay.
 #[derive(Clone, Debug, IntoElement)]
@@ -66,9 +67,9 @@ impl Spinner {
 }
 
 impl RenderOnce for Spinner {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self.color.unwrap_or(cx.theme().colors.icon_default);
-        // Under reduced motion GPUI draws the icon still and skips the delay.
+        // Under reduced motion GPUI draws the icon still.
         let icon = svg()
             .path(IconName::LoaderCircle.path())
             .size(self.size)
@@ -79,17 +80,33 @@ impl RenderOnce for Spinner {
                 Transformation::default(),
             ));
         let frame = div().flex_none().size(self.size).child(icon);
-        if !self.delayed {
-            return frame.into_any_element();
+        if self.delayed && !loading_shows((self.id, "delay"), window, cx) {
+            return frame.opacity(0.);
         }
         frame
-            .with_animation(
-                (self.id, "delay"),
-                Animation::new(motion::LOADING_DELAY),
-                |frame, delta| frame.opacity(if delta < 1.0 { 0.0 } else { 1.0 }),
-            )
-            .into_any_element()
     }
+}
+
+/// Whether the loading indicator `id` may show: false for [`motion::LOADING_DELAY`] from the
+/// first frame that asks, then true for as long as every frame asks. Asks the view for one
+/// frame, when the delay ends.
+pub fn loading_shows(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> bool {
+    struct Wait {
+        over: bool,
+        _timer: Task<()>,
+    }
+    let wait = window.use_keyed_state(id, cx, |_, cx| Wait {
+        over: false,
+        _timer: cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::LOADING_DELAY).await;
+            this.update(cx, |wait: &mut Wait, cx| {
+                wait.over = true;
+                cx.notify();
+            })
+            .ok();
+        }),
+    });
+    cx.read_entity(&wait, |wait, _| wait.over)
 }
 
 /// The timing of one loading indicator: when it may appear and how long it must stay.
@@ -205,6 +222,42 @@ mod tests {
     #[gpui::test]
     fn a_delayed_spinner_stops_rendering_once_it_shows(cx: &mut TestAppContext) {
         assert_eq!(renders_over(120, true, cx), 0);
+    }
+
+    /// Whether the spinner of a new [`Running`] shows `after` its first frame.
+    fn shows(after: Duration, still: bool, cx: &mut TestAppContext) -> bool {
+        struct Asking(Rc<Cell<bool>>);
+        impl Render for Asking {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut Context<'_, Self>,
+            ) -> impl IntoElement {
+                self.0.set(loading_shows("asking", window, cx));
+                div()
+            }
+        }
+        cx.update(|cx| cx.set_reduce_motion(still));
+        let shown = Rc::new(Cell::new(false));
+        let (_, cx) = cx.add_window_view({
+            let shown = shown.clone();
+            move |_, _| Asking(shown)
+        });
+        cx.executor().advance_clock(after);
+        cx.run_until_parked();
+        shown.get()
+    }
+
+    #[gpui::test]
+    fn an_indicator_waits_out_the_delay_under_reduced_motion_too(cx: &mut TestAppContext) {
+        for still in [false, true] {
+            assert!(!shows(
+                motion::LOADING_DELAY.saturating_sub(ms(1)),
+                still,
+                cx
+            ));
+            assert!(shows(motion::LOADING_DELAY, still, cx));
+        }
     }
 
     fn ms(value: u64) -> Duration {

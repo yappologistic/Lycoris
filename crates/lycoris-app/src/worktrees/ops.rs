@@ -5,6 +5,9 @@
 //! changes) is something to tell the user, never a failure. After each job the worktree
 //! list is read again.
 //!
+//! Adding and moving finish whether or not their dialog is still there: git was asked, and
+//! closing a dialog does not take that back. What the dialog would have said is then a notice.
+//!
 //! # Removing never loses work
 //!
 //! A plain removal is tried first. When git refuses it (uncommitted changes, ignored files,
@@ -17,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
+use futures::channel::oneshot;
 use gpui::{App, Entity, Task};
 use lycoris_git::{
     AddWorktreeOutcome, MoveWorktreeOutcome, RemoveWorktreeOutcome, WorktreeBranch, WorktreeRemoval,
@@ -67,7 +71,8 @@ fn refresh_list(repo: RepoId, cx: &mut App) {
 
 /// Adds a worktree at `path` on `branch` as a job of `model`, and switches to it when git
 /// made it. Resolves to git's answer, or `None` when the job failed (the queue reported
-/// that).
+/// that). When the task is dropped the worktree is still added, but the user stays where they
+/// are, and a notice says how it ended.
 pub(crate) fn add_and_switch(
     model: &Entity<RepositoryModel>,
     path: PathBuf,
@@ -79,16 +84,35 @@ pub(crate) fn add_and_switch(
         context.repository().add_worktree(&path, &branch)
     });
     let run = model.update(cx, |model, cx| model.enqueue(job, cx));
+    let (done, outcome) = oneshot::channel();
     cx.spawn(async move |cx| {
-        let outcome = run.await.ok()?.value;
+        // A failed job has reported itself in the notice centre.
+        let Ok(added) = run.await else {
+            return;
+        };
+        let added = added.value;
         cx.update(|cx| {
             refresh_list(repo, cx);
-            if let AddWorktreeOutcome::Added { path } = &outcome {
-                switch_to(path, cx);
+            match (&added, done.is_canceled()) {
+                (AddWorktreeOutcome::Added { path }, false) => switch_to(path, cx),
+                (AddWorktreeOutcome::Added { path }, true) => {
+                    let title = format!("Added worktree {}", folder_name(path));
+                    post(NewNotice::success(title).scope(repo), cx);
+                }
+                (_, false) => {}
+                (_, true) => {
+                    if let Some(why) = add_refusal(&added, cx) {
+                        let notice =
+                            NewNotice::warning(format!("The worktree wasn't added: {why}"));
+                        post(notice.scope(repo), cx);
+                    }
+                }
             }
         });
-        Some(outcome)
+        let _ = done.send(added);
     })
+    .detach();
+    cx.spawn(async move |_| outcome.await.ok())
 }
 
 /// Why git did not add the worktree, as the dialog says it; `None` when it was added.
@@ -111,7 +135,8 @@ pub(crate) fn add_refusal(outcome: &AddWorktreeOutcome, cx: &App) -> Option<Stri
 
 /// Moves the worktree at `from` to `to` as a job of `model`. A moved worktree that is in
 /// the repository list keeps its entry, pointed at the new folder. Resolves to git's
-/// answer, or `None` when the job failed.
+/// answer, or `None` when the job failed. The entry follows even when the task is dropped, and
+/// a notice then says what git refused.
 pub(crate) fn move_to(
     model: &Entity<RepositoryModel>,
     from: PathBuf,
@@ -124,11 +149,20 @@ pub(crate) fn move_to(
         context.repository().move_worktree(&from, &to)
     });
     let run = model.update(cx, |model, cx| model.enqueue(job, cx));
+    let (done, outcome) = oneshot::channel();
     cx.spawn(async move |cx| {
-        let outcome = run.await.ok()?.value;
+        // A failed job has reported itself in the notice centre.
+        let Ok(moved) = run.await else {
+            return;
+        };
+        let moved = moved.value;
         cx.update(|cx| {
             refresh_list(repo, cx);
-            let MoveWorktreeOutcome::Moved { path } = &outcome else {
+            let MoveWorktreeOutcome::Moved { path } = &moved else {
+                if let Some(why) = move_refusal(&moved).filter(|_| done.is_canceled()) {
+                    let notice = NewNotice::warning(format!("The worktree wasn't moved: {why}"));
+                    post(notice.scope(repo), cx);
+                }
                 return;
             };
             let workspace = AppState::global(cx).workspace.clone();
@@ -146,8 +180,10 @@ pub(crate) fn move_to(
                 );
             }
         });
-        Some(outcome)
+        let _ = done.send(moved);
     })
+    .detach();
+    cx.spawn(async move |_| outcome.await.ok())
 }
 
 /// Why git did not move the worktree, as the dialog says it; `None` when it moved.

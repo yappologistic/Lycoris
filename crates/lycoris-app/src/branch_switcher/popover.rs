@@ -22,7 +22,7 @@ use gpui::{
 };
 use lycoris_git::{Branch, BranchKind, CarryChanges, CheckoutOutcome, CheckoutTarget, Tag};
 use lycoris_github::PullSummary;
-use lycoris_state::{OpenPullsState, RefreshScope, RepositoryModel, SyncService};
+use lycoris_state::{NewNotice, OpenPullsState, RefreshScope, RepositoryModel, SyncService};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
     Button, ButtonSize, Menu, MenuEntry, PopoverPadding, PopoverSurface, RowSelection,
@@ -35,8 +35,8 @@ use crate::active_repository::ActiveRepository;
 use crate::screens::branches::ops::{self, SwitchPlan, commit_label, split_remote_branch};
 use crate::screens::branches::row::{self, now_seconds};
 use crate::screens::branches::sections::{self, ListIndex, ListInput, Row, Section};
-use crate::screens::branches::{self, arrange, delete_current, same_name};
-use crate::{AppState, panes, pull_requests, tags};
+use crate::screens::branches::{self, arrange, delete_current, same_name, switch};
+use crate::{AppState, notices, panes, pull_requests, tags};
 
 /// The filter's hint on the Branches tab, where typing a new name offers to create it.
 const BRANCH_PLACEHOLDER: &str = "Filter, or name a new branch";
@@ -104,7 +104,7 @@ pub(crate) struct SwitcherPopover {
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
     prompt: Option<Prompt>,
-    busy: Option<Task<()>>,
+    busy: bool,
     menu: Option<(Point<Pixels>, Entity<Menu>)>,
     restore_focus: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
@@ -159,7 +159,7 @@ impl SwitcherPopover {
             selected: None,
             scroll: UniformListScrollHandle::new(),
             prompt: None,
-            busy: None,
+            busy: false,
             menu: None,
             restore_focus,
             _subscriptions: subscriptions,
@@ -409,7 +409,7 @@ impl SwitcherPopover {
     /// Runs row `index`: switch to a branch or tag, create the named branch, or fold a
     /// section.
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.busy.is_some() {
+        if self.busy {
             return;
         }
         self.selected = Some(index);
@@ -464,7 +464,7 @@ impl SwitcherPopover {
 
     /// Ctrl+Enter on the Pull requests tab: checks out the selected pull request.
     fn check_out_selected(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.tab != Tab::PullRequests || self.busy.is_some() {
+        if self.tab != Tab::PullRequests || self.busy {
             return;
         }
         let (Some(pull), Some(model)) = (
@@ -524,30 +524,45 @@ impl SwitcherPopover {
         let Some(model) = self.model(cx) else {
             return;
         };
-        if self.busy.is_some() {
+        if self.busy {
             return;
         }
         self.prompt = None;
         let task = ops::checkout(&model, target.clone(), carry, cx);
         let window_handle = window.window_handle();
-        self.busy = Some(cx.spawn(async move |this, cx| {
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
             let outcome = task.await;
+            let refused = match outcome.as_ref().map(|outcome| &outcome.value) {
+                Some(CheckoutOutcome::WouldOverwrite { paths }) => Some(paths.clone()),
+                Some(CheckoutOutcome::Switched) | None => None,
+            };
+            // Closed meanwhile: the refusal shows where every other switch shows it.
+            if this.upgrade().is_none() {
+                if let (Some(paths), Some(outcome)) = (refused, outcome) {
+                    cx.update(|cx| {
+                        switch::report_overwrite(&model, target, paths, &outcome, cx);
+                    });
+                }
+                return;
+            }
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    this.busy = None;
-                    match outcome.map(|outcome| outcome.value) {
-                        Some(CheckoutOutcome::WouldOverwrite { paths }) => {
+                    this.busy = false;
+                    match refused {
+                        Some(paths) => {
                             this.prompt = Some(Prompt::Overwrite { target, paths });
                             cx.notify();
                         }
                         // Switched, or failed and the write queue said why.
-                        Some(CheckoutOutcome::Switched) | None => this.dismiss(window, cx),
+                        None => this.dismiss(window, cx),
                     }
                 })
                 .ok();
             })
             .ok();
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -557,24 +572,26 @@ impl SwitcherPopover {
         let Some(model) = self.model(cx) else {
             return;
         };
-        let task = ops::create_branch(&model, name.clone(), None, cx);
+        // Closing the popover meanwhile still switches: the next commit is meant for the new
+        // branch.
+        let task = ops::create_and_switch(&model, name.clone(), cx);
         let window_handle = window.window_handle();
-        self.busy = Some(cx.spawn(async move |this, cx| {
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
             let result = task.await;
+            if let (Err(error), None) = (&result, this.upgrade()) {
+                let title = format!("Couldn't switch to a new branch {name}: {error}");
+                let notice = NewNotice::warning(title);
+                cx.update(|cx| {
+                    let notice = notice.scope(model.read(cx).id);
+                    notices::post(notice, cx);
+                });
+            }
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    this.busy = None;
+                    this.busy = false;
                     match result {
-                        Ok(()) => {
-                            ops::checkout(
-                                &model,
-                                CheckoutTarget::Branch(name.into()),
-                                CarryChanges::Carry,
-                                cx,
-                            )
-                            .detach();
-                            this.dismiss(window, cx);
-                        }
+                        Ok(()) => this.dismiss(window, cx),
                         Err(error) => {
                             this.prompt = Some(Prompt::Failed(error));
                             cx.notify();
@@ -584,7 +601,8 @@ impl SwitcherPopover {
                 .ok();
             })
             .ok();
-        }));
+        })
+        .detach();
         cx.notify();
     }
 

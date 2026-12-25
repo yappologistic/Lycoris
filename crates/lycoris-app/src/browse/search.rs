@@ -35,8 +35,8 @@ use gpui::{
 use lycoris_git::{GitError, GrepMatch, GrepOutcome, GrepQuery, Oid, Repository};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, CheckState, Checkbox, ScrollbarOverlay, StyledExt as _, TextInput,
-    TextInputEvent, count,
+    Button, ButtonSize, CheckState, Checkbox, HoverFill as _, ScrollbarOverlay, StyledExt as _,
+    TextInput, TextInputEvent, count,
 };
 
 use super::actions::{NextResult, PreviousResult, ToggleCase, ToggleRegex};
@@ -146,7 +146,7 @@ impl CodeSearch {
                 window,
                 |this: &mut Self, _, event, window, cx| match event {
                     TextInputEvent::Changed => this.query_changed(window, cx),
-                    TextInputEvent::Confirmed => this.open_selected(cx),
+                    TextInputEvent::Confirmed => this.confirm(window, cx),
                     TextInputEvent::Cancelled => cx.emit(SearchEvent::Closed),
                     TextInputEvent::Focused | TextInputEvent::Blurred => {}
                 },
@@ -400,6 +400,16 @@ impl CodeSearch {
         }
     }
 
+    /// Enter: opens the selected result. The results still belong to the text before when the
+    /// query has not rested yet; Enter then searches at once instead of opening one of them.
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.debounce.is_some() {
+            self.start(window, cx);
+        } else {
+            self.open_selected(cx);
+        }
+    }
+
     /// Opens the selected line's file there; with nothing selected, the first result.
     fn open_selected(&mut self, cx: &mut Context<'_, Self>) {
         let index = self.selected_result().unwrap_or(0);
@@ -521,9 +531,7 @@ impl CodeSearch {
                         .font_features(code_features.clone())
                         .type_style(typography.code_sm())
                         .when(selected, |row| row.bg(colors.accent_subtle))
-                        .when(!selected, |row| {
-                            row.hover(move |style| style.bg(colors.hover_panel))
-                        })
+                        .hover_fill((!selected).then_some(colors.hover_panel))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected = Some(position);
                             this.open(index, cx);

@@ -72,6 +72,8 @@ impl Repository {
     fn merge_bases_from_git(&self, a: Oid, b: Oid) -> Result<Vec<Oid>, GitError> {
         let output = self
             .git()
+            // Where git would use a commit-graph, `HybridGraph` found it unusable.
+            .config("core.commitGraph", "false")
             .args(["merge-base", "--all", "--end-of-options"])
             .arg(a.to_string())
             .arg(b.to_string())

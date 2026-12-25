@@ -81,7 +81,7 @@ pub(crate) fn run(
 
 /// Hands a refused switch to the operations feature's report, which lists the files and
 /// re-runs the switch after stashing.
-fn report_overwrite(
+pub(crate) fn report_overwrite(
     model: &Entity<RepositoryModel>,
     target: CheckoutTarget,
     paths: Vec<bstr::BString>,

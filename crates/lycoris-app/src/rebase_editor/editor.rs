@@ -956,9 +956,11 @@ impl Render for RebaseEditor {
                     .children(hints),
             )
             .footer(
-                Button::new("rebase-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("rebase-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("rebase-start", "Edit history")

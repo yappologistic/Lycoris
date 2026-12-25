@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::operations::{last_toast, press as press_notice};
 use crate::pull_request_list::{MINE, search};
 use crate::repositories::{TOKEN, open_app, quiet_inbox, sign_in, viewer};
+use crate::support::reads_after_writes;
 
 const LISTING: &str = "https://api.github.com/notifications?all=true&is_done=false&per_page=50";
 
@@ -247,9 +248,9 @@ fn keys_act_on_the_selection_and_done_waits_for_undo(cx: &mut TestAppContext) {
         thread_write("PATCH", "41", 205),
         thread_write("PATCH", "42", 205),
         thread_write("DELETE", "41", 204),
-        // After the writes the listing is asked again; it has not changed. The two marks
-        // confirmed together share one read (a scope asks nothing while it is already
-        // fetching), the Done its own.
+        // After the writes the listing is asked again; it has not changed. The two marks,
+        // confirmed close together, share one read or have one each, the Done has its own.
+        not_modified("W/\"e1\""),
         not_modified("W/\"e1\""),
         not_modified("W/\"e1\""),
     ];
@@ -319,6 +320,21 @@ fn keys_act_on_the_selection_and_done_waits_for_undo(cx: &mut TestAppContext) {
         .filter(|line| line.contains("/notifications") || line.contains("/graphql"))
         .collect();
     assert!(unexpected.is_empty(), "{unexpected:?}");
+    // The listing was read after the last mark and after the Done.
+    let reads: Vec<usize> = reads_after_writes(&transport, "/notifications")
+        .into_iter()
+        .map(|(_, reads)| reads)
+        .collect();
+    assert!(
+        matches!(reads[..], [0, 1 | 2, 1] | [1, 1, 1]),
+        "reads after PATCH 41, PATCH 42 and DELETE 41: {reads:?}"
+    );
+    let left = transport.unused();
+    assert!(
+        left.iter().all(|line| *line == format!("GET {LISTING}")),
+        "{left:?}"
+    );
+    transport.allow_unused("the two marks may share one read, checked above");
 }
 
 #[gpui::test]

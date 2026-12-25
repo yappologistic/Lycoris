@@ -26,7 +26,7 @@ use super::switch;
 use crate::Shell;
 use crate::navigation::in_main_window;
 use crate::notices;
-use crate::shell::close_dialog;
+use crate::shell::{close_dialog, close_if_shown};
 
 /// A remote branch whose name a local branch already has.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,11 +248,12 @@ impl SameNameDialog {
         let repo = model.read(cx).id;
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         let window_handle = window.window_handle();
+        let dialog = cx.entity_id();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             cx.update_window(window_handle, |_, window, cx| match result {
                 Ok(_) => {
-                    close_dialog(window, cx);
+                    close_if_shown(dialog, window, cx);
                     switch::switch(&model, then, cx);
                     if let Some(title) = notice {
                         notices::post(NewNotice::success(title).scope(repo), cx);

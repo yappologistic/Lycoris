@@ -1,0 +1,7 @@
+# Unpins an issue. Needs write access to the repository.
+# docs.github.com/en/graphql/reference/mutations#unpinissue
+mutation UnpinIssue($id: ID!) {
+  unpinIssue(input: { issueId: $id }) {
+    issue { isPinned }
+  }
+}

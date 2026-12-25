@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, Context, ElementId, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, actions, div,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, actions, div,
 };
 use lycoris_git::{Oid, OpKind};
 use lycoris_state::{NewNotice, RepositoryModel, RestoreOutcome, UndoHistoryEntry};
@@ -246,6 +246,8 @@ pub struct UndoHistoryPanel {
     entries: Arc<Vec<UndoHistoryEntry>>,
     /// The selected row's entry, kept by id so a new entry above does not move it.
     selected: Option<OplogId>,
+    /// Keeps the selected row in view.
+    scroll: ScrollHandle,
     _model_changed: Subscription,
 }
 
@@ -277,6 +279,7 @@ impl UndoHistoryPanel {
             UndoHistoryPanel {
                 focus_handle: cx.focus_handle(),
                 selected: entries.first().map(|entry| entry.id),
+                scroll: ScrollHandle::new(),
                 entries,
                 model,
                 _model_changed: subscription,
@@ -297,8 +300,9 @@ impl UndoHistoryPanel {
 
     /// Selects row `index` (clamped to the list).
     pub fn select(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let last = self.entries.len().saturating_sub(1);
-        self.selected = self.entries.get(index.min(last)).map(|entry| entry.id);
+        let index = index.min(self.entries.len().saturating_sub(1));
+        self.selected = self.entries.get(index).map(|entry| entry.id);
+        self.scroll.scroll_to_item(index);
         cx.notify();
     }
 
@@ -422,8 +426,10 @@ impl Render for UndoHistoryPanel {
                     .child(
                         div()
                             .id("undo-history-list")
+                            .debug_selector(|| "undo-history-list".into())
                             .max_h_80()
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
                             .flex()
                             .flex_col()
                             .children(rows),

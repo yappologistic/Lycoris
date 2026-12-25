@@ -11,6 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::Utc;
 use futures::future::BoxFuture;
 use gpui::{AppContext as _, Entity, TestAppContext};
 use lycoris_github::{
@@ -154,8 +155,57 @@ impl GitHubScope for Issues {
     }
 }
 
+/// The open issues of `acme/internal`, whose reads GitHub refuses until the reset while
+/// `limited`; it counts the reads.
+#[derive(Clone)]
+struct LimitedIssues {
+    limited: Arc<Mutex<bool>>,
+    reads: Arc<Mutex<usize>>,
+}
+
+impl GitHubScope for LimitedIssues {
+    type Value = Vec<u64>;
+
+    fn host(&self) -> &'static str {
+        "github.com"
+    }
+
+    fn key(&self) -> String {
+        Issues.key()
+    }
+
+    fn read_cache(&self, _cache: &CacheDb) -> Result<Option<Vec<u64>>, StoreError> {
+        Ok(None)
+    }
+
+    fn write_cache(&self, _cache: &CacheDb, _value: &Vec<u64>) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn fetch(
+        &self,
+        _client: Client,
+        _context: FetchContext,
+    ) -> BoxFuture<'static, Result<ScopeAnswer<Vec<u64>>, ApiError>> {
+        *self.reads.lock() += 1;
+        let answer = if *self.limited.lock() {
+            Err(ApiError::RateLimited {
+                reset_at: Utc::now() + chrono::TimeDelta::seconds(120),
+            })
+        } else {
+            Ok(ScopeAnswer::fresh(vec![1]))
+        };
+        Box::pin(async { answer })
+    }
+
+    fn next_poll(&self, _value: Option<&Vec<u64>>) -> Option<Duration> {
+        Some(Duration::from_hours(1))
+    }
+}
+
 struct Fixture {
     github: Arc<Scripted>,
+    context: GitHubContext,
     scope: Entity<ScopeSync<Issues>>,
     activity: Entity<WindowActivity>,
     _root: tempfile::TempDir,
@@ -200,12 +250,13 @@ fn fixture(cx: &mut TestAppContext, answer: Answer) -> Fixture {
         activity: activity.clone(),
         capabilities: cx.new(|_| Capabilities::new()),
     };
-    let scope = cx.new(|cx| ScopeSync::new(Issues, context, cx));
+    let scope = cx.new(|cx| ScopeSync::new(Issues, context.clone(), cx));
     cx.run_until_parked();
     scope.update(cx, |scope, cx| scope.set_shown(true, cx));
     cx.run_until_parked();
     Fixture {
         github,
+        context,
         scope,
         activity,
         _root: root,
@@ -326,4 +377,36 @@ fn single_sign_on_pauses_polling_until_the_user_returns_to_the_window(cx: &mut T
     cx.run_until_parked();
     assert_eq!(fixture.github.probes(), 2);
     assert_eq!(fixture.problem(cx), None);
+}
+
+/// Hiding drops the retry a rate limit planned; showing plans it again, so a screen left and
+/// reopened before the reset does not stay rate limited after it.
+#[gpui::test]
+fn a_rate_limited_scope_left_and_reopened_still_resumes_at_the_reset(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, Answer::Ok);
+    let issues = LimitedIssues {
+        limited: Arc::new(Mutex::new(true)),
+        reads: Arc::default(),
+    };
+    let scope = cx.new(|cx| ScopeSync::new(issues.clone(), fixture.context.clone(), cx));
+    cx.run_until_parked();
+    scope.update(cx, |scope, cx| scope.set_shown(true, cx));
+    cx.run_until_parked();
+    let limited = |cx: &mut TestAppContext| {
+        scope.read_with(cx, |scope, _| {
+            matches!(scope.problem(), Some(ScopeProblem::RateLimited { .. }))
+        })
+    };
+    assert!(limited(cx));
+
+    scope.update(cx, |scope, cx| scope.set_shown(false, cx));
+    advance_seconds(cx, 10);
+    scope.update(cx, |scope, cx| scope.set_shown(true, cx));
+    advance_seconds(cx, 60);
+    assert_eq!(*issues.reads.lock(), 1, "nothing is asked before the reset");
+
+    *issues.limited.lock() = false;
+    advance_seconds(cx, 70);
+    assert_eq!(*issues.reads.lock(), 2, "asked once the limit was reset");
+    assert!(!limited(cx));
 }
