@@ -21,7 +21,7 @@ pub(crate) fn compare_page(cx: &App) -> Option<String> {
     let head = head_branch(snapshot)?;
     let pushed = head.pushed.as_ref()?;
     let hosted = pushed.repo.as_ref()?;
-    let head_ref = if hosted.owner == github.repo.owner {
+    let head_ref = if hosted.owner.eq_ignore_ascii_case(&github.repo.owner) {
         pushed.branch.clone()
     } else {
         format!("{}:{}", hosted.owner, pushed.branch)
