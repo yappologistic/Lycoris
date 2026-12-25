@@ -3,20 +3,24 @@
 use gpui::{
     Animation, AnimationExt as _, App, DispatchPhase, ElementId, InteractiveElement as _,
     IntoElement, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, RenderOnce, ScrollHandle, Styled as _, Window, canvas, div, point,
-    prelude::FluentBuilder as _,
+    ParentElement as _, Pixels, RenderOnce, ScrollHandle, Styled as _, Task, Window, canvas, div,
+    point, prelude::FluentBuilder as _,
 };
 use lycoris_theme::{ActiveTheme as _, metrics, motion};
 
 use crate::Interaction;
 
 /// What the scrollbar remembers between frames.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct ScrollbarState {
     /// The scroll offset seen last frame, to notice scrolling.
     last_offset: Option<Pixels>,
     /// Bumped on every scroll, restarting the fade.
     scrolls: usize,
+    /// Whether the last scroll was long enough ago for the bar to fade out.
+    fading: bool,
+    /// Starts the fade, and with it the next frame; replaced by the next scroll.
+    hold: Option<Task<()>>,
     /// A thumb drag in progress: the pointer's y and the thumb's top in the track when it
     /// started.
     drag: Option<(Pixels, Pixels)>,
@@ -204,16 +208,28 @@ impl RenderOnce for ScrollbarOverlay {
         let Some(geometry) = thumb(viewport, scrolled, max, track) else {
             return div().into_any_element();
         };
-        let current = state.update(cx, |state, _| {
+        let (scrolls, fading, drag) = state.update(cx, |state, cx| {
             if state.last_offset.is_some_and(|last| last != scrolled) {
                 state.scrolls += 1;
+                state.fading = false;
+                // Nothing moves until the fade starts, so nothing needs a frame.
+                state.hold = Some(cx.spawn(async move |state, cx| {
+                    let hold = cx.background_executor().timer(motion::SCROLLBAR_FADE);
+                    hold.await;
+                    state
+                        .update(cx, |state, cx| {
+                            state.fading = true;
+                            cx.notify();
+                        })
+                        .ok();
+                }));
             }
             state.last_offset = Some(scrolled);
-            *state
+            (state.scrolls, state.fading, state.drag)
         });
         let colors = cx.theme().colors;
         let forced_hover = self.interaction == Some(Interaction::Hovered);
-        let dragging = current.drag.is_some();
+        let dragging = drag.is_some();
         let group = format!("lycoris-scrollbar-{}", self.id);
         let handle = self.handle.clone();
 
@@ -323,23 +339,16 @@ impl RenderOnce for ScrollbarOverlay {
         }
         // Visible while scrolling, then fades: fully opaque for `SCROLLBAR_FADE`, then out over
         // `SCROLLBAR_FADE_OUT`. Before the first scroll it stays hidden until hovered.
-        let hold = motion::SCROLLBAR_FADE.as_secs_f32();
-        let total = hold + motion::SCROLLBAR_FADE_OUT.as_secs_f32();
-        let hold_fraction = hold / total;
-        if current.scrolls == 0 {
+        if scrolls == 0 {
             return bar.opacity(0.).into_any_element();
         }
+        if !fading {
+            return bar.into_any_element();
+        }
         bar.with_animation(
-            ElementId::from((self.id, format!("fade-{}", current.scrolls))),
-            Animation::new(motion::SCROLLBAR_FADE + motion::SCROLLBAR_FADE_OUT),
-            move |bar, delta| {
-                let opacity = if delta <= hold_fraction {
-                    1.
-                } else {
-                    1. - (delta - hold_fraction) / (1. - hold_fraction)
-                };
-                bar.opacity(opacity)
-            },
+            ElementId::from((self.id, format!("fade-{scrolls}"))),
+            Animation::new(motion::SCROLLBAR_FADE_OUT),
+            |bar, delta| bar.opacity(1. - delta),
         )
         .into_any_element()
     }
@@ -347,7 +356,12 @@ impl RenderOnce for ScrollbarOverlay {
 
 #[cfg(test)]
 mod tests {
-    use gpui::px;
+    use std::time::Duration;
+
+    use gpui::{
+        Context, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, TestAppContext,
+        VisualTestContext, px, size,
+    };
 
     use super::*;
 
@@ -365,5 +379,64 @@ mod tests {
         let long = thumb(px(100.), px(0.), px(100_000.), px(96.)).unwrap();
         assert_eq!(long.length, metrics::SCROLLBAR_MIN_THUMB);
         assert_eq!(thumb(px(100.), px(0.), px(0.), px(96.)), None);
+    }
+
+    /// Rows that scroll, with the bar over them; counts its frames.
+    struct Rows {
+        handle: ScrollHandle,
+        frames: usize,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+            self.frames += 1;
+            let rows = div()
+                .id("rows")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.handle)
+                .children((0..100).map(|_| div().h(px(20.)).flex_none()));
+            div()
+                .relative()
+                .size_full()
+                .child(rows)
+                .child(ScrollbarOverlay::new("bar", self.handle.clone()))
+        }
+    }
+
+    /// After a scroll the bar stays as it is for 800 ms, then fades out over 200 ms. Only the
+    /// fade moves, so only the fade needs frames.
+    #[gpui::test]
+    fn the_bar_asks_for_frames_only_while_it_fades(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|_, _| Rows {
+            handle: ScrollHandle::new(),
+            frames: 0,
+        });
+        cx.simulate_resize(size(px(200.), px(200.)));
+        cx.run_until_parked();
+        // Milliseconds of 60 Hz frames, and how many of those frames were drawn.
+        let run = |ms: u64, cx: &mut VisualTestContext| {
+            let before = view.read_with(cx, |rows, _| rows.frames);
+            for _ in 0..ms / 16 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.update(Window::simulate_next_frame);
+                cx.run_until_parked();
+            }
+            view.read_with(cx, |rows, _| rows.frames) - before
+        };
+        assert_eq!(run(160, cx), 0, "at rest");
+        for _ in 0..3 {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(50.), px(50.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-30.))),
+                ..Default::default()
+            });
+            assert!(run(400, cx) <= 1, "the next scroll starts the wait again");
+        }
+        assert!(run(320, cx) <= 1, "the bar only waits to fade");
+        let fading = run(320, cx);
+        assert!((8..=16).contains(&fading), "{fading} frames of the fade");
+        assert_eq!(run(1_600, cx), 0, "gone");
     }
 }

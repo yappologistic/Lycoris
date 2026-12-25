@@ -1644,6 +1644,9 @@ fn an_unchanged_poll_under_the_merge_box_draws_no_frame(cx: &mut TestAppContext)
             cx,
         );
     });
+    // The scrollbar shown by the scroll starts to fade in a frame of its own.
+    cx.executor()
+        .advance_clock(lycoris_theme::motion::SCROLLBAR_FADE);
     cx.run_until_parked();
     frames.set(0);
     cx.executor().advance_clock(lycoris_state::DETAIL_POLL);
