@@ -644,6 +644,7 @@ impl SyncService {
             return;
         };
         self.open_pulls_as = self.account_for(&remote(&host, &repo), cx);
+        let opened_as = self.open_pulls_as.clone();
         let cache = self.cache.clone();
         let key = open_pulls_key(&host, &repo);
         let read = cx.background_spawn(async move { read_response::<OpenPulls>(&cache, &key) });
@@ -660,6 +661,11 @@ impl SyncService {
                     sync.open_pulls.truncated = cached.truncated;
                     cx.emit(SyncEvent::OpenPullsChanged);
                     cx.notify();
+                    let replaced = opened_as.is_some() && sync.open_pulls_as != opened_as;
+                    if replaced && !sync.open_pulls.pulls.is_empty() {
+                        // Read by the account before, as in `follow_accounts`.
+                        sync.refresh_open_pulls(cx);
+                    }
                 }
             });
         }));
@@ -1012,24 +1018,32 @@ impl SyncService {
     /// which signing out clears. What it saw of other branches is forgotten.
     ///
     /// Another account in its place asks for everything again, finished checks included. What
-    /// is shown stays until that answers when the old account is still signed in, and goes at
-    /// once when it is not.
+    /// is shown stays until that answers when the old account is still signed in.
+    ///
+    /// `signed_out` names the host an account just signed out of. What is shown of that host
+    /// goes at once and is asked for again, whoever asks now: the cache is kept per host, so
+    /// that account may have read it.
     ///
     /// A list of open pull requests that only came from the cache is asked for again as well
     /// when it holds any: `#` completion and the command palette read it and never ask.
-    fn follow_accounts(&mut self, cx: &mut Context<'_, Self>) {
+    fn follow_accounts(&mut self, signed_out: Option<&str>, cx: &mut Context<'_, Self>) {
         let mut recent = std::mem::take(&mut self.recent);
-        recent.retain(|target, (read_as, _)| self.account_for(&target.remote(), cx) == *read_as);
+        recent.retain(|target, (read_as, _)| {
+            signed_out != Some(target.host.as_str())
+                && self.account_for(&target.remote(), cx) == *read_as
+        });
         self.recent = recent;
         // The branch first: its status can hold the old account's rate limit.
         if let Some(target) = &self.target
             && let Some(before) = &self.polled_as
             && let account = self.account_for(&target.remote(), cx)
-            && account.as_ref() != Some(before)
+            && let gone = signed_out == Some(target.host.as_str())
+            && (gone || account.as_ref() != Some(before))
         {
+            let same = account.as_ref() == Some(before);
             self.pull_loop = None;
             self.checks_loop = None;
-            if self.session.read(cx).account(before).is_some() {
+            if !gone && self.session.read(cx).account(before).is_some() {
                 self.pull_as_before = true;
                 self.current.pull_etag = None;
                 self.current.checks_etag = None;
@@ -1041,7 +1055,7 @@ impl SyncService {
                 Self::changed(cx);
             }
             self.polled_as = account;
-            if matches!(self.status, SyncStatus::RateLimited { .. }) {
+            if !same && matches!(self.status, SyncStatus::RateLimited { .. }) {
                 self.set_status(SyncStatus::Idle, cx);
             }
             if self.load.is_none() {
@@ -1051,14 +1065,15 @@ impl SyncService {
         if let Some((host, repo)) = &self.open_pulls_for
             && let Some(before) = &self.open_pulls_as
             && let account = self.account_for(&remote(host, repo), cx)
-            && account.as_ref() != Some(before)
+            && let gone = signed_out == Some(host.as_str())
+            && (gone || account.as_ref() != Some(before))
         {
-            let gone = self.session.read(cx).account(before).is_none();
+            let gone = gone || self.session.read(cx).account(before).is_none();
             let cached = self.open_pulls.state == OpenPullsState::Cached;
             let asked = !cached || !self.open_pulls.pulls.is_empty();
             self.open_pulls_as = account;
-            if cached {
-                // The old account's list may still be on its way from the cache.
+            if cached && gone {
+                // Its list may still be on its way from the cache.
                 self.open_pulls_task = None;
             }
             if self.open_pulls.state == OpenPullsState::Retrying {
@@ -1077,11 +1092,12 @@ impl SyncService {
     }
 
     fn on_session_event(&mut self, event: &SessionEvent, cx: &mut Context<'_, Self>) {
-        if matches!(
-            event,
-            SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_)
-        ) {
-            self.follow_accounts(cx);
+        match event {
+            SessionEvent::AccountRemoved(key) => self.follow_accounts(Some(&key.host), cx),
+            SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_) => {
+                self.follow_accounts(None, cx);
+            }
+            _ => {}
         }
         if matches!(event, SessionEvent::AccountsChanged)
             && self.open_pulls_as.is_none()

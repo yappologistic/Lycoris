@@ -190,7 +190,7 @@ pub use github::{
     ArtifactRequest, AssetRequest, DOWNLOAD_PROGRESS_TICK, Destination, DownloadState, Downloads,
 };
 // History: search, the pull requests a commit belongs to.
-pub use github::{COMMIT_PULLS_CAPACITY, CommitPulls};
+pub use github::{COMMIT_PULLS_CAPACITY, CommitPulls, CommitPullsForgotten};
 // Branch rules and forks.
 pub use github::{
     BranchRulesCache, FORK_POLL_INTERVAL, FORK_POLL_LIMIT, ForkState, Forking, sync_fork,

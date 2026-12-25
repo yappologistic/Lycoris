@@ -266,14 +266,16 @@ impl RunDetailView {
                 cx.notify();
             }
         });
-        let account_changes = cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
-            if matches!(
-                event,
-                SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_)
-            ) {
-                this.follow_account(cx);
-            }
-        });
+        let account_changes =
+            cx.subscribe(&session, |this, _, event: &SessionEvent, cx| match event {
+                SessionEvent::AccountRemoved(key) if key.host == this.repo.host => {
+                    this.follow_account(true, cx);
+                }
+                SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_) => {
+                    this.follow_account(false, cx);
+                }
+                _ => {}
+            });
         let reader = reader_of(&repo, cx);
         let log = cx.new(|cx| LogView::new(window, cx));
         let access = repo_access(cx);
@@ -388,19 +390,19 @@ impl RunDetailView {
     }
 
     /// Another account reads this repository now, or none does. What the one before could not
-    /// read may be readable now, and its requests are dropped. Once it signed out, the logs it
-    /// read go at once, with the earlier attempt it chose. While Actions is hidden nothing is
+    /// read may be readable now, and its requests are dropped. Once an account of the host
+    /// signed out, the logs go at once, with the earlier attempt that was chosen: logs are kept
+    /// per host, so it may have read them whoever reads now. While Actions is hidden nothing is
     /// asked: showing it does ([`RunDetailView::set_shown`]).
-    fn follow_account(&mut self, cx: &mut Context<'_, Self>) {
+    fn follow_account(&mut self, signed_out: bool, cx: &mut Context<'_, Self>) {
         let reader = reader_of(&self.repo, cx);
-        if reader == self.reader {
+        if reader == self.reader && !signed_out {
             return;
         }
-        let before = std::mem::replace(&mut self.reader, reader);
+        self.reader = reader;
         self.loads.clear();
         self.log_errors.clear();
-        let session = &AppState::global(cx).session;
-        if before.is_some_and(|key| session.read(cx).account(&key).is_none()) {
+        if signed_out {
             self.job_log = None;
             self.step_logs.clear();
             self.attempts.show_latest();

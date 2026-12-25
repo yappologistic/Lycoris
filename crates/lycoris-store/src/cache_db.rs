@@ -1589,8 +1589,11 @@ impl CacheDb {
     }
 
     /// "Clear cache": deletes every row of every table, every job log and every avatar, then
-    /// compacts the file. The screens refill from GitHub as they are shown.
+    /// compacts the file. The screens refill from GitHub as they are shown. Logs withheld
+    /// since a sign-out whose deletion failed are gone with the rest, so new ones are served.
     pub fn clear(&self) -> Result<(), StoreError> {
+        // A host withheld from here on may hold logs stored after the deletion below.
+        let withheld = self.withheld.lock().clone();
         self.db.write(|tx| {
             tx.execute_batch(
                 "DELETE FROM http_cache; DELETE FROM sync_state; DELETE FROM search_fts;
@@ -1605,6 +1608,7 @@ impl CacheDb {
                 Err(error) => return Err(StoreError::io("delete", dir)(error)),
             }
         }
+        self.withheld.lock().retain(|host| !withheld.contains(host));
         self.db.vacuum()
     }
 

@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Context, Entity, Subscription, Task};
+use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use lycoris_git::{Oid, RemoteRepo};
 use lycoris_github::{CommitPull, RepoRef};
 use lycoris_store::AccountKey;
@@ -53,6 +53,13 @@ fn key(repo: &RemoteRepo, oid: Oid) -> Key {
         oid,
     )
 }
+
+/// The answers were forgotten: other accounts are signed in or chosen now. Whoever shows a
+/// commit asks again ([`CommitPulls::load`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommitPullsForgotten;
+
+impl EventEmitter<CommitPullsForgotten> for CommitPulls {}
 
 /// What is known this run about which pull requests contain which commits.
 pub struct CommitPulls {
@@ -82,6 +89,7 @@ impl CommitPulls {
                 this.accounts = accounts;
                 this.known = Recent::new(COMMIT_PULLS_CAPACITY);
                 this.loading.clear();
+                cx.emit(CommitPullsForgotten);
                 cx.notify();
             }
         });
