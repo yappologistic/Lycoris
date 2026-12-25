@@ -270,6 +270,53 @@ fn requests_start_two_seconds_apart_and_a_seen_query_shows_at_once(cx: &mut Test
     assert_eq!(asked(&transport), ["spin", "spinx", "spin"]);
 }
 
+/// The results are read again every few minutes and can come back in another order. The
+/// selection stays on its issue, so Enter opens the one that was chosen.
+#[gpui::test]
+fn the_selected_result_is_found_again_when_the_results_are_read_anew(cx: &mut TestAppContext) {
+    let moved = found(
+        "spin",
+        &[
+            issue("ada", "widgets", 12, "The widget stops spinning"),
+            pull(
+                "octo-org",
+                "hello-world",
+                77,
+                "Read the remote HEAD before fetching",
+            ),
+        ],
+    );
+    let gone = found(
+        "spin",
+        &[issue("ada", "widgets", 12, "The widget stops spinning")],
+    );
+    let (app, _transport, cx) = signed_in_over(
+        TestRepo::script("write a.txt one\ncommit First"),
+        vec![two_results("spin"), moved, gone],
+        cx,
+    );
+    press("ctrl-shift-k", cx);
+    cx.simulate_input("spin");
+    wait(SEARCH_DEBOUNCE, cx);
+    press("down", cx);
+    let screen = search(&app, cx);
+    let selected = |cx: &mut VisualTestContext| screen.read_with(cx, |screen, _| screen.selected());
+    assert_eq!((selected(cx), results(cx)), (Some(0), Some(vec![77, 12])));
+
+    wait(SEARCH_REFRESH, cx);
+    assert_eq!(
+        (selected(cx), results(cx)),
+        (Some(1), Some(vec![12, 77])),
+        "still number 77"
+    );
+    wait(SEARCH_REFRESH, cx);
+    assert_eq!(
+        (selected(cx), results(cx)),
+        (None, Some(vec![12])),
+        "nothing is selected in its place"
+    );
+}
+
 #[gpui::test]
 fn a_hidden_search_asks_nothing_and_a_shown_one_refreshes(cx: &mut TestAppContext) {
     // A repository with no GitHub remote: the quarter of an hour this test waits would
