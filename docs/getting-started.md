@@ -23,6 +23,7 @@ To run Lycoris you need:
   Without a hardware Vulkan adapter Lycoris tries the other graphics backends, OpenGL included.
 - git 2.41 or newer.
   With no git, or an older one, the first screen says so instead of showing its steps.
+- glibc 2.36 (Debian 12) or newer for a release binary built on such a system; one built on a newer system can need a newer glibc.
 
 These are optional:
 
