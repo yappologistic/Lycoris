@@ -1135,7 +1135,8 @@ fn diff_weight(diff: &Diff) -> usize {
                                 })
                                 .sum::<usize>()
                     }
-                    lycoris_diff::Content::Binary { .. } => 0,
+                    lycoris_diff::Content::Binary { .. }
+                    | lycoris_diff::Content::Omitted { .. } => 0,
                     lycoris_diff::Content::Unparsed(text) => allocation(text.capacity()),
                 };
                 paths + content
