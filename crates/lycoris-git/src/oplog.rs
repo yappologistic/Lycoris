@@ -372,10 +372,12 @@ pub enum WorktreeState {
     },
     /// A directory: a submodule or a nested repository. Undo never touches its content.
     Directory,
-    /// Not looked at: the record is about the index alone ([`OpKind::Stage`]), or a sparse
-    /// checkout leaves the file out. Undo neither compares the file with anything nor writes
-    /// it.
+    /// Not looked at: the record is about the index alone ([`OpKind::Stage`]). Undo neither
+    /// compares the file with anything nor writes it.
     Unrecorded,
+    /// Nothing at the path because a sparse checkout leaves the file out; the index has it,
+    /// and git does not count it as deleted. Undo takes the file off the disk again.
+    LeftOut,
 }
 
 /// One stash entry.

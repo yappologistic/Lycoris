@@ -413,7 +413,7 @@ impl Repository {
         self.stage_lfs_line(pattern)?;
         if !restage.is_empty() {
             self.literal_git()
-                .args(["add", "--renormalize", "--"])
+                .args(["add", "--renormalize", "--sparse", "--"])
                 .args(restage.iter().map(|path| path.to_os_str_lossy()))
                 .run(&Interrupt::new())?
                 .ensure_success()?;

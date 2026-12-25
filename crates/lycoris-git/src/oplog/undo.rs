@@ -499,11 +499,17 @@ impl Repository {
         let mut changed = Vec::new();
         for (path, now) in recorded.iter().zip(&current) {
             let after = path.after.as_ref().ok_or(UndoBlocked::Unfinished)?;
-            // An entry recorded before files left out by a sparse checkout were told apart.
-            let left_out = now.worktree == WorktreeState::Unrecorded
-                && after.worktree == WorktreeState::MatchesIndex
-                && now.index == after.index;
-            if now != after && !left_out {
+            // The chosen folders of a sparse checkout may have changed since, and older entries
+            // do not tell a file left out from one on disk. The index has its content.
+            let unchanged = |state: &PathState| {
+                matches!(
+                    state.worktree,
+                    WorktreeState::MatchesIndex | WorktreeState::LeftOut
+                )
+            };
+            let same =
+                now == after || now.index == after.index && unchanged(now) && unchanged(after);
+            if !same {
                 changed.push(path.path.clone());
             }
         }

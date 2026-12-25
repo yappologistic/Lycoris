@@ -86,6 +86,7 @@ fn worktree_state_strategy() -> impl Strategy<Value = WorktreeState> {
         )
             .prop_map(|(mode, oid)| WorktreeState::File { mode, oid }),
         Just(WorktreeState::Directory),
+        Just(WorktreeState::LeftOut),
         Just(WorktreeState::Unrecorded),
     ]
 }

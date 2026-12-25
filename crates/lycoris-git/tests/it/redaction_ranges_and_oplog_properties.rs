@@ -513,6 +513,7 @@ fn oplog_chain_encoding_round_trips_and_rejects_corrupt_bytes() {
                 (any::<u32>(), oid_strat.clone())
                     .prop_map(|(mode, oid)| WorktreeState::File { mode, oid }),
                 Just(WorktreeState::Directory),
+                Just(WorktreeState::LeftOut),
             ],
         )
             .prop_map(|(index, worktree)| PathState { index, worktree });

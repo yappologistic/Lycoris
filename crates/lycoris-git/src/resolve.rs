@@ -188,6 +188,10 @@ impl Repository {
             Resolution::Ours => 2,
             Resolution::Theirs => 3,
             Resolution::MarkResolved => {
+                if self.is_sparse_checkout() && self.is_gone(path) {
+                    // `git add` cannot, outside the chosen folders.
+                    return self.stage_deletions(&[path.to_owned()]);
+                }
                 return self.run_literal(&["add", "--sparse", "--"], path);
             }
             Resolution::Delete => {

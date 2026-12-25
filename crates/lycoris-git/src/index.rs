@@ -40,26 +40,14 @@ impl Repository {
         if self.may_stage_list(paths)? {
             return self.stage_list(paths);
         }
-        let gone = self.deleted_outside(paths)?;
-        if !gone.is_empty() {
-            self.git()
-                .args(["update-index", "--remove", "-z", "--stdin"])
-                .stdin(nul_joined(&gone))
-                .run(&Interrupt::new())?
-                .ensure_success()?;
+        if self.is_sparse_checkout() {
+            return self.stage_sparse(paths);
         }
-        let rest: Vec<BString>;
-        let paths = if gone.is_empty() {
-            paths
-        } else {
-            let gone: HashSet<&BString> = gone.iter().collect();
-            rest = paths
-                .iter()
-                .filter(|path| !gone.contains(path))
-                .cloned()
-                .collect();
-            &rest
-        };
+        self.add_all(paths)
+    }
+
+    /// `git add --all` of `paths`.
+    pub(crate) fn add_all(&self, paths: &[BString]) -> Result<(), GitError> {
         if paths.is_empty() {
             return Ok(());
         }
@@ -99,7 +87,8 @@ impl Repository {
         // Before the first commit git refuses to drop a file edited after it was staged, unless
         // forced to; `--cached` leaves the file itself alone.
         let command = if head.is_some() {
-            self.with_pathspecs(["restore", "--staged"], &all)
+            // Without the option git does not find a new file that a sparse checkout leaves out.
+            self.with_pathspecs(["restore", "--staged", "--ignore-skip-worktree-bits"], &all)
         } else {
             self.with_pathspecs(
                 [
@@ -114,8 +103,10 @@ impl Repository {
                 &all,
             )
         };
-        command.run(&Interrupt::new())?.ensure_success()?;
-        Ok(())
+        self.keeping_files_left_out(|| {
+            command.run(&Interrupt::new())?.ensure_success()?;
+            Ok(())
+        })
     }
 
     /// Applies a patch built by `lycoris_diff::selection_patch` to `target`.
@@ -136,12 +127,14 @@ impl Repository {
             PatchTarget::IndexReverse => command.args(["--cached", "--reverse"]),
             PatchTarget::WorktreeReverse => command.arg("--reverse"),
         };
-        command
-            .arg("-")
-            .stdin(patch)
-            .run(&Interrupt::new())?
-            .ensure_success()?;
-        Ok(())
+        self.keeping_files_left_out(|| {
+            command
+                .arg("-")
+                .stdin(patch)
+                .run(&Interrupt::new())?
+                .ensure_success()?;
+            Ok(())
+        })
     }
 
     /// Appends `pattern` as a line of the `.gitignore` at the root of the working tree,

@@ -161,7 +161,7 @@ impl Repository {
         // An index that cannot be read fails below.
         if repo
             .index_or_empty()
-            .is_ok_and(|index| leaves_files_out(&repo, &index))
+            .is_ok_and(|index| leaves_files_out(self, &index))
         {
             return self.status_from_git(interrupt);
         }

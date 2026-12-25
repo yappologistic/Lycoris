@@ -1123,6 +1123,7 @@ fn arb_state() -> impl Strategy<Value = PathState> {
         Just(WorktreeState::Missing),
         Just(WorktreeState::MatchesIndex),
         Just(WorktreeState::Directory),
+        Just(WorktreeState::LeftOut),
         Just(WorktreeState::Unrecorded),
         (any::<u32>(), arb_oid()).prop_map(|(mode, oid)| WorktreeState::File { mode, oid }),
     ];

@@ -104,6 +104,12 @@ impl Repository {
                     .filter(|entry| entry.worktree == Some(Change::Added))
                     .map(|entry| entry.path.as_bstr())
                     .collect();
+                let only_staged: HashSet<&BStr> = status
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.worktree.is_none() && entry.conflict.is_none())
+                    .map(|entry| entry.path.as_bstr())
+                    .collect();
                 let mut to_index = Vec::new();
                 let mut placeholders = Vec::new();
                 for (path, state) in paths.iter().zip(&states) {
@@ -115,7 +121,9 @@ impl Repository {
                     if intent_to_add.contains(path.as_bstr()) {
                         placeholders.push(path.clone());
                     } else if staged {
-                        if state.worktree != WorktreeState::MatchesIndex {
+                        if state.worktree != WorktreeState::MatchesIndex
+                            && !only_staged.contains(path.as_bstr())
+                        {
                             to_index.push(path.clone());
                         }
                     } else if state.index.is_empty() {

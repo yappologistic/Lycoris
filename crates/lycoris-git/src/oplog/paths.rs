@@ -11,7 +11,9 @@
 //!
 //! A stage action is about the index alone: [`Repository::index_states`] reads only the
 //! entries and marks the file [`WorktreeState::Unrecorded`], and writing such a state back
-//! leaves the file alone. A file that a sparse checkout leaves out is marked the same way.
+//! leaves the file alone. A file that a sparse checkout leaves out is
+//! [`WorktreeState::LeftOut`], and one that the index hides from git (`--skip-worktree`,
+//! `--assume-unchanged`) is read whatever the status says.
 //!
 //! A path below a file (`a.txt/x.txt` while `a.txt` is a file) holds nothing: it reads as
 //! [`WorktreeState::Missing`]. Writing states back copes with a file and a directory having
@@ -27,6 +29,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use bstr::{BStr, BString, ByteSlice};
+use gix::index::entry::Flags;
 
 use super::{IndexEntry, PathState, WorktreeState};
 use crate::index::nul_joined;
@@ -130,18 +133,19 @@ impl Repository {
             .iter()
             .map(|path| {
                 let entries = index_entries(&index, &mut folded, path.as_bstr())?;
-                let mut worktree = self.worktree_state(
-                    &repo,
-                    path.as_bstr(),
-                    &entries,
-                    changed.get(path.as_bstr()),
-                    store,
-                )?;
-                if sparse && worktree == WorktreeState::MatchesIndex && self.is_gone(path.as_bstr())
-                {
-                    // Unchanged and not on disk: the sparse checkout leaves it out.
-                    worktree = WorktreeState::Unrecorded;
-                }
+                let status = changed.get(path.as_bstr());
+                let unchanged =
+                    status.is_none_or(|entry| entry.worktree.is_none() && entry.conflict.is_none());
+                let worktree =
+                    if sparse && unchanged && is_plain(&entries) && self.is_gone(path.as_bstr()) {
+                        WorktreeState::LeftOut
+                    } else {
+                        // The status passes over a file that git was told not to look at.
+                        let hidden = index
+                            .entry_by_path(path.as_bstr())
+                            .is_none_or(|entry| entry.flags.intersects(HIDDEN));
+                        self.worktree_state(&repo, path.as_bstr(), &entries, status, hidden, store)?
+                    };
                 Ok(PathState {
                     index: entries,
                     worktree,
@@ -176,13 +180,30 @@ impl Repository {
     /// ([`WorktreeState::Unrecorded`]) is left exactly as it is. A removal also removes the directories it
     /// leaves empty. Only paths in `states` are ever removed to make room (module docs).
     ///
-    /// The entry of a file that a sparse checkout leaves out says so again, or git would count
-    /// the file as deleted.
+    /// A file that a sparse checkout leaves out is taken off the disk, and its entry says so
+    /// again, or git would count the file as deleted. When its folder has been chosen since, it
+    /// is checked out. An entry that hides its file from git keeps doing so.
     pub(crate) fn restore_paths(&self, states: &[(BString, PathState)]) -> Result<(), GitError> {
         if states.is_empty() {
             return Ok(());
         }
         let left_out = self.left_out(states)?;
+        let left_out: HashSet<&BStr> = left_out.iter().map(|path| path.as_bstr()).collect();
+        let mut skipped: DistinctPaths = left_out.iter().map(|&path| path.to_owned()).collect();
+        let mut assumed = Vec::new();
+        let sparse = self.is_sparse_checkout();
+        let index = self.read_index()?;
+        for (path, _) in states.iter().filter(|(_, state)| is_plain(&state.index)) {
+            let Some(entry) = index.entry_by_path(path.as_bstr()) else {
+                continue;
+            };
+            if !sparse && entry.flags.contains(Flags::SKIP_WORKTREE) {
+                skipped.push(path.as_bstr());
+            }
+            if entry.flags.contains(Flags::ASSUME_VALID) {
+                assumed.push(path.clone());
+            }
+        }
         let mut index_info = Vec::new();
         for (path, state) in states {
             // A mode-0 record removes every stage of the path; the entries follow.
@@ -202,18 +223,13 @@ impl Repository {
             .stdin(index_info)
             .run(&Interrupt::new())?
             .ensure_success()?;
-        if !left_out.is_empty() {
-            self.git()
-                .args(["update-index", "--skip-worktree", "-z", "--stdin"])
-                .stdin(nul_joined(&left_out))
-                .run(&Interrupt::new())?
-                .ensure_success()?;
-        }
 
         let repo = self.gix();
         let restored: HashSet<&BStr> = states.iter().map(|(path, _)| path.as_bstr()).collect();
         for (path, state) in states {
-            if state.worktree == WorktreeState::Missing {
+            if state.worktree == WorktreeState::Missing
+                || state.worktree == WorktreeState::LeftOut && left_out.contains(path.as_bstr())
+            {
                 let existed = std::fs::symlink_metadata(self.worktree_path(path.as_bstr()))
                     .is_ok_and(|metadata| !metadata.is_dir());
                 self.remove_file(path.as_bstr())?;
@@ -230,7 +246,10 @@ impl Repository {
                     self.make_room(path.as_bstr(), &restored)?;
                     self.write_file(&repo, path.as_bstr(), mode, oid)?;
                 }
-                WorktreeState::MatchesIndex => {
+                WorktreeState::LeftOut
+                    if left_out.contains(path.as_bstr())
+                        || state.index.iter().any(|entry| entry.mode == MODE_GITLINK) => {}
+                WorktreeState::MatchesIndex | WorktreeState::LeftOut => {
                     self.make_room(path.as_bstr(), &restored)?;
                     from_index.extend_from_slice(path);
                     from_index.push(0);
@@ -244,40 +263,41 @@ impl Repository {
                 .run(&Interrupt::new())?
                 .ensure_success()?;
         }
+        self.update_entries("--skip-worktree", &skipped.into_vec())?;
+        self.update_entries("--assume-unchanged", &assumed)?;
         // The entries written above carry no stat data.
         self.refresh_index()
     }
 
-    /// The files of `states` that a sparse checkout leaves out: outside the chosen folders, not
-    /// on disk, and not on disk when they were recorded either.
+    /// The files of `states` that a sparse checkout is to leave out: outside the chosen folders,
+    /// and left out when they were recorded or, where only the index was, not on disk now.
     fn left_out(&self, states: &[(BString, PathState)]) -> Result<Vec<BString>, GitError> {
-        if !self.is_sparse_checkout() {
-            return Ok(Vec::new());
-        }
         let absent: Vec<BString> = states
             .iter()
             .filter(|(path, state)| {
-                matches!(state.index.as_slice(), [entry] if entry.stage == 0)
-                    && state.worktree == WorktreeState::Unrecorded
-                    && self.is_gone(path.as_bstr())
+                is_plain(&state.index)
+                    && match state.worktree {
+                        WorktreeState::LeftOut => true,
+                        WorktreeState::Unrecorded => self.is_gone(path.as_bstr()),
+                        _ => false,
+                    }
             })
             .map(|(path, _)| path.clone())
             .collect();
-        if absent.is_empty() {
-            return Ok(absent);
+        self.outside(absent)
+    }
+
+    /// `git update-index <option>` for the index entries of `paths`.
+    pub(crate) fn update_entries(&self, option: &str, paths: &[BString]) -> Result<(), GitError> {
+        if paths.is_empty() {
+            return Ok(());
         }
-        let output = self
-            .git()
-            .args(["sparse-checkout", "check-rules", "-z"])
-            .stdin(nul_joined(&absent))
-            .background_read()
+        self.git()
+            .args(["update-index", option, "-z", "--stdin"])
+            .stdin(nul_joined(paths))
             .run(&Interrupt::new())?
             .ensure_success()?;
-        let chosen: HashSet<&[u8]> = output.stdout.split(|&byte| byte == 0).collect();
-        Ok(absent
-            .into_iter()
-            .filter(|path| !chosen.contains(path.as_slice()))
-            .collect())
+        Ok(())
     }
 
     /// Whether nothing is on disk at `path`.
@@ -369,6 +389,7 @@ impl Repository {
         path: &BStr,
         entries: &[IndexEntry],
         status: Option<&&StatusEntry>,
+        hidden: bool,
         store: Store,
     ) -> Result<WorktreeState, GitError> {
         if entries.iter().any(|entry| entry.mode == MODE_GITLINK) {
@@ -385,7 +406,7 @@ impl Repository {
         // the only copy.
         let unstaged =
             status.is_some_and(|entry| entry.worktree.is_some() || entry.conflict.is_some());
-        if staged && !conflicted && !unstaged {
+        if staged && !conflicted && !unstaged && !hidden {
             return Ok(WorktreeState::MatchesIndex);
         }
         let absolute = self.worktree_path(path);
@@ -430,9 +451,16 @@ impl Repository {
                     .map_err(|error| GitError::gix(format!("cannot hash {path}"), error))?
             }
         };
-        Ok(WorktreeState::File {
-            mode,
-            oid: oid.into(),
+        let oid = Oid::from(oid);
+        // A hidden file may be unchanged all the same.
+        let as_staged = matches!(
+            entries,
+            [entry] if entry.stage == 0 && (entry.mode, entry.oid) == (mode, oid)
+        );
+        Ok(if as_staged && !unstaged {
+            WorktreeState::MatchesIndex
+        } else {
+            WorktreeState::File { mode, oid }
         })
     }
 
@@ -479,6 +507,14 @@ impl Repository {
 /// a file (`ENOTDIR`).
 pub(crate) fn is_absent(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+/// The marks of an index entry whose file git is told not to look at.
+const HIDDEN: Flags = Flags::SKIP_WORKTREE.union(Flags::ASSUME_VALID);
+
+/// Whether `entries` is one file without a conflict.
+fn is_plain(entries: &[IndexEntry]) -> bool {
+    matches!(entries, [entry] if entry.stage == 0)
 }
 
 /// Every index entry for exactly `path`, in stage order; for a file in a folder the index

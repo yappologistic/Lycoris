@@ -114,7 +114,12 @@ impl Repository {
         request: &DiffRequest,
         interrupt: &Interrupt,
     ) -> Result<lycoris_diff::Diff, GitError> {
-        let mut args: Vec<String> = vec![
+        let mut args: Vec<String> = Vec::new();
+        if request.target == DiffTarget::Staged {
+            // git finds nothing at a path inside a folder that the index holds as one entry.
+            args.extend(["-c".into(), "index.sparse=false".into()]);
+        }
+        args.extend([
             "diff".into(),
             "--no-color".into(),
             "--no-ext-diff".into(),
@@ -123,7 +128,7 @@ impl Repository {
             "--dst-prefix=b/".into(),
             "--submodule=short".into(),
             format!("--unified={}", request.context_lines),
-        ];
+        ]);
         if request.whitespace == Whitespace::IgnoreAll {
             args.push("--ignore-all-space".into());
         }

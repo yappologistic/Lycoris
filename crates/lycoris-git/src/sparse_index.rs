@@ -11,12 +11,15 @@
 //! is not. The status and the list of all files are asked of git, which has its own shortcuts.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use bstr::{BStr, BString, ByteSlice as _};
 use gix::index::entry::{Flags, Mode, Stat};
 
-use crate::many_paths::{TreeEntries, TreeEntry};
-use crate::{GitError, Oid, Repository};
+use crate::index::nul_joined;
+use crate::many_paths::{DistinctPaths, TreeEntries, TreeEntry};
+use crate::oplog::paths::self_and_parents;
+use crate::{GitError, Interrupt, Oid, Repository};
 
 /// The folders an index holds as one entry, and what their trees have at some paths.
 pub(crate) struct FoldedFolders<'a> {
@@ -74,31 +77,111 @@ impl Repository {
         Ok(found.map(|entry| entry.oid))
     }
 
-    /// Whether the working tree is a sparse checkout.
+    /// Whether the working tree is a sparse checkout, as the configuration on disk says now:
+    /// `git sparse-checkout` may have run since the repository was opened.
     pub(crate) fn is_sparse_checkout(&self) -> bool {
-        is_sparse_checkout(&self.gix())
+        is_sparse_checkout(&self.fresh_gix().unwrap_or_else(|_| self.gix()))
     }
 
-    /// The files of `paths` that are tracked and gone from the disk, in a sparse checkout.
-    /// `git add` cannot stage that for one outside the chosen folders: without `--sparse` it
-    /// refuses the path, and with it it finds no such file. A file the checkout leaves out is
-    /// not gone.
-    pub(crate) fn deleted_outside(&self, paths: &[BString]) -> Result<Vec<BString>, GitError> {
-        if !self.is_sparse_checkout() {
+    /// The files of `paths` outside the chosen folders of a sparse checkout; none when it is no
+    /// sparse checkout.
+    pub(crate) fn outside(&self, paths: Vec<BString>) -> Result<Vec<BString>, GitError> {
+        if paths.is_empty()
+            || !self.is_sparse_checkout()
+            // Without the file nothing is left out, and git refuses to answer.
+            || !self.layout().git_dir.join("info/sparse-checkout").exists()
+        {
             return Ok(Vec::new());
         }
-        let index = self.read_index()?;
-        let gone = |path: &BStr| {
-            index
-                .entry_by_path(path)
-                .is_some_and(|entry| !entry.flags.contains(Flags::SKIP_WORKTREE))
-                && self.is_gone(path)
-        };
+        let output = self
+            .git()
+            .args(["sparse-checkout", "check-rules", "-z"])
+            .stdin(nul_joined(&paths))
+            .background_read()
+            .run(&Interrupt::new())?
+            .ensure_success()?;
+        let chosen: HashSet<&[u8]> = output.stdout.split(|&byte| byte == 0).collect();
         Ok(paths
-            .iter()
-            .filter(|path| gone(path.as_bstr()))
-            .cloned()
+            .into_iter()
+            .filter(|path| !chosen.contains(path.as_slice()))
             .collect())
+    }
+
+    /// Stages `paths` in a sparse checkout. `git add` cannot stage that a file outside the
+    /// chosen folders is gone: without `--sparse` it refuses the path, and with it it finds no
+    /// such file. So what is gone is staged on its own.
+    pub(crate) fn stage_sparse(&self, paths: &[BString]) -> Result<(), GitError> {
+        let given: HashSet<&BStr> = paths.iter().map(|path| without_slash(path)).collect();
+        let index = self.read_index()?;
+        let mut gone = DistinctPaths::default();
+        let mut within = HashSet::new();
+        for entry in index.entries() {
+            // A file the checkout leaves out is not gone.
+            if entry.mode == Mode::DIR || entry.flags.contains(Flags::SKIP_WORKTREE) {
+                continue;
+            }
+            let path = entry.path(&index);
+            let covering = self_and_parents(path).find(|path| given.contains(path));
+            if let Some(covering) = covering
+                && self.is_gone(path)
+            {
+                gone.push(path);
+                within.insert(covering);
+            }
+        }
+        let rest: Vec<BString> = paths
+            .iter()
+            .filter_map(|given| {
+                let path = without_slash(given);
+                let on_disk = self.worktree_path(path);
+                if std::fs::symlink_metadata(&on_disk).is_ok_and(|metadata| metadata.is_dir()) {
+                    holds_a_file(&on_disk).then(|| given.clone())
+                } else if self.is_gone(path) && within.contains(path) {
+                    None
+                } else {
+                    // One that is neither on disk nor tracked is for git to complain about.
+                    Some(path.to_owned())
+                }
+            })
+            .collect();
+        self.add_all(&rest)?;
+        self.stage_deletions(&gone.into_vec())
+    }
+
+    /// Takes the files `paths`, which are not on disk, out of the index.
+    pub(crate) fn stage_deletions(&self, paths: &[BString]) -> Result<(), GitError> {
+        self.update_entries("--remove", paths)
+    }
+
+    /// Runs `action`, which changes only the index. git forgets there that a sparse checkout
+    /// leaves a file out when it writes the file's entry, and then counts the file as deleted;
+    /// this marks such files again.
+    pub(crate) fn keeping_files_left_out(
+        &self,
+        action: impl FnOnce() -> Result<(), GitError>,
+    ) -> Result<(), GitError> {
+        if !self.is_sparse_checkout() {
+            return action();
+        }
+        let before = self.read_index()?;
+        let left_out: HashSet<&BStr> = before
+            .entries()
+            .iter()
+            .filter(|entry| entry.flags.contains(Flags::SKIP_WORKTREE) || entry.mode == Mode::DIR)
+            .map(|entry| without_slash(entry.path(&before)))
+            .collect();
+        action()?;
+        let after = self.read_index()?;
+        let forgotten: Vec<BString> = after
+            .entries()
+            .iter()
+            .filter(|entry| entry.stage_raw() == 0 && !entry.flags.contains(Flags::SKIP_WORKTREE))
+            .map(|entry| entry.path(&after))
+            .filter(|path| self_and_parents(path).any(|path| left_out.contains(path)))
+            .filter(|path| self.is_gone(path))
+            .map(ToOwned::to_owned)
+            .collect();
+        self.update_entries("--skip-worktree", &forgotten)
     }
 
     /// Replaces each folded folder that is not the same in both readings by its files, so that
@@ -164,14 +247,29 @@ fn is_sparse_checkout(repo: &gix::Repository) -> bool {
     repo.config_snapshot().boolean("core.sparseCheckout") == Some(true)
 }
 
+fn without_slash(path: &[u8]) -> &BStr {
+    path.strip_suffix(b"/").unwrap_or(path).as_bstr()
+}
+
+/// Whether `path` is a file, or a folder with one somewhere in it.
+fn holds_a_file(path: &Path) -> bool {
+    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return true;
+    }
+    // A folder that cannot be read is for git to complain about.
+    std::fs::read_dir(path).map_or(true, |entries| {
+        entries.flatten().any(|entry| holds_a_file(&entry.path()))
+    })
+}
+
 /// Whether `index` is that of a sparse checkout with files outside the chosen folders.
-pub(crate) fn leaves_files_out(repo: &gix::Repository, index: &gix::index::State) -> bool {
+pub(crate) fn leaves_files_out(repo: &Repository, index: &gix::index::State) -> bool {
     let entries = index.entries();
     index.is_sparse()
-        || is_sparse_checkout(repo)
-            && entries
-                .iter()
-                .any(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
+        || entries
+            .iter()
+            .any(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
+            && repo.is_sparse_checkout()
 }
 
 /// The folders `index` holds as one entry, each with its tree.

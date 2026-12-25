@@ -139,6 +139,7 @@ fn git_dir_file_bytes(relative: &[u8]) -> Invalidation {
         b"MERGE_HEAD" | b"CHERRY_PICK_HEAD" | b"REVERT_HEAD" | b"BISECT_LOG" | b"MERGE_MSG"
         | b"rebase-merge" | b"rebase-apply" | b"sequencer" => Invalidation::Operation,
         b"ORIG_HEAD" | b"FETCH_HEAD" => Invalidation::Refs,
+        b"config.worktree" => Invalidation::Config,
         _ => Invalidation::None,
     }
 }
@@ -285,6 +286,7 @@ fn git_dir_file(relative: &Path) -> Invalidation {
         "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "BISECT_LOG" | "MERGE_MSG"
         | "rebase-merge" | "rebase-apply" | "sequencer" => Invalidation::Operation,
         "ORIG_HEAD" | "FETCH_HEAD" => Invalidation::Refs,
+        "config.worktree" => Invalidation::Config,
         _ => Invalidation::None,
     }
 }
@@ -465,6 +467,7 @@ mod tests {
             ("/r/.git/logs/HEAD", Invalidation::None),
             ("/r/.git/packed-refs", Invalidation::Refs),
             ("/r/.git/config", Invalidation::Config),
+            ("/r/.git/config.worktree", Invalidation::Config),
             ("/r/.git/info/exclude", Invalidation::Ignore),
             ("/r/.git/objects/ab/cdef", Invalidation::None),
             ("/r/.git/gc.pid", Invalidation::None),
@@ -523,6 +526,7 @@ mod tests {
             ("/r/.git/index", Invalidation::None),
             ("/r/.git/refs/heads/main", Invalidation::Refs),
             ("/r/.git/config", Invalidation::Config),
+            ("/r/.git/config.worktree", Invalidation::None),
             ("/wt/file.txt", Invalidation::Status),
         ];
         for (path, expected) in cases {

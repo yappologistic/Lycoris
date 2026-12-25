@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bstr::{BStr, BString, ByteSlice as _};
 
-use crate::oplog::paths::self_and_parents;
+use crate::oplog::paths::{expand_paths, self_and_parents};
 use crate::{Change, GitError, Interrupt, Oid, RefError, Repository};
 
 /// What a stash asked for before the first commit is refused with.
@@ -209,6 +209,7 @@ impl Repository {
             return Ok(None);
         }
         self.stash_is_possible()?;
+        self.refuse_stash_outside(paths)?;
         let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
         if let Some(message) = message {
             args.extend(["-m", message]);
@@ -274,6 +275,7 @@ impl Repository {
             return Ok(None);
         }
         self.stash_is_possible()?;
+        self.refuse_stash_of_files_left_out()?;
         let mut command = self.git().args(["stash", "push", "--quiet", "--staged"]);
         if let Some(message) = message {
             command = command.args(["-m", message]);
@@ -311,6 +313,48 @@ impl Repository {
             .collect();
         match marked_to_add(&marked) {
             Some(reason) => Err(GitError::Refused { reason }),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses to stash single paths outside the chosen folders of a sparse checkout: git makes
+    /// the entry and then fails before it takes the changes out of the working tree.
+    fn refuse_stash_outside(&self, paths: &[BString]) -> Result<(), GitError> {
+        if !self.is_sparse_checkout() {
+            return Ok(());
+        }
+        let status = self.status(&Interrupt::new())?;
+        match self.outside(expand_paths(paths, &status))?.first() {
+            Some(path) => Err(GitError::Refused {
+                reason: format!(
+                    "Can't stash {path} by itself: it is outside the folders of this sparse \
+                     checkout. Stash all changes, or add its folder to the checkout first."
+                ),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses to stash what is staged while a sparse checkout leaves one of the files out: git
+    /// makes the entry and then fails, as it looks for the file on disk.
+    fn refuse_stash_of_files_left_out(&self) -> Result<(), GitError> {
+        if !self.is_sparse_checkout() {
+            return Ok(());
+        }
+        let status = self.status(&Interrupt::new())?;
+        let left_out = status.entries.iter().find(|entry| {
+            entry.index.is_some_and(|change| change != Change::Deleted)
+                && entry.worktree.is_none()
+                && self.is_gone(entry.path.as_bstr())
+        });
+        match left_out {
+            Some(entry) => Err(GitError::Refused {
+                reason: format!(
+                    "Can't stash only what is staged: {} is staged but not on disk, outside \
+                     the folders of this sparse checkout. Stash all changes instead.",
+                    entry.path
+                ),
+            }),
             None => Ok(()),
         }
     }
