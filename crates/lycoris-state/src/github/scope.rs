@@ -1101,8 +1101,13 @@ impl<S: GitHubScope> ScopeSync<S> {
     /// dropped and a new one starts, and the probe goes out without its ETag (a "304
     /// unchanged" from it cannot vouch for a value read before the write). Once
     /// [`is_fetching`](Self::is_fetching) is false again the value was read after the call.
+    ///
+    /// The ETag is forgotten, here and in the cache, not only left out once: when this read
+    /// fails (offline, an outage) or is never made (the screen closed, the app quit), the one
+    /// that replaces it must not send it either.
     pub fn refresh_after_write(&mut self, cx: &mut Context<'_, Self>) {
         self.fetch = None;
+        self.validators.probe_etag = None;
         self.revalidate(Asked::AfterWrite, cx);
     }
 
@@ -1206,7 +1211,20 @@ impl<S: GitHubScope> ScopeSync<S> {
             .is_none_or(|value| self.scope.probe_covers(value));
         let cache = self.context.cache.clone();
         let key = self.sync_key.clone();
-        let stored = cx.background_spawn(async move { cache.sync_state(&key) });
+        let stored = cx.background_spawn(async move {
+            let state = cache.sync_state(&key)?;
+            if asked == Asked::AfterWrite
+                && let Some(state) = &state
+                && state.etag.is_some()
+            {
+                let unvouched = SyncState {
+                    etag: None,
+                    ..state.clone()
+                };
+                cache.set_sync_state(&key, &unvouched)?;
+            }
+            Ok::<_, StoreError>(state)
+        });
         self.fetch = Some(cx.spawn(async move |this, cx| {
             // "Clear cache" and signing out delete the stored validators together with the rows
             // they vouch for; sending them anyway would earn a 304 for data no longer cached.
@@ -1215,15 +1233,15 @@ impl<S: GitHubScope> ScopeSync<S> {
                 Ok(Some(_)) | Err(_) if has_value => validators,
                 _ => Validators::default(),
             };
-            // After a write the probe cannot vouch for the value, nor for one it does not
-            // cover: without its ETag it goes out beside the fetch, which reads the value anew.
-            let validators = if asked == Asked::AfterWrite || !covered {
+            // A probe cannot vouch for a value it does not cover: without its ETag it goes out
+            // beside the fetch, which reads the value anew (as after a write).
+            let validators = if covered {
+                validators
+            } else {
                 Validators {
                     probe_etag: None,
                     ..validators
                 }
-            } else {
-                validators
             };
             // Requests and decoding run on the background executor; partial values come back
             // here, latest first, while the fetch runs. Dropping this task (a newer
