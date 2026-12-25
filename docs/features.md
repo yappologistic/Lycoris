@@ -338,6 +338,7 @@ Open it from the sidebar or with "Show releases" in the palette.
 - "Save as draft" and "Pre-release".
   The button says what happens: "Publish release", "Save draft" or "Update release" (`Ctrl+Enter`).
 - If GitHub refuses (a tag that already has a release, a target it does not know), the reason shows in the dialog and nothing is lost.
+- Closing the dialog keeps what you typed. The next time it opens, the text is back, with a button to discard it.
 - "Delete release" asks first; the release and its uploaded files go, the tag stays.
 - Files: "Add files…", or drop them on the dialog.
   Each shows its size and progress, and can be cancelled, removed or replaced.

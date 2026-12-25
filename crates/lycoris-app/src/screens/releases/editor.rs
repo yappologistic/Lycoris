@@ -13,7 +13,8 @@
 //!   previous release; the answer fills an empty title and is added after any notes typed.
 //! - **Save as draft** and **Pre-release** toggles. The primary button says what happens:
 //!   "Publish release", "Save draft" or "Update release" (`Ctrl+Enter`, or Enter outside the
-//!   notes); Esc cancels.
+//!   notes); Esc closes. What was typed is kept in the [`DraftStore`](lycoris_state::DraftStore)
+//!   until it is saved or discarded, so the form opens again as it was left.
 //! - The write goes through [`GitHubWrites`](lycoris_state::GitHubWrites) and refreshes the
 //!   Releases scope. GitHub's refusals stay in the dialog in words ("This tag already has a
 //!   release."); success closes it and posts a notice with Open.
@@ -36,7 +37,10 @@ use lycoris_git::{Oid, RemoteRepo};
 use lycoris_github::{
     NotesRequest, Release, ReleaseForm, ReleaseId, RepoRef, SavedRelease, WriteRequest,
 };
-use lycoris_state::{NewNotice, NewWrite, NoticeAction, WriteError};
+use lycoris_state::{
+    Draft, DraftItem, DraftKey, DraftSlot, GitHubDraftKey, NewNotice, NewWrite, NoticeAction,
+    ReleaseDraft, WriteError,
+};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
     Button, Dialog, DialogWidth, Placeholder, Select, StyledExt as _, Surface, Tabs, TextArea,
@@ -46,7 +50,7 @@ use lycoris_ui::{
 use self::files::Files;
 use crate::markdown::{self, LinkContext, MarkdownView, Rendered};
 use crate::operations::dialog::ConfirmDialog;
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 use crate::{AppState, notices};
 
 /// The notes' tabs.
@@ -101,6 +105,10 @@ impl SaveKind {
 }
 
 /// The create-or-edit release dialog (module docs).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "two switches of the form and two facts about it; none excludes another"
+)]
 pub struct ReleaseEditor {
     repo: RemoteRepo,
     editing: Option<Editing>,
@@ -125,6 +133,12 @@ pub struct ReleaseEditor {
     files: Files,
     /// The job with its files is done: the dialog closes when it is next drawn.
     finished: bool,
+    /// What the form showed when it opened, before a kept draft filled it.
+    opened: ReleaseDraft,
+    /// Where what is typed is kept; `None` while signed out of the host.
+    kept: Option<DraftKey>,
+    /// The form was filled from a kept draft, which "Discard" throws away.
+    restored: bool,
     subscriptions: Vec<Subscription>,
 }
 
@@ -164,6 +178,18 @@ fn local_refs(repo: &RemoteRepo, cx: &App) -> (Vec<(String, Oid)>, Vec<String>) 
         crate::pull_requests::remote_branches(&snapshot, &remote)
     });
     (tags, branches)
+}
+
+/// Where the form of release `id` of `repo` (a new one without an id) is kept; `None` while
+/// signed out of the host.
+fn draft_key(repo: &RemoteRepo, id: Option<ReleaseId>, cx: &App) -> Option<DraftKey> {
+    let session = AppState::global(cx).session.read(cx);
+    Some(DraftKey::GitHub(GitHubDraftKey {
+        account: session.account_for_repo(repo)?.key.clone(),
+        repo: repo.clone(),
+        item: id.map_or(DraftItem::NewRelease, |id| DraftItem::Release(id.0)),
+        slot: DraftSlot::Comment,
+    }))
 }
 
 impl ReleaseEditor {
@@ -215,6 +241,15 @@ impl ReleaseEditor {
             area.set_text(&notes_text, cx);
             area
         });
+        let opened = ReleaseDraft {
+            tag: release.map_or_else(String::new, |release| release.tag.clone()),
+            target: String::new(),
+            title: title.read(cx).text().to_owned(),
+            notes: notes_text.clone(),
+            draft: release.is_some_and(|release| release.is_draft),
+            prerelease: release.is_some_and(|release| release.is_prerelease),
+        };
+        let kept = draft_key(&repo, release.and_then(|release| release.id), cx);
         let (tags, branches) = local_refs(&repo, cx);
         let mut subscriptions: Vec<Subscription> = [&tag, &target, &title]
             .into_iter()
@@ -275,14 +310,89 @@ impl ReleaseEditor {
             error: None,
             files: Files::of(on_release),
             finished: false,
+            opened,
+            kept,
+            restored: false,
             subscriptions,
         };
+        editor.restore_draft(cx);
         editor.follow_uploads(cx);
         editor
     }
 
-    /// A field changed: the last refusal no longer applies.
+    /// A field changed: the last refusal no longer applies, and what is typed is kept.
     fn edited(&mut self, cx: &mut Context<'_, Self>) {
+        self.error = None;
+        self.keep_draft(cx);
+        cx.notify();
+    }
+
+    /// Fills the form from the draft an earlier editor of this release left, from memory (the
+    /// first frame shows it).
+    fn restore_draft(&mut self, cx: &mut Context<'_, Self>) {
+        let drafts = AppState::global(cx).drafts.read(cx);
+        let draft = self.kept.as_ref().and_then(|key| drafts.get(key));
+        let Some(Draft::Release(draft)) = draft.cloned() else {
+            return;
+        };
+        if draft != self.opened {
+            self.fill(&draft, cx);
+            self.restored = true;
+        }
+    }
+
+    fn fill(&mut self, form: &ReleaseDraft, cx: &mut Context<'_, Self>) {
+        for (field, text) in [
+            (&self.tag, &form.tag),
+            (&self.target, &form.target),
+            (&self.title, &form.title),
+        ] {
+            field.update(cx, |field, cx| field.set_text(text, cx));
+        }
+        self.notes
+            .update(cx, |area, cx| area.set_text(&form.notes, cx));
+        self.draft = form.draft;
+        self.prerelease = form.prerelease;
+    }
+
+    /// Keeps the form as it is now (in memory now, on disk once typing stops); a form as it
+    /// opened is nothing to keep.
+    fn keep_draft(&self, cx: &mut Context<'_, Self>) {
+        let Some(key) = self.kept.clone() else {
+            return;
+        };
+        let form = ReleaseDraft {
+            tag: self.tag.read(cx).text().to_owned(),
+            target: self.target.read(cx).text().to_owned(),
+            title: self.title.read(cx).text().to_owned(),
+            notes: self.notes.read(cx).text().to_owned(),
+            draft: self.draft,
+            prerelease: self.prerelease,
+        };
+        let store = AppState::global(cx).drafts.clone();
+        store.update(cx, |store, cx| {
+            if form == self.opened {
+                store.clear(&key, cx);
+            } else {
+                store.set(key, Draft::Release(form), cx);
+            }
+        });
+    }
+
+    /// GitHub has the form: there is no draft of it any more.
+    fn forget_draft(&self, cx: &mut Context<'_, Self>) {
+        if let Some(key) = &self.kept {
+            let store = AppState::global(cx).drafts.clone();
+            store.update(cx, |store, cx| store.clear(key, cx));
+        }
+    }
+
+    /// "Discard": the form as it was before anything was typed.
+    fn discard_draft(&mut self, cx: &mut Context<'_, Self>) {
+        self.forget_draft(cx);
+        let opened = self.opened.clone();
+        self.fill(&opened, cx);
+        self.restored = false;
         self.error = None;
         cx.notify();
     }
@@ -400,12 +510,14 @@ impl ReleaseEditor {
     /// Sets "Save as draft".
     pub fn set_draft(&mut self, draft: bool, cx: &mut Context<'_, Self>) {
         self.draft = draft;
+        self.keep_draft(cx);
         cx.notify();
     }
 
     /// Sets "Pre-release".
     pub fn set_prerelease(&mut self, prerelease: bool, cx: &mut Context<'_, Self>) {
         self.prerelease = prerelease;
+        self.keep_draft(cx);
         cx.notify();
     }
 
@@ -556,16 +668,27 @@ impl ReleaseEditor {
         let tag = form.tag_name;
         let submitted = submit(account, label, request, self.sync_key.clone(), cx);
         let window_handle = window.window_handle();
+        let editor = cx.entity_id();
         self.error = None;
-        self.saving = Some(cx.spawn(async move |this, cx| {
+        // GitHub's answer counts even when the dialog closes first: it is said, and what was
+        // typed stays kept only when nothing was saved.
+        let this = cx.entity();
+        self.saving = Some(cx.spawn(async move |_, cx| {
             let result = submitted.await;
+            this.update(cx, |this, cx| {
+                this.saving = None;
+                if result.is_ok() {
+                    this.forget_draft(cx);
+                }
+                cx.notify();
+            });
             let saved = match result.map(|body| SavedRelease::from_response(&body)) {
                 Ok(Ok(saved)) => saved,
                 Ok(Err(error)) => {
                     // GitHub saved it, but its answer could not be read: say so and close.
                     let note = error.to_string();
                     cx.update_window(window_handle, |_, window, cx| {
-                        close_dialog(window, cx);
+                        close_if_shown(editor, window, cx);
                         notices::post(NewNotice::warning(kind.done(&tag)).detail(note), cx);
                     })
                     .ok();
@@ -573,16 +696,22 @@ impl ReleaseEditor {
                 }
                 Err(error) => {
                     this.update(cx, |this, cx| {
-                        this.saving = None;
-                        this.error = Some(refusal(&error, "saving the release"));
+                        let error = refusal(&error, "saving the release");
+                        if !crate::repositories::is_showing(cx.entity_id(), cx) {
+                            notices::post(
+                                NewNotice::error(format!("{tag} was not saved"))
+                                    .detail(error.clone()),
+                                cx,
+                            );
+                        }
+                        this.error = Some(error);
                         cx.notify();
-                    })
-                    .ok();
+                    });
                     return;
                 }
             };
             cx.update_window(window_handle, |_, window, cx| {
-                close_dialog(window, cx);
+                close_if_shown(editor, window, cx);
                 notices::post(
                     NewNotice::success(kind.done(&saved.tag_name))
                         .action(NoticeAction::Open(saved.html_url.into())),
@@ -904,6 +1033,21 @@ impl Render for ReleaseEditor {
                     .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
             )
         });
+        let discard = self.restored.then(|| {
+            let label = if self.editing.is_some() {
+                "Discard changes"
+            } else {
+                "Discard draft"
+            };
+            let first = delete.is_none();
+            div().when(first, gpui::Styled::mr_auto).child(
+                Button::new("release-discard", label)
+                    .ghost()
+                    .disabled(saving)
+                    .tooltip("Clears what you typed before and did not save", None)
+                    .on_click(cx.listener(|this, _, _, cx| this.discard_draft(cx))),
+            )
+        });
         let dialog = Dialog::new("release-editor", heading)
             .width(DialogWidth::Lg)
             .on_confirm(dialog_handler(cx, Self::save))
@@ -921,6 +1065,7 @@ impl Render for ReleaseEditor {
                     .children(error),
             )
             .when_some(delete, Dialog::footer)
+            .when_some(discard, Dialog::footer)
             .footer(
                 // Closing does not stop the uploads, so it is not called cancelling then.
                 Button::new("release-cancel", if uploading { "Close" } else { "Cancel" })

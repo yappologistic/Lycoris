@@ -164,7 +164,7 @@ pub use lycoris_store::BranchSort;
 mod drafts;
 pub use drafts::{
     CommitDraft, CommitMessage, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot,
-    DraftStore, DraftStoreEvent, GitHubDraftKey,
+    DraftStore, DraftStoreEvent, GitHubDraftKey, ReleaseDraft,
 };
 pub use github::{
     PendingReview, PendingReviewEvent, PendingReviewScope, PendingReviewValue,

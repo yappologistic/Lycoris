@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use lycoris_git::RemoteRepo;
 use lycoris_state::{
-    CommitDraft, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot, DraftStore,
-    GitHubDraftKey,
+    CommitDraft, CommitMessage, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot,
+    DraftStore, GitHubDraftKey, ReleaseDraft,
 };
 use lycoris_store::{AccountKey, DataDb, DraftChange, DraftRowKey, ItemDraftKey, Paths};
 
@@ -117,6 +117,21 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
         (
             key(DraftItem::Pull(12), DraftSlot::ReviewSummary),
             Draft::text("Two nits"),
+        ),
+        (
+            key(DraftItem::NewRelease, DraftSlot::Comment),
+            Draft::Release(ReleaseDraft {
+                tag: "v2.0.0".into(),
+                prerelease: true,
+                ..ReleaseDraft::default()
+            }),
+        ),
+        (
+            key(DraftItem::Release(7), DraftSlot::Comment),
+            Draft::Release(ReleaseDraft {
+                notes: "Faster".into(),
+                ..ReleaseDraft::default()
+            }),
         ),
         (
             key(DraftItem::NewIssue, DraftSlot::Comment),

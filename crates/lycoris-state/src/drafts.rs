@@ -93,6 +93,10 @@ pub enum DraftItem {
         /// The local branch with the changes.
         head: String,
     },
+    /// The new-release form of the repository.
+    NewRelease,
+    /// The form of the existing release with this id.
+    Release(u64),
 }
 
 /// Which box of an item a draft belongs to.
@@ -138,6 +142,25 @@ pub enum Draft {
     },
     /// A commit message with its choices.
     Commit(CommitDraft),
+    /// A release's form.
+    Release(ReleaseDraft),
+}
+
+/// The release form's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseDraft {
+    /// The tag typed.
+    pub tag: String,
+    /// The branch or commit typed for a new tag.
+    pub target: String,
+    /// The title.
+    pub title: String,
+    /// The notes.
+    pub notes: String,
+    /// "Save as draft" is on.
+    pub draft: bool,
+    /// "Pre-release" is on.
+    pub prerelease: bool,
 }
 
 /// The commit composer's content (summary, description, Amend and co-authors).
@@ -203,6 +226,14 @@ impl Draft {
                     && commit.co_authors.is_empty()
                     && commit.set_aside.iter().all(CommitMessage::is_empty)
             }
+            Draft::Release(release) => [
+                &release.tag,
+                &release.target,
+                &release.title,
+                &release.notes,
+            ]
+            .iter()
+            .all(|field| field.trim().is_empty()),
         }
     }
 
@@ -210,7 +241,7 @@ impl Draft {
     pub fn body(&self) -> Option<&str> {
         match self {
             Draft::Text { body } => Some(body),
-            Draft::Titled { .. } | Draft::Commit(_) => None,
+            Draft::Titled { .. } | Draft::Commit(_) | Draft::Release(_) => None,
         }
     }
 }
@@ -552,6 +583,8 @@ fn row_key(key: &DraftKey) -> DraftRowKey {
                 DraftItem::Issue(number) => format!("issue/{number}"),
                 DraftItem::NewIssue => "new-issue".to_owned(),
                 DraftItem::NewPull { head } => format!("new-pull/{head}"),
+                DraftItem::NewRelease => "new-release".to_owned(),
+                DraftItem::Release(id) => format!("release/{id}"),
             },
             thread: match &key.slot {
                 DraftSlot::Comment => String::new(),
@@ -585,6 +618,10 @@ fn draft_key(row: &DraftRowKey) -> Option<DraftKey> {
     };
     let item = if key.item == "new-issue" {
         DraftItem::NewIssue
+    } else if key.item == "new-release" {
+        DraftItem::NewRelease
+    } else if let Some(id) = key.item.strip_prefix("release/") {
+        DraftItem::Release(id.parse().ok()?)
     } else if let Some(number) = key.item.strip_prefix("pull/") {
         DraftItem::Pull(number.parse().ok()?)
     } else if let Some(number) = key.item.strip_prefix("issue/") {

@@ -447,6 +447,7 @@ impl Composer {
                 DraftItem::Issue(number) => format!("{repo}/issues/{number}"),
                 DraftItem::NewIssue => format!("{repo}/issues/new"),
                 DraftItem::NewPull { .. } => format!("{repo}/compare"),
+                DraftItem::NewRelease | DraftItem::Release(_) => format!("{repo}/releases"),
             },
             _ => repo,
         }
