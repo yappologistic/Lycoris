@@ -21,8 +21,8 @@ use lycoris_theme::ActiveTheme as _;
 use lycoris_theme::metrics;
 use lycoris_ui::github::{CiDot, CiState, ItemState, StatePill};
 use lycoris_ui::{
-    BranchName, Button, ButtonSize, DiffStat, DiffStatSize, Icon, IconButton, PopoverAnchor,
-    PopoverPadding, PopoverPlacement, PopoverSurface, StyledExt as _, Tooltip,
+    BranchName, Button, ButtonSize, DiffStat, DiffStatSize, HoverFill as _, Icon, IconButton,
+    PopoverAnchor, PopoverPadding, PopoverPlacement, PopoverSurface, StyledExt as _, Tooltip,
 };
 
 use super::{DetailEvent, PullRequestDetail, Tab, changes};
@@ -689,7 +689,7 @@ impl PullRequestDetail {
             .gap_0p5()
             .rounded(metrics::RADIUS_SM)
             .cursor_pointer()
-            .hover(|chip| chip.bg(colors.field_hover))
+            .hover_fill(colors.field_hover)
             .when(open, |chip| chip.bg(colors.field_hover))
             .tooltip(Tooltip::builder("Change base branch", None))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_base_picker(window, cx)))

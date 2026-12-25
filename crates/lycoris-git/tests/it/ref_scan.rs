@@ -325,3 +325,67 @@ fn branch_times_come_from_the_commit_for_refs_outside_the_graph() {
     assert!(times["fresh"] > times["feature"], "{times:?}");
     assert_eq!(times["fresh"], times["origin/main"]);
 }
+
+/// `git pack-refs` (which `git gc` runs in the background) moves refs from files into
+/// `packed-refs`. A listing that overlaps it reads the packed refs before and the files after,
+/// and so could miss a ref in both or fail on a file that is gone.
+#[test]
+fn refs_packed_while_they_are_listed_are_all_listed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const EACH: usize = 150;
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let id = repo.rev_parse("HEAD");
+    let names: Vec<String> = (0..EACH)
+        .flat_map(|n| [format!("refs/heads/b{n:03}"), format!("refs/tags/t{n:03}")])
+        .collect();
+    let git_dir = repo.path().join(".git");
+    // As git writes a ref: a finished file, renamed into place.
+    let make_loose = || {
+        for name in &names {
+            let written = git_dir.join("ref-being-written");
+            std::fs::write(&written, format!("{id}\n")).unwrap();
+            std::fs::rename(&written, git_dir.join(name)).unwrap();
+        }
+    };
+    make_loose();
+    let engine = open(&repo);
+    let expected = Listings::read(&engine);
+    assert_eq!(expected.branches.items.len(), EACH + 1);
+    assert_eq!(expected.tags.items.len(), EACH);
+
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let packer = scope.spawn(|| {
+            let mut rounds = 0;
+            while !done.load(Ordering::Relaxed) {
+                repo.git(&["pack-refs", "--all"]);
+                make_loose();
+                rounds += 1;
+            }
+            rounds
+        });
+        let mut wrong = Vec::new();
+        for read in 0..300 {
+            let listed = [
+                engine.list_branches().map(|b| b.items.len()),
+                engine.list_tags().map(|t| t.items.len()),
+                engine
+                    .log_refs()
+                    .map(|refs| usize::from(refs != expected.decorations)),
+            ];
+            let whole = matches!(listed, [Ok(b), Ok(t), Ok(0)] if b == EACH + 1 && t == EACH);
+            if !whole {
+                wrong.push(format!("read {read}: {listed:?}"));
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        assert!(packer.join().unwrap() > 1, "the refs were never packed");
+        assert!(
+            wrong.is_empty(),
+            "{} of 300 reads: {:?}",
+            wrong.len(),
+            wrong.first()
+        );
+    });
+}

@@ -104,6 +104,7 @@ pub fn start(launch: Launch<'_>, desktop: Desktop, cx: &mut App) -> Option<Windo
     if desktop.portal {
         crate::watch_desktop_accent(cx);
         crate::watch_power_saver(cx);
+        crate::watch_reduced_motion(cx);
     }
     keymap::watch_config(cx);
     launcher_badge::watch_launcher_badge_with(desktop.launcher, cx);

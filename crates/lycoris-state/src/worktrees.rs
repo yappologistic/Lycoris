@@ -25,7 +25,7 @@
 //! A GPUI entity. Every read runs on the background executor; the latest read of a
 //! repository replaces the one before it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -121,8 +121,9 @@ impl WorktreeLists {
 
     /// Reads whether each worktree of repository `id` has uncommitted changes, one after
     /// another in the background; observers are notified after each. A worktree that is in
-    /// the repository list and open answers from its snapshot. A newer call replaces a
-    /// running one.
+    /// the repository list and kept fresh (warm) answers from its snapshot. A parked one's
+    /// is as old as its last use, and one whose status was not read yet says nothing: both
+    /// are read in the background like the rest. A newer call replaces a running one.
     pub fn refresh_dirty(&mut self, id: RepoId, cx: &mut Context<'_, Self>) {
         let Some(list) = self.lists.get(&id).cloned() else {
             return;
@@ -133,7 +134,10 @@ impl WorktreeLists {
         for worktree in list.iter().filter(|worktree| worktree.prunable.is_none()) {
             let snapshot = workspace
                 .repository_at(&worktree.path, cx)
-                .and_then(|model| model.read(cx).snapshot());
+                .map(|model| model.read(cx))
+                .filter(|model| model.is_warm())
+                .and_then(RepositoryModel::snapshot)
+                .filter(|snapshot| !snapshot.status_pending);
             match snapshot {
                 Some(snapshot) => {
                     let dirty = !snapshot.status.entries.is_empty();
@@ -157,7 +161,8 @@ impl WorktreeLists {
                     })
                     .await;
                 let published = this.update(cx, |this, cx| {
-                    if let Some(dirty) = dirty {
+                    // A worktree removed while it was read gets no mark back.
+                    if let Some(dirty) = dirty.filter(|_| this.is_listed(&path)) {
                         this.dirty.insert(path, dirty);
                         cx.notify();
                     }
@@ -206,6 +211,24 @@ impl WorktreeLists {
         self.tracked.retain(|id, _| listed.contains(id));
         self.lists.retain(|id, _| listed.contains(id));
         self.reads.retain(|id, _| listed.contains(id));
+        self.forget_removed();
+    }
+
+    /// Whether a list holds a worktree in the folder `path`.
+    fn is_listed(&self, path: &Path) -> bool {
+        let mut worktrees = self.lists.values().flat_map(|list| list.iter());
+        worktrees.any(|worktree| worktree.path == path)
+    }
+
+    /// Forgets what was read about worktrees that are in no list any more, so that one made
+    /// again in the same folder does not start with the answer for the removed one.
+    fn forget_removed(&mut self) {
+        let listed: HashSet<&Path> = self
+            .lists
+            .values()
+            .flat_map(|list| list.iter().map(|worktree| worktree.path.as_path()))
+            .collect();
+        self.dirty.retain(|path, _| listed.contains(path.as_path()));
     }
 
     /// Reads repository `id`'s list in the background; observers are notified when it
@@ -220,6 +243,7 @@ impl WorktreeLists {
                     let worktrees: Arc<[Worktree]> = worktrees.into();
                     if this.lists.get(&id) != Some(&worktrees) {
                         this.lists.insert(id, worktrees);
+                        this.forget_removed();
                         cx.notify();
                     }
                 }

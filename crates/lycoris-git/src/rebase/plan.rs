@@ -72,10 +72,17 @@ impl Repository {
     /// [`Verb::Squash`], and an amend a fixup whose message replaces its target's
     /// ([`Verb::Reword`] on the target).
     ///
-    /// Refuses a base that is not an ancestor of HEAD ([`PlanError::NotAnAncestor`]) and a range
-    /// with merge commits ([`PlanError::ContainsMerges`]). Read-only.
+    /// Refuses a base that is not an ancestor of HEAD ([`PlanError::NotAnAncestor`]), a range
+    /// with merge commits ([`PlanError::ContainsMerges`]) and one that holds the commit a
+    /// shallow clone's history is cut at ([`GitError::Refused`]). Read-only.
     pub fn history_plan(&self, base: Option<Oid>) -> Result<TodoList, PlanError> {
         let head = self.head_commit()?;
+        // A plan for the commit the clone is cut at itself names its parent, which is not here.
+        if let Some(base) = base
+            && let Some(cut) = self.cut_above(base)?
+        {
+            self.refuse_at_cut(cut)?;
+        }
         if let Some(base) = base
             && !self.is_ancestor(base, head)?
         {
@@ -97,7 +104,8 @@ impl Repository {
         Ok(TodoList { base, head, items })
     }
 
-    /// The commits of `base..head` oldest first, refusing merges.
+    /// The commits of `base..head` oldest first, refusing merges and a commit whose parent a
+    /// shallow clone never fetched.
     pub(super) fn edit_range(
         &self,
         base: Option<Oid>,
@@ -130,6 +138,11 @@ impl Repository {
             return Err(PlanError::ContainsMerges { merges });
         }
         let repo = self.gix();
+        // Without merges the range is one line, so only its oldest commit can be the one a
+        // shallow clone is cut at.
+        if let Some(oldest) = lines.first().and_then(|line| line.first().copied()) {
+            self.refuse_at_cut(oldest)?;
+        }
         lines
             .iter()
             .filter_map(|line| line.first().copied())

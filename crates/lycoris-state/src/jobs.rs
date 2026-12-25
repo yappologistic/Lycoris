@@ -351,6 +351,18 @@ impl<E: JobFailure> JobError<E> {
             _ => None,
         }
     }
+
+    /// The sentence for the user when the engine refused the job ([`GitError::Refused`]):
+    /// what was refused and why.
+    pub fn refusal(&self) -> Option<&str> {
+        match self {
+            JobError::Failed(error) => match error.git_error() {
+                Some(GitError::Refused { reason }) => Some(reason),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 /// An engine failure; a cancelled git becomes [`JobError::Cancelled`].

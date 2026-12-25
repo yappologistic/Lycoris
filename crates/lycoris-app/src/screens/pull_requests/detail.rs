@@ -707,7 +707,10 @@ impl PullRequestDetail {
         let actions = changes::state_actions(pull);
         let lock = changes::lock_text(pull);
         let participants = changes::participants(conversation);
-        let metadata = changes::metadata(pull);
+        let metadata = changes::metadata(
+            pull,
+            viewer_account(&self.repo, cx).map(|(_, viewer)| viewer),
+        );
         let head_moved = self
             .checks
             .as_ref()

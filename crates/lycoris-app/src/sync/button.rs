@@ -12,8 +12,8 @@ use lycoris_git::{Progress, PullMode};
 use lycoris_state::{RefreshScope, RepoSnapshot, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, CheckState, Checkbox, Icon, Menu, MenuEntry, PopoverAnchor, PopoverPadding,
-    PopoverSurface, Spinner, StyledExt as _, Tooltip, popover_at,
+    Button, CheckState, Checkbox, HoverFill as _, Icon, Menu, MenuEntry, PopoverAnchor,
+    PopoverPadding, PopoverSurface, Spinner, StyledExt as _, Tooltip, popover_at,
 };
 
 use super::controller::{RunningState, SyncController};
@@ -447,7 +447,7 @@ impl Render for SyncButton {
             .type_style(theme.typography.md_medium())
             .text_color(colors.text_primary)
             .cursor_pointer()
-            .hover(move |style| style.bg(colors.hover_app))
+            .hover_fill(colors.hover_app)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.hovered = *hovered;
                 cx.notify();

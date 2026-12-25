@@ -184,7 +184,7 @@ fn line_counts_match_gits_numstat_and_the_diff() {
                 }
             }
             Content::Binary { .. } => LineCounts::Binary,
-            Content::Unparsed(_) => panic!("{path} did not parse"),
+            Content::Unparsed(_) | Content::Omitted { .. } => panic!("{path} did not parse"),
         };
         match expected.last_mut() {
             Some((last, LineCounts::Text { added, removed }))

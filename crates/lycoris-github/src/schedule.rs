@@ -22,7 +22,8 @@
 //!   - `retry-after` on a 403 or 429: the whole host waits that long;
 //!   - `x-ratelimit-remaining: 0`: that budget waits for `x-ratelimit-reset` (a REST 403 or
 //!     429, or a GraphQL 200: the GraphQL primary limit answers 200 with an error);
-//!   - otherwise a 403 or 429 about a secondary limit: the host waits [`SECONDARY_FIRST_WAIT`],
+//!   - otherwise a 403 or 429 about a secondary limit, or a GraphQL 200 whose error names one:
+//!     the host waits [`SECONDARY_FIRST_WAIT`],
 //!     doubling with each refusal in a row up to [`SECONDARY_MAX_WAIT`]; any answer that is
 //!     not a refusal resets the doubling. Answers that arrive while the host is held came
 //!     from requests already on their way when the hold began: a refusal among them neither
@@ -34,6 +35,10 @@
 //! [`TransportError::Throttled`], which the client reports as
 //! [`ApiError::RateLimited`](crate::ApiError::RateLimited) with the time requests may resume.
 //! Callers decide when to ask again; nothing is retried here.
+//!
+//! GitHub names a reset by its own clock. When its `Date` and this computer's clock are more
+//! than a minute apart, the times in the answer's headers are moved to the local clock first,
+//! so a wrong clock neither skips a wait nor stretches it.
 //!
 //! Time comes from a [`Clock`]: [`HttpTransport::clock`](crate::HttpTransport::clock) in the
 //! app, [`ManualClock`] in tests, so waits are tested without real time passing.
@@ -66,6 +71,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt as _;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
+use http::StatusCode;
 use parking_lot::Mutex;
 
 use crate::rate_limit::{self, RateLimit, RateResource, Refusal};
@@ -244,6 +250,7 @@ impl Shared {
             self.clock.sleep(wait).await;
         }
         permit.sent = true;
+        let sent = self.clock.now();
         let response = match payload {
             Payload::Plain => self.transport.send(request).await,
             Payload::Download(sink, progress) => {
@@ -255,9 +262,11 @@ impl Shared {
                     .await
             }
         };
-        if let Ok(response) = &response {
-            self.observe(&lane, resource, budget, response);
-        }
+        let response = response.map(|mut response| {
+            rate_limit::to_local_clock(&mut response.headers, sent, self.clock.now());
+            self.observe(&lane, resource, budget, &response);
+            response
+        });
         drop(permit);
         response
     }
@@ -357,7 +366,16 @@ impl Shared {
         if budget && let Some(limit) = RateLimit::from_headers(&response.headers) {
             state.limits.insert(limit.resource, limit);
         }
-        match rate_limit::refusal(response.status, &response.headers, &response.body, now) {
+        // GraphQL refuses with a 200 whose error names the limit.
+        let status = if resource == RateResource::Graphql
+            && response.status == StatusCode::OK
+            && rate_limit::graphql_refused(&response.body)
+        {
+            StatusCode::TOO_MANY_REQUESTS
+        } else {
+            response.status
+        };
+        match rate_limit::refusal(status, &response.headers, &response.body, now) {
             Some(Refusal::RetryAfter(until)) => {
                 state.hold(until);
             }

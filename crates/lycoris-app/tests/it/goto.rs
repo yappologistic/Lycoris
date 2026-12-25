@@ -51,6 +51,30 @@ fn open_goto(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     assert!(palette.read_with(cx, |palette, _| palette.files_loaded()));
 }
 
+/// The files of a large repository arrive a moment after the palette opened. They must not
+/// take the highlight back to the first row from the one the user went to.
+#[gpui::test]
+fn the_highlight_stays_on_its_row_when_the_files_arrive(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(SCRIPT, cx);
+    // Pressed inside updates, so nothing in the background runs in between.
+    for key in ["ctrl-p", "down", "down"] {
+        let key = gpui::Keystroke::parse(key).unwrap();
+        cx.update(|window, cx| window.dispatch_keystroke(key, cx));
+    }
+    let palette = palette(&app.shell, cx);
+    let highlighted = |cx: &mut VisualTestContext| {
+        palette.read_with(cx, |palette, cx| {
+            palette.titles(cx).get(palette.selected()).cloned()
+        })
+    };
+    assert!(!palette.read_with(cx, |palette, _| palette.files_loaded()));
+    assert_eq!(palette.read_with(cx, |palette, _| palette.selected()), 2);
+    let chosen = highlighted(cx);
+    cx.run_until_parked();
+    assert!(palette.read_with(cx, |palette, _| palette.files_loaded()));
+    assert_eq!(highlighted(cx), chosen);
+}
+
 #[gpui::test]
 fn results_are_grouped_by_kind(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(SCRIPT, cx);

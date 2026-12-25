@@ -48,8 +48,8 @@ use lycoris_git::{FileCommit, FileLogOutcome, GitError, HistoryRead, Oid, Reposi
 use lycoris_state::{NewNotice, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Elevation, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, IconButton, IconButtonSize, Menu, MenuEntry, ScrollbarOverlay,
-    StyledExt as _, popover_at,
+    Button, ButtonSize, HoverFill as _, IconButton, IconButtonSize, Menu, MenuEntry,
+    ScrollbarOverlay, StyledExt as _, popover_at,
 };
 
 pub use actions::{
@@ -197,20 +197,6 @@ pub(crate) fn resolve(
         return None;
     };
     Some((repository, at))
-}
-
-/// Closes the dialog layer only while it shows `sheet`: a dialog that replaced it stays.
-pub(crate) fn close_if_shown(sheet: gpui::EntityId, window: &mut Window, cx: &mut App) {
-    let Some(shell) = AppState::global(cx).shell() else {
-        return;
-    };
-    let shown = shell
-        .read(cx)
-        .dialog()
-        .is_some_and(|view| view.entity_id() == sheet);
-    if shown {
-        shell.update(cx, |shell, cx| shell.close_dialog(window, cx));
-    }
 }
 
 /// Opens the history of `path` (relative to the working directory) of the active
@@ -567,7 +553,7 @@ impl FileHistorySheet {
     /// Closes the sheet. The walk stops here, not when the view is finally dropped.
     fn shut(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.stream = None;
-        close_if_shown(cx.entity_id(), window, cx);
+        crate::shell::close_if_shown(cx.entity_id(), window, cx);
     }
 
     fn title(&self) -> String {
@@ -743,7 +729,7 @@ impl FileHistorySheet {
                         .h(height)
                         .px(padding)
                         .when(selected, |row| row.bg(colors.accent_subtle))
-                        .when(!selected, |row| row.hover(|row| row.bg(colors.hover_panel)))
+                        .hover_fill((!selected).then_some(colors.hover_panel))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.list_focus.focus(window, cx);
                             this.select(index, cx);

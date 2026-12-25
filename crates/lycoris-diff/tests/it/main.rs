@@ -5,6 +5,7 @@
 //!   independent patch applier.
 //! - `intraline`, `facts`: word ranges, stats, line endings, split rows, size tiers.
 //! - `git`: patches checked by git itself, against `git diff --no-index` and real indexes.
+//! - `reader`: a diff parsed in pieces, and what is kept of a huge one.
 //! - `robustness`: arbitrary bytes never panic and never vanish.
 //! - `support`: the shared helpers (renderer, strict applier, generators).
 //!
@@ -25,6 +26,8 @@ mod intraline_cost;
 mod invariants;
 #[cfg(test)]
 mod proptest_invariants;
+#[cfg(test)]
+mod reader;
 #[cfg(test)]
 mod robustness;
 #[cfg(test)]

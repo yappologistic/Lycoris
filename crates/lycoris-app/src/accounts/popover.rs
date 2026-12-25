@@ -36,7 +36,9 @@ use gpui::{
 use lycoris_state::{Account, AccountStatus, RepositoryEvent, SessionEvent, github_remote};
 use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Avatar, AvatarSize, Menu, MenuEntry, PopoverAnchor, StyledExt as _, Tooltip};
+use lycoris_ui::{
+    Avatar, AvatarSize, HoverFill as _, Menu, MenuEntry, PopoverAnchor, StyledExt as _, Tooltip,
+};
 
 use crate::navigation::in_main_window;
 use crate::{AppState, SidebarMode};
@@ -293,7 +295,7 @@ impl Render for AccountRow {
             .h(cx.theme().list_row_height())
             .rounded(metrics::RADIUS_MD)
             .when(open, |row| row.bg(colors.pressed))
-            .hover(move |style| style.bg(colors.hover_app))
+            .hover_fill(colors.hover_app)
             .child(div().flex_none().child(avatar))
             .map(|row| {
                 if rail {

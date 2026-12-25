@@ -14,8 +14,8 @@ use bstr::ByteSlice as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use lycoris_assets::IconName;
 use lycoris_git::Worktree;
@@ -72,8 +72,12 @@ pub struct WorktreeSwitcher {
     model: Entity<RepositoryModel>,
     lists: Entity<WorktreeLists>,
     filter: Entity<TextInput>,
-    /// Index of the highlighted row among those the filter leaves.
-    highlighted: usize,
+    /// The folder of the highlighted row; `None` is the first row, and a folder no longer
+    /// listed is no row. Not a position: a worktree added or removed meanwhile moves the
+    /// rows, and "Remove" must never act on the one that took the place.
+    highlighted: Option<PathBuf>,
+    /// Keeps the highlighted row in view.
+    scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
 
@@ -101,7 +105,8 @@ impl WorktreeSwitcher {
         let subscriptions = [
             cx.subscribe(&filter, |this, _, event: &TextInputEvent, cx| {
                 if *event == TextInputEvent::Changed {
-                    this.highlighted = 0;
+                    this.highlighted = this.rows(cx).into_iter().next().map(|row| row.path);
+                    this.scroll.scroll_to_item(0);
                     cx.notify();
                 }
             }),
@@ -116,15 +121,20 @@ impl WorktreeSwitcher {
             model,
             lists,
             filter,
-            highlighted: 0,
+            highlighted: None,
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         // Start on the worktree the user is in, so ↓ goes to the next one.
-        switcher.highlighted = switcher
+        let current = switcher
             .rows(cx)
-            .iter()
-            .position(|row| row.is_current)
-            .unwrap_or(0);
+            .into_iter()
+            .enumerate()
+            .find(|(_, row)| row.is_current);
+        if let Some((index, row)) = current {
+            switcher.highlighted = Some(row.path);
+            switcher.scroll.scroll_to_item(index);
+        }
         switcher
     }
 
@@ -170,9 +180,17 @@ impl WorktreeSwitcher {
 
     /// The highlighted row.
     pub fn highlighted(&self, cx: &App) -> Option<WorktreeRow> {
-        let mut rows = self.rows(cx);
-        let index = self.highlighted.min(rows.len().checked_sub(1)?);
-        Some(rows.swap_remove(index))
+        let rows = self.rows(cx);
+        let index = self.position(&rows)?;
+        rows.into_iter().nth(index)
+    }
+
+    /// Where the highlighted worktree is among `rows`; `None` when it is gone.
+    fn position(&self, rows: &[WorktreeRow]) -> Option<usize> {
+        match &self.highlighted {
+            Some(path) => rows.iter().position(|row| row.path == *path),
+            None => Some(0),
+        }
     }
 
     /// The filter field.
@@ -181,16 +199,20 @@ impl WorktreeSwitcher {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let count = self.rows(cx).len();
+        let rows = self.rows(cx);
+        let count = rows.len();
         if count == 0 {
             return;
         }
-        let current = self.highlighted.min(count - 1);
-        self.highlighted = if forward {
-            (current + 1) % count
-        } else {
-            (current + count - 1) % count
+        let current = self.position(&rows);
+        let next = match current {
+            Some(current) if forward => (current + 1) % count,
+            Some(current) => (current + count - 1) % count,
+            None if forward => 0,
+            None => count - 1,
         };
+        self.highlighted = rows.into_iter().nth(next).map(|row| row.path);
+        self.scroll.scroll_to_item(next);
         cx.notify();
     }
 
@@ -296,8 +318,8 @@ impl Render for WorktreeSwitcher {
         let (colors, typography) = (theme.colors, theme.typography.clone());
         let rows = self.rows(cx);
         let any_missing = self.offers_prune(cx);
-        let highlighted = self.highlighted.min(rows.len().saturating_sub(1));
-        let selected = rows.get(highlighted).cloned();
+        let highlighted = self.position(&rows);
+        let selected = highlighted.and_then(|index| rows.get(index)).cloned();
         // Before the list is read there is nothing to say; "no match" needs a filter.
         let known = self
             .lists
@@ -317,6 +339,7 @@ impl Render for WorktreeSwitcher {
             .debug_selector(|| "worktree-switcher-list".into())
             .max_h(metrics::TEMPLATE_LIST_HEIGHT)
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .children(rows.into_iter().enumerate().map(|(index, row)| {
@@ -355,14 +378,14 @@ impl Render for WorktreeSwitcher {
                     .secondary(row.shown_path.clone())
                     .secondary_middle()
                     .trailing(trailing)
-                    .selection(if index == highlighted {
+                    .selection(if Some(index) == highlighted {
                         RowSelection::Focused
                     } else {
                         RowSelection::None
                     })
                     .disabled(row.missing)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.highlighted = index;
+                        this.highlighted = Some(row.path.clone());
                         this.switch(window, cx);
                     }))
             }))

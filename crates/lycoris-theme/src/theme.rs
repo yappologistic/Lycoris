@@ -122,9 +122,10 @@ impl Theme {
             colors = colors.with_accent(accent);
         }
         let theme = Self {
+            id,
+            appearance: id.appearance(),
             colors,
             typography: typography.unwrap_or_default(),
-            ..Self::of(id)
         };
         if cx.try_global::<Self>() != Some(&theme) {
             cx.set_global(theme);

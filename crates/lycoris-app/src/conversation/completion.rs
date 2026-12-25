@@ -236,29 +236,15 @@ pub(crate) fn cached_references(
     let Ok(Some(id)) = cache.repo_id(&repo.host, &repo.owner, &repo.name) else {
         return Vec::new();
     };
-    let mut found: Vec<(chrono::DateTime<chrono::Utc>, ReferenceCandidate)> = Vec::new();
-    for pull in cache.pulls(id, None).unwrap_or_default() {
-        found.push((
-            pull.updated_at,
-            ReferenceCandidate {
-                number: u64::from(pull.number),
-                title: pull.title,
-                is_pull: true,
-            },
-        ));
-    }
-    for issue in cache.issues(id, None).unwrap_or_default() {
-        found.push((
-            issue.updated_at,
-            ReferenceCandidate {
-                number: u64::from(issue.number),
-                title: issue.title,
-                is_pull: false,
-            },
-        ));
-    }
-    found.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
-    found.into_iter().map(|(_, reference)| reference).collect()
+    let references = cache.references(id).unwrap_or_default();
+    references
+        .into_iter()
+        .map(|reference| ReferenceCandidate {
+            number: u64::from(reference.number),
+            title: reference.title,
+            is_pull: reference.is_pull,
+        })
+        .collect()
 }
 
 /// The byte range of `text` that inserting `insertion` for `query` replaces: the word, and

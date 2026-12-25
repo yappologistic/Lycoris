@@ -41,7 +41,8 @@ use lycoris_github::{
 use lycoris_state::{CommitChecks, CommitChecksScope, RunWithJobs, ScopeEvent, ScopeSync};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, Icon, Placeholder, Spinner, StateChip, StateTone, StyledExt as _,
+    Button, ButtonSize, HoverFill as _, HoverFilled, Icon, Placeholder, Spinner, StateChip,
+    StateTone, StyledExt as _,
 };
 
 use super::annotations::{self, ANNOTATION_ROWS_SHOWN, annotation_row};
@@ -789,7 +790,7 @@ fn row(
     secondary: Option<String>,
     duration: String,
     cx: &App,
-) -> gpui::Stateful<gpui::Div> {
+) -> HoverFilled<gpui::Stateful<gpui::Div>> {
     row_with(
         id,
         depth,
@@ -812,7 +813,7 @@ fn row_with(
     secondary: Option<Secondary>,
     duration: String,
     cx: &App,
-) -> gpui::Stateful<gpui::Div> {
+) -> HoverFilled<gpui::Stateful<gpui::Div>> {
     let theme = cx.theme();
     let colors = theme.colors;
     let status_icon: AnyElement = if status.spinning {
@@ -850,7 +851,7 @@ fn row_with(
         .pl(indent(depth))
         .pr_2()
         .cursor_pointer()
-        .hover(|row| row.bg(colors.hover_panel))
+        .hover_fill(colors.hover_panel)
         .child(chevron)
         .child(status_icon)
         .child(

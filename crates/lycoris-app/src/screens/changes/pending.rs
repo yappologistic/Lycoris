@@ -7,8 +7,8 @@
 //! the right side shows the last commit), so the screen draws at once and only the file
 //! column waits:
 //!
-//! - nothing for [`motion::LOADING_DELAY`], so a working tree that is read in time (the usual
-//!   case) never flashes an indicator;
+//! - nothing for [`LOADING_DELAY`](lycoris_theme::motion::LOADING_DELAY), so a working tree that
+//!   is read in time (the usual case) never flashes an indicator;
 //! - then a quiet "Reading changes…" centred where the list will be, never a spinner over the
 //!   screen;
 //! - "Changes couldn't be read" with Try again when the read failed (the model's notice
@@ -19,12 +19,12 @@
 //! as the starting point rather than staged as new work (`behaviour.stage_new_changes`).
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Entity, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use lycoris_state::{RefreshScope, RepositoryModel};
-use lycoris_theme::{ActiveTheme as _, motion};
-use lycoris_ui::{Button, ButtonSize, Placeholder, Spinner, StyledExt as _};
+use lycoris_theme::ActiveTheme as _;
+use lycoris_ui::{Button, ButtonSize, Placeholder, Spinner, StyledExt as _, loading_shows};
 
 use super::{Changes, Derived};
 use crate::DiffPane;
@@ -87,7 +87,14 @@ impl Changes {
 
     /// The file column's body while the status is pending. The list's focus lives here while
     /// there is no list, so keys still reach the screen.
-    pub(super) fn render_pending_column(&self, pending: Pending, cx: &App) -> AnyElement {
+    pub(super) fn render_pending_column(
+        &self,
+        pending: Pending,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let reading_shows =
+            pending == Pending::Reading && loading_shows("changes-reading-delay", window, cx);
         let theme = cx.theme();
         let body = match pending {
             Pending::Reading => div()
@@ -104,11 +111,7 @@ impl Changes {
                 )
                 // Invisible until the delay is over: a status that arrives in time shows
                 // no indicator at all.
-                .with_animation(
-                    "changes-reading-delay",
-                    Animation::new(motion::LOADING_DELAY),
-                    |line, delta| line.opacity(if delta < 1.0 { 0.0 } else { 1.0 }),
-                )
+                .when(!reading_shows, |line| line.opacity(0.))
                 .into_any_element(),
             Pending::Failed => {
                 let model = self.repository.model(cx).map(Entity::downgrade);
