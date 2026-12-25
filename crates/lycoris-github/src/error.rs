@@ -2,7 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use crate::rate_limit;
 use crate::transport::{Response, TransportError};
@@ -88,7 +89,29 @@ pub enum ApiError {
 #[serde(default)]
 pub(crate) struct ErrorBody {
     pub(crate) message: Option<String>,
+    #[serde(deserialize_with = "problems")]
     pub(crate) errors: Vec<FieldError>,
+}
+
+/// Reads `errors` whatever its shape: usually a list of objects, but a refused review sends a
+/// list of plain strings, and other endpoints one string or null. An entry of another shape is
+/// left out, so it cannot hide the rest of the body.
+fn problems<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<FieldError>, D::Error> {
+    let entries = match Value::deserialize(deserializer)? {
+        Value::Array(entries) => entries,
+        single => vec![single],
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Value::String(message) => Some(FieldError {
+                message: Some(message),
+                ..FieldError::default()
+            }),
+            Value::Object(_) => serde_json::from_value(entry).ok(),
+            _ => None,
+        })
+        .collect())
 }
 
 /// One entry of a 422's `errors` array.
@@ -308,6 +331,39 @@ mod tests {
             from_response(&top_level),
             ApiError::Validation { messages } if messages == ["No commit found for SHA: 0001"]
         ));
+    }
+
+    /// `errors` is not always a list of objects: refusing a review names the reason as a plain
+    /// string, other endpoints send one string or null. The reason must reach the user.
+    #[test]
+    fn validation_reads_errors_sent_as_plain_strings() {
+        let messages = |body: &str| match from_response(&response(422, &[], body)) {
+            ApiError::Validation { messages } => messages,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            messages(
+                r#"{"message":"Unprocessable Entity",
+                    "errors":["Can not approve your own pull request"]}"#
+            ),
+            ["Can not approve your own pull request"]
+        );
+        assert_eq!(
+            messages(r#"{"message":"Validation Failed","errors":"Name is reserved"}"#),
+            ["Name is reserved"]
+        );
+        assert_eq!(
+            messages(r#"{"message":"Validation Failed","errors":null}"#),
+            ["Validation Failed"]
+        );
+        // One entry this client cannot read does not hide the others.
+        assert_eq!(
+            messages(
+                r#"{"message":"Validation Failed","errors":[7,
+                    {"resource":"Label","field":"name","code":"already_exists"}]}"#
+            ),
+            ["Label.name already_exists"]
+        );
     }
 
     #[test]
