@@ -857,7 +857,7 @@ mod tests {
         let mut said = format!("{error:?}");
         let mut cause: Option<&dyn std::error::Error> = Some(error);
         while let Some(current) = cause {
-            said.push_str(&format!("\n{current}"));
+            said = format!("{said}\n{current}");
             cause = current.source();
         }
         said
