@@ -7,6 +7,7 @@
 //! "Move to trash…" goes further: after a confirmation it moves the folder itself to the
 //! freedesktop trash (`$XDG_DATA_HOME/Trash`, next to the app's data directory) and then
 //! removes it from the list. There is no Undo toast; the file manager's trash restores it.
+//! While a job that changes the repository runs, the folder stays and a notice says why.
 
 use gpui::{App, Window};
 use lycoris_state::NewNotice;
@@ -94,6 +95,22 @@ fn trash(id: RepoId, cx: &mut App) {
     let Some(root) = trash_root(cx) else {
         return;
     };
+    // Moved from under a commit, a push or a rebase, the repository would stop half way.
+    let running = state
+        .tasks
+        .read(cx)
+        .holding_quit()
+        .find(|task| task.repo == id)
+        .map(|task| task.label.clone());
+    if let Some(running) = running {
+        crate::notices::post(
+            NewNotice::warning(format!("{name} was not moved to the trash")).detail(format!(
+                "Something is still running there: {running}. Try again once it is done."
+            )),
+            cx,
+        );
+        return;
+    }
     let now = chrono::Local::now().naive_local();
     let moving = cx
         .background_executor()

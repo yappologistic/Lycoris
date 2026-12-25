@@ -488,6 +488,47 @@ fn moving_a_repository_to_the_trash_asks_then_moves_its_folder(cx: &mut TestAppC
     assert!(listed(&popover, cx).contains(&"kept".to_owned()));
 }
 
+/// A folder moved from under a running commit or rebase would leave the work half done.
+#[gpui::test]
+fn a_repository_with_work_running_is_not_moved_to_the_trash(cx: &mut TestAppContext) {
+    let doomed = TestRepo::script("write a.txt doomed\ncommit first");
+    let home = doomed.home().to_owned();
+    let dirs = Dirs::new();
+    let (shell, cx) = open_app(&dirs.paths, &[&doomed], &home, cx);
+    let popover = open_switcher(cx);
+    let line = listed(&popover, cx)
+        .iter()
+        .position(|line| *line == folder(&doomed))
+        .expect("the repository is listed");
+    menu_choose(&popover, line, "Move to trash…", cx);
+    assert!(shell.read_with(cx, |shell, _| shell.dialog().is_some()));
+
+    // The job is queued and the question answered before the job had a chance to run.
+    cx.update(|window, cx| {
+        let workspace = AppState::global(cx).workspace.clone();
+        let model = workspace.read(cx).repositories()[0].clone();
+        let job = lycoris_state::Job::local("Creating branch topic", |job| {
+            job.repository().create_branch("topic", None)
+        });
+        model
+            .update(cx, |model, cx| model.enqueue(job, cx))
+            .detach();
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert!(doomed.path().join("a.txt").is_file(), "the folder stays");
+    let said = cx.update(|_, cx| {
+        AppState::global(cx)
+            .notices
+            .read(cx)
+            .notices()
+            .iter()
+            .filter_map(|notice| notice.detail.clone())
+            .any(|detail| detail.contains("Creating branch topic"))
+    });
+    assert!(said, "why it stayed is said");
+}
+
 /// The window's title names the active repository by the name the app shows for it, and
 /// follows an alias: taskbars, Alt+Tab and window rules read it.
 #[gpui::test]
