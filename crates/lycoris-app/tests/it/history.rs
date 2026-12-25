@@ -2045,7 +2045,10 @@ fn stepping_back_before_the_next_commit_is_read_keeps_the_page(cx: &mut TestAppC
 /// change as the one before it.
 #[gpui::test]
 fn another_commits_diff_opens_at_its_top(cx: &mut TestAppContext) {
-    let lines = |word: &str| -> String { (0..300).map(|n| format!("{word} {n}\\n")).collect() };
+    let lines = |word: &str| {
+        let lines: Vec<_> = (0..300).map(|n| format!("{word} {n}\\n")).collect();
+        lines.concat()
+    };
     let (one, two) = (lines("one"), lines("two"));
     let (app, cx) = TestApp::with_repo(
         &format!(
