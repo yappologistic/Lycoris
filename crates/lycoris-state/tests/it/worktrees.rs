@@ -175,6 +175,61 @@ async fn uncommitted_changes_are_read_only_when_asked(cx: &mut TestAppContext) {
     assert_eq!(dirty(&lists, &other, cx), Some(false));
 }
 
+/// A worktree that is in the repository list but parked is watched by nothing: its snapshot
+/// says how it was when it was last used, which showed a worktree with work in it as clean.
+#[gpui::test]
+async fn a_parked_worktree_is_read_for_uncommitted_changes(cx: &mut TestAppContext) {
+    let (repo, dir) = fixture();
+    let topic = link(&repo, &dir, "topic");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let lists = cx.new(|cx| WorktreeLists::new(workspace.clone(), cx));
+    let id = add(&workspace, repo.path(), cx).await;
+    let linked = add(&workspace, &topic, cx).await;
+    workspace
+        .read_with(cx, |workspace, cx| {
+            workspace.repository(linked, cx).cloned()
+        })
+        .unwrap()
+        .update(cx, |model, cx| model.set_warm(false, cx));
+    std::fs::write(topic.join("scratch.txt"), "untracked").unwrap();
+
+    lists.update(cx, |lists, cx| lists.refresh_dirty(id, cx));
+    cx.run_until_parked();
+
+    assert_eq!(
+        lists.read_with(cx, |lists, _| lists.is_dirty(&topic)),
+        Some(true)
+    );
+}
+
+/// What was read about a removed worktree goes with it: one made again in the same folder
+/// starts unknown.
+#[gpui::test]
+async fn a_removed_worktree_takes_its_uncommitted_changes_mark_with_it(cx: &mut TestAppContext) {
+    let (repo, dir) = fixture();
+    let topic = link(&repo, &dir, "topic");
+    std::fs::write(topic.join("scratch.txt"), "untracked").unwrap();
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let lists = cx.new(|cx| WorktreeLists::new(workspace.clone(), cx));
+    let id = add(&workspace, repo.path(), cx).await;
+    lists.update(cx, |lists, cx| lists.refresh_dirty(id, cx));
+    cx.run_until_parked();
+    let dirty = |cx: &mut TestAppContext| lists.read_with(cx, |lists, _| lists.is_dirty(&topic));
+    assert_eq!(dirty(cx), Some(true));
+
+    repo.git(&["worktree", "remove", "--force", topic.to_str().unwrap()]);
+    lists.update(cx, |lists, cx| lists.refresh(id, cx));
+    cx.run_until_parked();
+    assert_eq!(dirty(cx), None);
+
+    link(&repo, &dir, "topic");
+    lists.update(cx, |lists, cx| lists.refresh(id, cx));
+    cx.run_until_parked();
+    assert_eq!(dirty(cx), None, "a new worktree, not read yet");
+}
+
 #[gpui::test]
 async fn a_linked_worktree_is_grouped_under_its_listed_main_repository(cx: &mut TestAppContext) {
     let (repo, dir) = fixture();
