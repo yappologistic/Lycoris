@@ -1260,7 +1260,7 @@ impl<S: GitHubScope> ScopeSync<S> {
             Ok(outcome) => {
                 // A success for a repository also clears its organisation's single sign-on
                 // banner for the account.
-                let account = scope_account(self.context.session.read(cx), &self.scope);
+                let account = self.asked_as.clone();
                 let repository = scope_repository(&self.scope);
                 self.context
                     .session
@@ -1321,7 +1321,8 @@ impl<S: GitHubScope> ScopeSync<S> {
                 capabilities.note(&host, feature, error, cx);
             });
         }
-        if let Some(key) = scope_account(self.context.session.read(cx), &self.scope) {
+        // The account that asked: a refusal of it is not one of the account there now.
+        if let Some(key) = self.asked_as.clone() {
             self.context
                 .session
                 .update(cx, |session, cx| session.report_error(&key, error, cx));
@@ -1443,7 +1444,10 @@ impl<S: GitHubScope> ScopeSync<S> {
         self.timer = None;
         self.asked_as = None;
         self.checked_at = None;
-        self.retrying_quietly = false;
+        if std::mem::take(&mut self.retrying_quietly) {
+            // Nothing retries that request any more.
+            self.context.session.update(cx, Session::report_gave_up);
+        }
         self.set_problem(Some(ScopeProblem::NoAccount), cx);
     }
 

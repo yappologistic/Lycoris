@@ -6,8 +6,10 @@ use std::sync::Arc;
 use gpui::{Entity, TestAppContext};
 use lycoris_git::PushOutcome;
 use lycoris_github::{Host, NewRepo, Owner, OwnerKind, ReplayTransport, Secret};
-use lycoris_state::{PublishError, PublishRequest, Published, RepositoryModel, Session, publish};
-use lycoris_store::MemoryStore;
+use lycoris_state::{
+    AccountStatus, PublishError, PublishRequest, Published, RepositoryModel, Session, publish,
+};
+use lycoris_store::{AccountKey, MemoryStore};
 use lycoris_testkit::TestRepo;
 use serde_json::{Value, json};
 
@@ -248,4 +250,39 @@ fn publishing_needs_an_account_on_the_host(cx: &mut TestAppContext) {
     let error = cx.foreground_executor().block_test(task).unwrap_err();
     assert!(matches!(error, PublishError::NoAccount { .. }), "{error:?}");
     assert_eq!(remotes(&fixture.local), "");
+}
+
+/// The refusal is the old account's: the one that speaks for the host by then stays signed in.
+#[gpui::test]
+fn signing_out_while_publishing_does_not_sign_the_next_account_out(cx: &mut TestAppContext) {
+    let next = "ghp_FAKEnextpublishtoken";
+    let refused = json!({ "message": "Bad credentials" });
+    let fixture = fixture(
+        cx,
+        vec![viewer_exchange(next, "hubot"), lookup(401, refused)],
+    );
+    let signed_in = fixture.session.update(cx, |session, cx| {
+        session.sign_in_with_token(
+            Host::new("github.com").unwrap(),
+            Secret::new(next.to_owned()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(signed_in).unwrap();
+
+    let request = request(&fixture);
+    let task = cx.update(|cx| publish(&fixture.session, &fixture.model, request, cx));
+    let signed_out = fixture.session.update(cx, |session, cx| {
+        session.sign_out(&AccountKey::new("github.com", "octocat"), None, cx)
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(signed_out);
+    let error = cx.foreground_executor().block_test(task).unwrap_err();
+
+    assert!(matches!(error, PublishError::Api(_)), "{error:?}");
+    fixture.session.read_with(cx, |session, _| {
+        let hubot = session.account(&AccountKey::new("github.com", "hubot"));
+        assert_eq!(hubot.unwrap().status, AccountStatus::Active);
+    });
 }
