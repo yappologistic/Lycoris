@@ -372,7 +372,7 @@ fn refs_packed_while_they_are_listed_are_all_listed() {
                 engine.list_tags().map(|t| t.items.len()),
                 engine
                     .log_refs()
-                    .map(|refs| if refs == expected.decorations { 0 } else { 1 }),
+                    .map(|refs| usize::from(refs != expected.decorations)),
             ];
             let whole = matches!(listed, [Ok(b), Ok(t), Ok(0)] if b == EACH + 1 && t == EACH);
             if !whole {
