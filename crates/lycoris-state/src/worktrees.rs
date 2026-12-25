@@ -121,9 +121,9 @@ impl WorktreeLists {
 
     /// Reads whether each worktree of repository `id` has uncommitted changes, one after
     /// another in the background; observers are notified after each. A worktree that is in
-    /// the repository list and kept fresh (warm) answers from its snapshot; a parked one's
-    /// is as old as its last use, and one whose status was not read yet says nothing. A newer
-    /// call replaces a running one.
+    /// the repository list and kept fresh (warm) answers from its snapshot. A parked one's
+    /// is as old as its last use, and one whose status was not read yet says nothing: both
+    /// are read in the background like the rest. A newer call replaces a running one.
     pub fn refresh_dirty(&mut self, id: RepoId, cx: &mut Context<'_, Self>) {
         let Some(list) = self.lists.get(&id).cloned() else {
             return;
@@ -161,7 +161,8 @@ impl WorktreeLists {
                     })
                     .await;
                 let published = this.update(cx, |this, cx| {
-                    if let Some(dirty) = dirty {
+                    // A worktree removed while it was read gets no mark back.
+                    if let Some(dirty) = dirty.filter(|_| this.is_listed(&path)) {
                         this.dirty.insert(path, dirty);
                         cx.notify();
                     }
@@ -211,6 +212,12 @@ impl WorktreeLists {
         self.lists.retain(|id, _| listed.contains(id));
         self.reads.retain(|id, _| listed.contains(id));
         self.forget_removed();
+    }
+
+    /// Whether a list holds a worktree in the folder `path`.
+    fn is_listed(&self, path: &Path) -> bool {
+        let mut worktrees = self.lists.values().flat_map(|list| list.iter());
+        worktrees.any(|worktree| worktree.path == path)
     }
 
     /// Forgets what was read about worktrees that are in no list any more, so that one made

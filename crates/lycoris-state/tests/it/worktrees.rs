@@ -299,3 +299,26 @@ async fn a_linked_worktree_is_grouped_under_its_listed_main_repository(cx: &mut 
     let columns = fixture.services.db.repos().unwrap();
     assert_eq!(columns.len(), 3);
 }
+
+/// A read still out when its repository leaves the list does not bring the mark back,
+/// whichever of the two ends first.
+#[gpui::test(iterations = 12)]
+async fn a_worktree_read_while_it_leaves_the_list_gets_no_mark(cx: &mut TestAppContext) {
+    let (repo, dir) = fixture();
+    let topic = link(&repo, &dir, "topic");
+    std::fs::write(topic.join("scratch.txt"), "untracked").unwrap();
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let lists = cx.new(|cx| WorktreeLists::new(workspace.clone(), cx));
+    let id = add(&workspace, repo.path(), cx).await;
+    cx.run_until_parked();
+
+    lists.update(cx, |lists, cx| lists.refresh_dirty(id, cx));
+    workspace
+        .update(cx, |workspace, cx| workspace.remove(id, cx))
+        .await
+        .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(lists.read_with(cx, |lists, _| lists.is_dirty(&topic)), None);
+}
