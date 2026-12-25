@@ -681,6 +681,15 @@ fn ending<T, E: JobFailure>(
             state: TaskState::Cancelled,
             notice: None,
         },
+        // A refusal is a whole sentence for the user. A toast draws only the title, and
+        // "Reverting commit failed" would leave out why.
+        Err(error) if let Some(reason) = error.refusal() => Ending {
+            state: TaskState::Failed {
+                message: reason.to_owned().into(),
+                output: None,
+            },
+            notice: Some(NewNotice::warning(reason.to_owned())),
+        },
         Err(error) => {
             let title = match error {
                 JobError::Record(_) => format!("{label} didn't run"),

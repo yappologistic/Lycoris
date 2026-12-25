@@ -339,6 +339,35 @@ fn diverged_with_changes(edit: &str) -> String {
     )
 }
 
+/// git switches nothing during a merge. The toast says so instead of only that it failed, and
+/// shows the whole sentence: one line cut it off.
+#[gpui::test]
+fn a_refused_switch_says_why_in_the_toast(cx: &mut TestAppContext) {
+    let script = "write a.txt base\ncommit first\nswitch -c feature\nwrite b.txt b\ncommit more\n\
+                  switch main\nwrite c.txt c\ncommit moved\nmerge -q --no-ff --no-commit feature";
+    let (app, cx) = TestApp::with_repo(script, cx);
+    set_on_switch(SwitchWithChanges::Bring, cx);
+    switch_to_feature(cx);
+
+    assert_eq!(current_branch(app.repo()), "main");
+    let titles: Vec<String> = crate::operations::toasts(cx)
+        .iter()
+        .map(|toast| toast.title.to_string())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "A merge, rebase, cherry-pick or revert is in progress. Finish or abort it, then \
+             switch branches."
+        ]
+    );
+    let toast = cx.debug_bounds("toast").expect("the toast is drawn");
+    assert!(
+        toast.size.height > lycoris_theme::metrics::TOAST_HEIGHT,
+        "it goes on in a second line: {toast:?}"
+    );
+}
+
 fn switch_to_feature(cx: &mut VisualTestContext) {
     let model = active_model(cx).expect("a repository is open");
     cx.update(|_, cx| switch_to(&model, CheckoutTarget::Branch("feature".into()), cx));

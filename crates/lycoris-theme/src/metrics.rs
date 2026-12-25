@@ -152,7 +152,7 @@ pub const DIALOG_WIDTH_SM: Pixels = px(480.);
 pub const DIALOG_WIDTH_MD: Pixels = px(560.);
 /// Large form dialog width.
 pub const DIALOG_WIDTH_LG: Pixels = px(720.);
-/// Toast height.
+/// Height of a toast whose message fits on one line.
 pub const TOAST_HEIGHT: Pixels = px(40.);
 /// Widest toast.
 pub const TOAST_MAX_WIDTH: Pixels = px(420.);
