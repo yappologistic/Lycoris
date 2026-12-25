@@ -358,7 +358,10 @@ fn a_suggestion_that_does_not_fit_on_the_disk_leaves_the_file_whole() {
         )
         .unwrap_err();
 
-    assert!(matches!(error, GitError::WriteFile { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Couldn't write a.txt: File too large. The file is unchanged."
+    );
     assert_eq!(repo.read("a.txt"), b"one\ntwo\nthree\n");
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
 }
@@ -410,4 +413,82 @@ fn a_link_git_does_not_see_is_refused() {
     assert_eq!(head(&repo), before);
     assert_eq!(std::fs::read_link(&link).unwrap(), target);
     assert_eq!(std::fs::read(&target).unwrap(), b"one\ntwo\n");
+}
+
+/// The same for a folder above the file: the write would leave the project.
+#[test]
+fn a_folder_that_is_a_link_git_does_not_see_is_refused() {
+    let repo = TestRepo::script("write d/a.txt one\\ntwo\ncommit first");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("a.txt");
+    std::fs::write(&target, "one\ntwo\n").unwrap();
+    repo.git(&["update-index", "--assume-unchanged", "d/a.txt"]);
+    let link = repo.path().join("d");
+    std::fs::remove_dir_all(&link).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+    let before = head(&repo);
+
+    let outcome = open(&repo).apply_suggestion(
+        before,
+        &suggestion("d/a.txt", 2, 2, "TWO"),
+        &reviewer_commit(),
+        &Interrupt::new(),
+    );
+
+    assert!(
+        matches!(outcome, Err(GitError::Refused { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(head(&repo), before);
+    assert_eq!(std::fs::read(&target).unwrap(), b"one\ntwo\n");
+}
+
+/// Lines git was told not to look at, often a password or a local setting, stay out of the
+/// commit, and the message says how to go on.
+#[test]
+fn local_lines_git_does_not_see_are_not_committed() {
+    for flag in ["assume-unchanged", "skip-worktree"] {
+        let repo = TestRepo::script("write a.txt one\\ntwo\ncommit first");
+        repo.git(&["update-index", &format!("--{flag}"), "a.txt"]);
+        repo.write("a.txt", "one\ntwo\nmine alone\n");
+        let before = head(&repo);
+
+        let outcome = open(&repo).apply_suggestion(
+            before,
+            &suggestion("a.txt", 2, 2, "TWO"),
+            &reviewer_commit(),
+            &Interrupt::new(),
+        );
+
+        let said = outcome.unwrap_err().to_string();
+        let advice = format!("git update-index --no-{flag} a.txt");
+        assert!(said.contains(&advice), "{said}");
+        assert_eq!(head(&repo), before);
+        assert_eq!(repo.read("a.txt"), b"one\ntwo\nmine alone\n");
+    }
+}
+
+/// A hook that removes the file and refuses the commit: the file comes back, and what the hook
+/// said is told.
+#[test]
+fn a_file_the_hook_removed_is_put_back() {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    repo.write(
+        ".git/hooks/pre-commit",
+        "#!/bin/sh\nrm a.txt\necho no thanks\nexit 1\n",
+    );
+    let path = repo.path().join(".git/hooks/pre-commit");
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&path, permissions).unwrap();
+
+    let outcome = apply(&repo, &suggestion("a.txt", 1, 1, "ONE"));
+
+    assert_eq!(
+        outcome,
+        SuggestionOutcome::HookRejected {
+            output: "no thanks".to_owned()
+        }
+    );
+    assert_eq!(repo.read("a.txt"), b"one\n");
 }

@@ -24,7 +24,7 @@ use std::path::{Component, Path};
 
 use bstr::ByteSlice as _;
 
-use crate::resolve::replace_file;
+use crate::resolve::{permissions_of, write_whole};
 use crate::{CoAuthor, GitError, Interrupt, Oid, Repository};
 
 /// The info string that marks a suggestion block.
@@ -181,6 +181,20 @@ pub fn apply_to_text(contents: &[u8], suggestion: &Suggestion) -> Option<Vec<u8>
     Some(out)
 }
 
+/// A failed write as a sentence for the user: what was `attempted`, why it failed and how the
+/// file is `now`. Any other error stays as it is.
+fn with_cause(error: GitError, attempted: &str, now: &str) -> GitError {
+    let GitError::WriteFile { source, .. } = error else {
+        return error;
+    };
+    let cause = source.to_string();
+    // Without the number the system knows it by, "(os error 28)".
+    let cause = cause.split(" (os error").next().unwrap_or_default();
+    GitError::Refused {
+        reason: format!("{attempted}: {cause}. {now}"),
+    }
+}
+
 /// Whether `path` is a plain relative path that stays inside the working tree and outside
 /// `.git`.
 fn is_safe_path(path: &str) -> bool {
@@ -242,7 +256,14 @@ impl Repository {
         // it, so exactly one entry, for this very path.
         let staged = self
             .git()
-            .args(["--literal-pathspecs", "ls-files", "--stage", "-z", "--"])
+            .args([
+                "--literal-pathspecs",
+                "ls-files",
+                "-v",
+                "--stage",
+                "-z",
+                "--",
+            ])
             .arg(&suggestion.path)
             .run(&Interrupt::new())?
             .ensure_success()?;
@@ -250,7 +271,26 @@ impl Repository {
             .stdout
             .split(|byte| *byte == 0)
             .filter(|entry| !entry.is_empty());
-        let regular = match (entries.next(), entries.next()) {
+        let entry = entries.next();
+        // The letter in front says that git was told not to look at the file. It then sees
+        // neither local lines, which would go into the commit, nor a link in the place of the
+        // file or of a folder above it, through which the write would leave the project.
+        let flag = match entry.and_then(|entry| entry.first()) {
+            Some(b'S' | b's') => Some("skip-worktree"),
+            Some(letter) if letter.is_ascii_lowercase() => Some("assume-unchanged"),
+            _ => None,
+        };
+        if let Some(flag) = flag {
+            let path = &suggestion.path;
+            return Err(GitError::Refused {
+                reason: format!(
+                    "Git was told to ignore changes to {path}, so your own could be committed \
+                     unseen. Run `git update-index --no-{flag} {path}`, then try again."
+                ),
+            });
+        }
+        let entry = entry.and_then(|entry| entry.get(2..));
+        let regular = match (entry, entries.next()) {
             (Some(entry), None) => entry.split_once_str("\t").is_some_and(|(meta, path)| {
                 (meta.starts_with(b"100644 ") || meta.starts_with(b"100755 "))
                     && path == suggestion.path.as_bytes()
@@ -261,16 +301,6 @@ impl Repository {
         if !regular {
             return Ok(SuggestionOutcome::LinesGone);
         }
-        // Git does not see a link in the place of a file it was told to take for unchanged
-        // (`update-index --assume-unchanged`), and would commit the link instead of the change.
-        if std::fs::symlink_metadata(&file).is_ok_and(|file| file.is_symlink()) {
-            return Err(GitError::Refused {
-                reason: format!(
-                    "{} is a symbolic link here, so the suggestion can't be committed.",
-                    suggestion.path
-                ),
-            });
-        }
         let before = std::fs::read(&file).map_err(|source| GitError::ReadFile {
             path: file.clone(),
             source,
@@ -279,7 +309,21 @@ impl Repository {
             return Ok(SuggestionOutcome::LinesGone);
         };
         // Whole or not at all: a full disk must not leave the file cut off.
-        replace_file(&file, &after)?;
+        let mode = permissions_of(&file)?;
+        write_whole(&file, &after, mode).map_err(|error| {
+            let attempted = format!("Couldn't write {}", suggestion.path);
+            with_cause(error, &attempted, "The file is unchanged.")
+        })?;
+        // Also when the hook that refused the commit removed the file.
+        let put_back = || {
+            write_whole(&file, &before, mode).map_err(|error| {
+                let attempted = format!(
+                    "The suggestion was not committed, and {} couldn't be put back",
+                    suggestion.path
+                );
+                with_cause(error, &attempted, "Look at the file before you go on.")
+            })
+        };
         let mut command = self.git().args([
             "--literal-pathspecs",
             "commit",
@@ -305,7 +349,7 @@ impl Repository {
             Ok(output) => output,
             Err(error) => {
                 // Cancelled or never run: nothing was committed, so the file goes back too.
-                replace_file(&file, &before)?;
+                put_back()?;
                 return Err(error);
             }
         };
@@ -316,7 +360,7 @@ impl Repository {
             return Ok(SuggestionOutcome::Committed { oid });
         }
         // Nothing was committed: the file goes back to what `HEAD` has.
-        replace_file(&file, &before)?;
+        put_back()?;
         let stderr = String::from_utf8_lossy(&output.stderr)
             .trim_end()
             .to_owned();

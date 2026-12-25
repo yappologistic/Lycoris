@@ -618,42 +618,60 @@ fn read_regular_file(full: &std::path::Path, limit: u64) -> Result<RegularFile, 
     Ok(RegularFile::Read(contents))
 }
 
-/// Replaces the regular file at `full` with `contents`: written to a new file in the same
-/// directory with the old file's permissions, flushed, then renamed over it. When that fails,
-/// for one because the disk is full, `full` is as it was.
-pub(crate) fn replace_file(full: &std::path::Path, contents: &[u8]) -> Result<(), GitError> {
+/// Replaces the regular file at `full` with `contents`, keeping its permissions
+/// ([`write_whole`]).
+fn replace_file(full: &std::path::Path, contents: &[u8]) -> Result<(), GitError> {
+    write_whole(full, contents, permissions_of(full)?)
+}
+
+/// The permission bits of the file at `full`.
+pub(crate) fn permissions_of(full: &std::path::Path) -> Result<u32, GitError> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::symlink_metadata(full)
+        .map(|metadata| metadata.permissions().mode() & 0o7777)
+        .map_err(|source| GitError::WriteFile {
+            path: full.to_owned(),
+            source,
+        })
+}
+
+/// Makes `full` a file of `contents` with the permission bits `mode`: written to a new file in
+/// the same directory, flushed, then renamed over what is there. When that fails, for one
+/// because the disk is full, `full` is as it was.
+pub(crate) fn write_whole(
+    full: &std::path::Path,
+    contents: &[u8],
+    mode: u32,
+) -> Result<(), GitError> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     use std::os::unix::fs::PermissionsExt as _;
 
-    let write_error = |path: &std::path::Path| {
-        let path = path.to_owned();
-        move |source| GitError::WriteFile { path, source }
+    let write_error = |source| GitError::WriteFile {
+        path: full.to_owned(),
+        source,
     };
-    let mode = std::fs::symlink_metadata(full)
-        .map_err(write_error(full))?
-        .permissions()
-        .mode();
     let name = full.file_name().unwrap_or_default().to_string_lossy();
     let staging = full.with_file_name(format!(".{name}.lycoris-{}", std::process::id()));
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(mode & 0o7777)
+        .mode(mode)
         .open(&staging)
         .and_then(|mut file| {
             file.write_all(contents)?;
             // The mode it was created with had the umask taken off.
-            file.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))?;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
             file.sync_all()
         });
     if let Err(source) = written {
         let _ = std::fs::remove_file(&staging);
-        return Err(write_error(&staging)(source));
+        return Err(write_error(source));
     }
     std::fs::rename(&staging, full).map_err(|source| {
         let _ = std::fs::remove_file(&staging);
-        write_error(full)(source)
+        write_error(source)
     })
 }
 
