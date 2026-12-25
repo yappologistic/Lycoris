@@ -745,3 +745,33 @@ fn a_kept_form_sends_back_nothing_that_was_not_typed(cx: &mut TestAppContext) {
         [json!({ "tag_name": "v2.0.0", "name": "Widgets Two" })]
     );
 }
+
+/// Notes GitHub generated are kept like typed ones.
+#[gpui::test]
+fn generated_notes_are_there_when_the_form_opens_again(cx: &mut TestAppContext) {
+    let (app, _transport, cx) = releases_shown(
+        vec![],
+        vec![exchange(
+            json!({ "method": "POST", "url": format!("{RELEASES}/generate-notes"),
+                    "body": { "tag_name": "v1.1.0" } }),
+            200,
+            json!({ "name": "Widgets 1.1", "body": "Spin faster" }),
+        )],
+        cx,
+    );
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    cx.simulate_input("v1.1.0");
+    settle(cx);
+    click("release-generate-notes", cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    let form = editor(&app, cx);
+    form.read_with(cx, |form, cx| {
+        assert_eq!(form.title_field().read(cx).text(), "Widgets 1.1");
+        assert_eq!(form.notes_field().read(cx).text(), "Spin faster");
+    });
+}

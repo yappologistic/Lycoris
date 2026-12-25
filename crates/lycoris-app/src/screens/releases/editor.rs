@@ -577,6 +577,7 @@ impl ReleaseEditor {
         if let Some((name, _)) = self.tags.get(index) {
             let name = name.clone();
             self.tag.update(cx, |field, cx| field.set_text(&name, cx));
+            self.keep_draft(cx);
         }
     }
 
@@ -585,6 +586,7 @@ impl ReleaseEditor {
             let name = name.clone();
             self.target
                 .update(cx, |field, cx| field.set_text(&name, cx));
+            self.keep_draft(cx);
         }
     }
 
@@ -635,6 +637,7 @@ impl ReleaseEditor {
                             format!("{typed}\n\n{}", notes.body)
                         };
                         this.notes.update(cx, |area, cx| area.set_text(&text, cx));
+                        this.keep_draft(cx);
                         if this.tab == NotesTab::Preview {
                             this.show_tab(NotesTab::Preview, cx);
                         }
