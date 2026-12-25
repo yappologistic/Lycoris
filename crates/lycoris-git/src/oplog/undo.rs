@@ -10,6 +10,7 @@ use super::paths::Store;
 use super::{OpKind, OpRecord, PathState, Snapshot, StashEntry, WorktreeState};
 use crate::branch::branch_ref;
 use crate::checkout::KEEP_IGNORED;
+use crate::many_paths::DistinctPaths;
 use crate::{GitError, Head, Interrupt, Oid, Operation, Repository};
 
 /// Why an entry cannot be undone now. Every variant except [`UndoBlocked::Git`] is a state
@@ -496,7 +497,8 @@ impl Repository {
             let status = self.status(&Interrupt::new())?;
             self.path_states(&paths, &status, Store::HashOnly)?
         };
-        let mut changed = Vec::new();
+        let mut changed = DistinctPaths::default();
+        let names: HashSet<&BStr> = paths.iter().map(|path| path.as_bstr()).collect();
         for (path, now) in recorded.iter().zip(&current) {
             let after = path.after.as_ref().ok_or(UndoBlocked::Unfinished)?;
             // The chosen folders of a sparse checkout may have changed since, and older entries
@@ -510,9 +512,14 @@ impl Repository {
             let same =
                 now == after || now.index == after.index && unchanged(now) && unchanged(after);
             if !same {
-                changed.push(path.path.clone());
+                changed.push(path.path.as_bstr());
+            } else if !index_only
+                && let Some(other) = self.in_the_way(path.path.as_bstr(), &path.before, &names)?
+            {
+                changed.push(other.as_bstr());
             }
         }
+        let changed = changed.into_vec();
         if !changed.is_empty() {
             return Err(if index_only {
                 UndoBlocked::StagedSince { paths: changed }

@@ -257,7 +257,7 @@ impl Repository {
     /// The first file (or symlink, or anything not a directory) under the directory `path`
     /// that is not in `covered`, relative to the working directory; `None` when every file
     /// below is covered. Symbolic links are not followed.
-    fn first_file_not_in(
+    pub(crate) fn first_file_not_in(
         &self,
         path: &BStr,
         covered: &HashSet<&BStr>,

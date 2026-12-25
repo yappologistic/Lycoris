@@ -51,9 +51,13 @@ impl Repository {
         if paths.is_empty() {
             return Ok(());
         }
-        // `--sparse`: git refuses a file outside a sparse checkout otherwise, and `git rm` passes
-        // over it without a word. Whoever chose the file means it.
-        self.with_pathspecs(["add", "--all", "--sparse"], paths)
+        let mut args = vec!["add", "--all"];
+        if self.is_sparse_checkout() {
+            // git refuses a file outside the chosen folders otherwise, and `git rm` passes over
+            // it without a word. Whoever chose the file means it.
+            args.push("--sparse");
+        }
+        self.with_pathspecs(args, paths)
             .run(&Interrupt::new())?
             .ensure_success()?;
         Ok(())

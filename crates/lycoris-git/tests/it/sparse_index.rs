@@ -6,15 +6,15 @@ use std::collections::BTreeSet;
 use bstr::BString;
 use lycoris_git::{
     CaptureScope, Change, DiffRequest, DiffTarget, Discard, FileSource, GitError, Interrupt,
-    OpKind, OpRecord, PatchTarget, PathScope, Repository, ResetMode, Resolution, Snapshot,
-    StashOutcome, StashUse, StatusEntry, WorktreeState,
+    OpKind, OpRecord, PatchTarget, PathScope, Repository, RepositoryOptions, ResetMode, Resolution,
+    Snapshot, StashOutcome, StashUse, StatusEntry, UndoBlocked, WorktreeState,
 };
 use lycoris_testkit::{TestRepo, porcelain_status};
 use proptest::prelude::*;
 
 use crate::oplog::{round_trip, state};
 use crate::status::assert_matches_git;
-use crate::support::open;
+use crate::support::{env, open};
 
 /// Two commits of `in/`, `out/` (with a folder in it) and files at the top, then only `in/`
 /// chosen. The second commit changes a file in each.
@@ -309,6 +309,109 @@ fn what_an_operation_wrote_outside_is_taken_back() {
     }
 }
 
+fn blocked(engine: &Repository, record: &OpRecord) -> Vec<String> {
+    match engine.plan_undo(record) {
+        Err(UndoBlocked::LocalChanges { paths }) => paths.iter().map(ToString::to_string).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn captured(
+    engine: &Repository,
+    kind: OpKind,
+    scope: &CaptureScope,
+    action: impl FnOnce(),
+) -> OpRecord {
+    let mut record = engine.capture(kind, scope).unwrap();
+    action();
+    engine.finish_capture(&mut record).unwrap();
+    record
+}
+
+/// Something of the user's own has the name of a folder that a redo writes a file in.
+#[test]
+fn a_file_in_place_of_a_folder_left_out_survives_a_redo() {
+    for index in BOTH {
+        for link in [false, true] {
+            let repo = sparse_with(index);
+            let engine = open(&repo);
+            let to = repo.rev_parse("HEAD^").parse().unwrap();
+            let scope = CaptureScope::restore_file("out/one.txt");
+            let record = captured(&engine, OpKind::RestoreFile, &scope, || {
+                engine.restore_path(to, "out/one.txt".into()).unwrap();
+            });
+            let plan = engine.plan_undo(&record).unwrap();
+            let redo = captured(
+                &engine,
+                OpKind::Undo,
+                &CaptureScope::undo_of(&record),
+                || {
+                    engine.run_undo(&plan).unwrap();
+                },
+            );
+            let out = repo.path().join("out");
+            assert!(!out.exists());
+            if link {
+                std::os::unix::fs::symlink("in", &out).unwrap();
+            } else {
+                repo.write("out", "mine");
+            }
+            assert_eq!(blocked(&engine, &redo), ["out"], "{index} {link}");
+            assert!(out.is_symlink() || repo.read("out") == b"mine");
+            std::fs::remove_file(&out).unwrap();
+            undo(&engine, &redo);
+            assert_eq!(repo.read("out/one.txt"), b"one\n", "{index} {link}");
+        }
+    }
+}
+
+/// `git checkout-index --force` removes a folder in a file's place with all that is in it.
+#[test]
+fn a_new_file_in_a_folder_that_took_a_files_place_survives_an_undo() {
+    let repo = TestRepo::script(
+        "
+        write a/b.txt inside
+        commit first
+        git rm -q -r a
+        write a a file
+        commit second
+        ",
+    );
+    let engine = open(&repo);
+    let to = repo.rev_parse("HEAD^").parse().unwrap();
+    let scope = CaptureScope::new().with_paths(PathScope::ResetTo(to));
+    let record = captured(&engine, OpKind::Reset, &scope, || {
+        repo.git(&["reset", "-q", "--hard", "HEAD^"]);
+    });
+    repo.write("a/mine.txt", "mine");
+    assert_eq!(blocked(&engine, &record), ["a/mine.txt"]);
+    std::fs::remove_file(repo.path().join("a/mine.txt")).unwrap();
+    undo(&engine, &record);
+    assert_eq!(repo.read("a"), b"a file\n");
+}
+
+/// The files left out are not taken for deleted when an undo stops half way.
+#[test]
+fn an_undo_that_fails_deletes_nothing_left_out() {
+    for index in BOTH {
+        let repo = sparse_with(index);
+        let engine = open(&repo);
+        let to = repo.rev_parse("HEAD^").parse().unwrap();
+        let scope = CaptureScope::new().with_paths(PathScope::ResetTo(to));
+        let record = captured(&engine, OpKind::Reset, &scope, || {
+            engine.reset(to, ResetMode::Hard).unwrap();
+        });
+        repo.write(".gitattributes", "in/a.txt filter=broken");
+        repo.git(&["config", "filter.broken.smudge", "false"]);
+        repo.git(&["config", "filter.broken.clean", "cat"]);
+        repo.git(&["config", "filter.broken.required", "true"]);
+        let plan = engine.plan_undo(&record).unwrap();
+        assert!(engine.run_undo(&plan).is_err(), "{index}");
+        let status = git_status(&repo);
+        assert!(!status.contains("out/"), "{index}: {status}");
+    }
+}
+
 /// The chosen folders change between an operation and its undo.
 #[test]
 fn an_undo_follows_the_folders_chosen_since() {
@@ -401,14 +504,122 @@ fn a_folder_is_staged_along_with_its_files() {
     assert_eq!(git_status(&repo), "D  out/one.txt\n");
 }
 
+/// A folder, a link or nothing at all where a file of the chosen folders was.
 #[test]
-fn a_staged_file_in_a_folded_folder_has_a_diff() {
+fn what_took_the_place_of_a_file_is_staged() {
+    for index in BOTH {
+        let repo = sparse_with(index);
+        let a = repo.path().join("in/a.txt");
+        std::fs::remove_file(&a).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        let engine = open(&repo);
+        engine.stage(&paths(&["in/a.txt"])).unwrap();
+        assert_eq!(
+            git_status(&repo),
+            "D  in/a.txt\n",
+            "{index}: an empty folder"
+        );
+        repo.git(&["reset", "-q", "--hard"]);
+
+        std::fs::remove_file(&a).unwrap();
+        repo.write("in/a.txt/file.txt", "new");
+        engine.stage(&paths(&["in/a.txt"])).unwrap();
+        let staged = repo.git(&["diff", "--cached", "--name-status", "--no-renames"]);
+        assert_eq!(staged, "D\tin/a.txt\nA\tin/a.txt/file.txt\n", "{index}");
+        repo.git(&["reset", "-q", "--hard"]);
+
+        std::fs::remove_dir_all(repo.path().join("in")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", repo.path().join("in")).unwrap();
+        engine.stage(&paths(&["in"])).unwrap();
+        let staged = repo.git(&["diff", "--cached", "--name-status", "--no-renames"]);
+        assert_eq!(
+            staged, "A\tin\nD\tin/a.txt\nD\tin/b.txt\n",
+            "{index}: a link"
+        );
+    }
+}
+
+/// As git does it: the file is left out again, and not deleted on disk.
+#[test]
+fn unstaging_a_deletion_outside_leaves_the_file_out() {
+    for index in BOTH {
+        let repo = sparse_with(index);
+        repo.git(&["rm", "-q", "--sparse", "out/one.txt"]);
+        repo.git(&["commit", "-q", "-m", "delete"]);
+        repo.git(&["reset", "-q", "--soft", "HEAD^"]);
+        assert_eq!(git_status(&repo), "D  out/one.txt\n");
+        open(&repo).unstage(&paths(&["out/one.txt"])).unwrap();
+        assert_eq!(git_status(&repo), "", "{index}");
+    }
+}
+
+/// A linked worktree has chosen folders of its own.
+#[test]
+fn a_linked_worktree_is_a_sparse_checkout_of_its_own() {
+    let repo = sparse_with("--no-sparse-index");
+    repo.git(&["sparse-checkout", "disable"]);
+    let at = repo.home().join("linked");
+    let linked = at.to_str().unwrap();
+    repo.git(&["worktree", "add", "-q", "--detach", linked]);
+    let options = RepositoryOptions {
+        env: env(&repo),
+        ..RepositoryOptions::default()
+    };
+    let engine = Repository::discover_with(&at, options).unwrap();
+    repo.git(&[
+        "-C",
+        linked,
+        "sparse-checkout",
+        "set",
+        "--sparse-index",
+        "in",
+    ]);
+    let to = repo.rev_parse("HEAD^").parse().unwrap();
+    let scope = CaptureScope::restore_file("out/one.txt");
+    let record = captured(&engine, OpKind::RestoreFile, &scope, || {
+        engine.restore_path(to, "out/one.txt".into()).unwrap();
+    });
+    assert_eq!(engine.status(&Interrupt::new()).unwrap().entries.len(), 1);
+    undo(&engine, &record);
+    assert_eq!(repo.git(&["-C", linked, "status", "--porcelain"]), "");
+    assert!(!at.join("out").exists());
+    assert!(repo.path().join("out/one.txt").exists());
+}
+
+#[test]
+fn a_large_staged_file_in_a_folded_folder_is_found() {
+    let repo = sparse();
+    let big = std::fs::File::create(repo.path().join("in/big.bin")).unwrap();
+    big.set_len(60 * 1024 * 1024).unwrap();
+    let oid = repo.git(&["hash-object", "-w", "in/big.bin"]);
+    let info = format!("100644,{},out/big.bin", oid.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &info]);
+    repo.git(&["commit", "-q", "-m", "big"]);
+    repo.git(&["sparse-checkout", "reapply"]);
+    repo.git(&["reset", "-q", "--soft", "HEAD^"]);
+    assert!(folded(&repo));
+    let large = open(&repo).large_files(&["out/big.bin".into()]).unwrap();
+    assert_eq!(large.len(), 1);
+}
+
+#[test]
+fn a_staged_file_in_a_folded_folder_is_compared() {
     let repo = sparse();
     repo.git(&["reset", "-q", "--soft", "HEAD^"]);
     assert!(folded(&repo));
     let request = DiffRequest::new(DiffTarget::Staged).paths(["out/one.txt"]);
-    let diff = open(&repo).diff(&request, &Interrupt::new()).unwrap();
+    let engine = open(&repo);
+    let diff = engine.diff(&request, &Interrupt::new()).unwrap();
     assert_eq!(diff.files.len(), 1);
+
+    let log = repo.home().join("tool.log");
+    let command = format!("cat \"$LOCAL\" \"$REMOTE\" > '{}'", log.display());
+    repo.git(&["config", "difftool.fake.cmd", &command]);
+    let one = "out/one.txt".into();
+    engine
+        .run_diff_tool("fake", &DiffTarget::Staged, one, &Interrupt::new())
+        .unwrap();
+    assert_eq!(std::fs::read(log).unwrap(), b"one\none 2\n");
 }
 
 /// git takes a file that is not on disk for deleted once its entry was rewritten.
@@ -489,6 +700,7 @@ fn a_file_outside_that_git_passes_over_survives_an_undo() {
         engine.finish_capture(&mut record).unwrap();
         undo(&engine, &record);
         assert_eq!(repo.read("out/one.txt"), b"only here", "{index}");
+        assert_eq!(git_status(&repo), "", "{index}: still passed over");
     }
 }
 

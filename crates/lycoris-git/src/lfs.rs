@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 
 use bstr::{BStr, BString, ByteSlice as _, ByteVec as _};
 
+use crate::sparse_index::FoldedFolders;
 use crate::{GitCommand, GitEnv, GitError, Interrupt, Repository};
 
 /// From this size GitHub warns about a file in a push (50 MiB).
@@ -309,16 +310,23 @@ impl Repository {
         let index = repo
             .index_or_empty()
             .map_err(|error| GitError::gix("cannot read the index", error))?;
+        let mut folded = FoldedFolders::new(&repo, &index);
         let mut large: Vec<LargeFile> = Vec::new();
         // Positions in `large` of the files measured in the working tree.
         let mut unstaged: Vec<usize> = Vec::new();
         for path in paths {
-            let size = if let Some(entry) = index.entry_by_path(path) {
-                if entry.mode != Mode::FILE && entry.mode != Mode::FILE_EXECUTABLE {
+            let staged = match index.entry_by_path(path) {
+                Some(entry) => Some((entry.mode, entry.id)),
+                None => folded
+                    .get(path)?
+                    .map(|entry| (Mode::from_bits_retain(entry.mode), entry.oid.into())),
+            };
+            let size = if let Some((mode, id)) = staged {
+                if mode != Mode::FILE && mode != Mode::FILE_EXECUTABLE {
                     // A symbolic link or a submodule: no file content is committed.
                     continue;
                 }
-                repo.find_header(entry.id)
+                repo.find_header(id)
                     .map_err(|error| GitError::gix("cannot read a staged file's size", error))?
                     .size()
             } else {
@@ -413,7 +421,9 @@ impl Repository {
         self.stage_lfs_line(pattern)?;
         if !restage.is_empty() {
             self.literal_git()
-                .args(["add", "--renormalize", "--sparse", "--"])
+                .args(["add", "--renormalize"])
+                .args(self.is_sparse_checkout().then_some("--sparse"))
+                .arg("--")
                 .args(restage.iter().map(|path| path.to_os_str_lossy()))
                 .run(&Interrupt::new())?
                 .ensure_success()?;

@@ -17,7 +17,7 @@ use bstr::{BStr, BString, ByteSlice as _};
 use gix::index::entry::{Flags, Mode, Stat};
 
 use crate::index::nul_joined;
-use crate::many_paths::{DistinctPaths, TreeEntries, TreeEntry};
+use crate::many_paths::{DistinctPaths, TreeEntries, TreeEntry, index_mode};
 use crate::oplog::paths::self_and_parents;
 use crate::{GitError, Interrupt, Oid, Repository};
 
@@ -124,7 +124,13 @@ impl Repository {
             let mut covering = self_and_parents(path)
                 .filter(|path| given.contains(path))
                 .peekable();
-            if covering.peek().is_some() && self.is_gone(path) {
+            if covering.peek().is_none() {
+                continue;
+            }
+            let replaced = entry.mode != Mode::COMMIT
+                && std::fs::symlink_metadata(self.worktree_path(path))
+                    .is_ok_and(|metadata| metadata.is_dir());
+            if replaced || self.is_gone(path) {
                 gone.push(path);
                 within.extend(covering);
             }
@@ -145,15 +151,22 @@ impl Repository {
             })
             .collect();
         self.add_all(&rest)?;
-        self.stage_deletions(&gone.into_vec())
+        // A file that took the place of a folder has pushed out the folder's files.
+        let index = self.read_index()?;
+        let mut left = gone.into_vec();
+        left.retain(|path| index.entry_by_path(path.as_bstr()).is_some());
+        self.stage_deletions(&left)
     }
 
     /// Takes the files `paths`, which are not on disk, out of the index.
     pub(crate) fn stage_deletions(&self, paths: &[BString]) -> Result<(), GitError> {
-        self.update_entries("--remove", paths)
+        if paths.is_empty() {
+            return Ok(());
+        }
+        self.write_index_list(paths.iter().map(|path| (path, None)))
     }
 
-    /// Runs `action`, which changes only the index. git forgets there that a sparse checkout
+    /// Runs `action`, which changes only the index, also when it fails. git forgets there that a sparse checkout
     /// leaves a file out when it writes the file's entry, and then counts the file as deleted;
     /// this marks such files again.
     pub(crate) fn keeping_files_left_out(
@@ -170,18 +183,25 @@ impl Repository {
             .filter(|entry| entry.flags.contains(Flags::SKIP_WORKTREE) || entry.mode == Mode::DIR)
             .map(|entry| without_slash(entry.path(&before)))
             .collect();
-        action()?;
+        let outcome = action();
         let after = self.read_index()?;
-        let forgotten: Vec<BString> = after
+        let (mut forgotten, new): (Vec<BString>, Vec<BString>) = after
             .entries()
             .iter()
             .filter(|entry| entry.stage_raw() == 0 && !entry.flags.contains(Flags::SKIP_WORKTREE))
             .map(|entry| entry.path(&after))
-            .filter(|path| self_and_parents(path).any(|path| left_out.contains(path)))
-            .filter(|path| self.is_gone(path))
+            .filter(|path| {
+                before
+                    .entry_by_path(path)
+                    .is_none_or(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
+                    && self.is_gone(path)
+            })
             .map(ToOwned::to_owned)
-            .collect();
-        self.update_entries("--skip-worktree", &forgotten)
+            .partition(|path| self_and_parents(path.as_bstr()).any(|path| left_out.contains(path)));
+        // The deletion of a file outside, no longer staged. git leaves the file out then too.
+        forgotten.extend(self.outside(new)?);
+        self.update_entries("--skip-worktree", &forgotten)?;
+        outcome
     }
 
     /// Replaces each folded folder that is not the same in both readings by its files, so that
@@ -227,7 +247,7 @@ impl Repository {
                     Stat::default(),
                     file.oid,
                     Flags::SKIP_WORKTREE,
-                    Mode::from_bits_retain(u32::from(file.mode.value())),
+                    Mode::from_bits_retain(index_mode(file.mode)),
                     path.as_bstr(),
                 );
             }

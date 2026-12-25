@@ -182,25 +182,32 @@ impl Repository {
     ///
     /// A file that a sparse checkout leaves out is taken off the disk, and its entry says so
     /// again, or git would count the file as deleted. When its folder has been chosen since, it
-    /// is checked out. An entry that hides its file from git keeps doing so.
+    /// is checked out. An entry that hides its file from git now keeps doing so.
     pub(crate) fn restore_paths(&self, states: &[(BString, PathState)]) -> Result<(), GitError> {
         if states.is_empty() {
             return Ok(());
         }
         let left_out = self.left_out(states)?;
         let left_out: HashSet<&BStr> = left_out.iter().map(|path| path.as_bstr()).collect();
-        let mut skipped: DistinctPaths = left_out.iter().map(|&path| path.to_owned()).collect();
-        let mut assumed = Vec::new();
+        let (mut skipped, mut assumed) = (Vec::new(), Vec::new());
         let sparse = self.is_sparse_checkout();
         let index = self.read_index()?;
+        let repo = self.gix();
+        let mut folded = FoldedFolders::new(&repo, &index);
         for (path, _) in states.iter().filter(|(_, state)| is_plain(&state.index)) {
-            let Some(entry) = index.entry_by_path(path.as_bstr()) else {
-                continue;
+            let flags = match index.entry_by_path(path.as_bstr()) {
+                Some(entry) => entry.flags,
+                None if folded.get(path.as_bstr())?.is_some() => Flags::SKIP_WORKTREE,
+                None => continue,
             };
-            if !sparse && entry.flags.contains(Flags::SKIP_WORKTREE) {
-                skipped.push(path.as_bstr());
+            // In a sparse checkout most of these have no file, which is another matter.
+            if flags.contains(Flags::SKIP_WORKTREE)
+                && !left_out.contains(path.as_bstr())
+                && !(sparse && self.is_gone(path.as_bstr()))
+            {
+                skipped.push(path.clone());
             }
-            if entry.flags.contains(Flags::ASSUME_VALID) {
+            if flags.contains(Flags::ASSUME_VALID) {
                 assumed.push(path.clone());
             }
         }
@@ -223,7 +230,26 @@ impl Repository {
             .stdin(index_info)
             .run(&Interrupt::new())?
             .ensure_success()?;
+        // Before anything that can fail: until then these files count as deleted.
+        let marked: Vec<BString> = left_out.iter().map(|&path| path.to_owned()).collect();
+        self.update_entries("--skip-worktree", &marked)?;
+        // `git checkout-index` passes over a file with the mark, so these wait, but not for
+        // success.
+        let written = self.write_files(states, &left_out);
+        self.update_entries("--skip-worktree", &skipped)?;
+        self.update_entries("--assume-unchanged", &assumed)?;
+        written?;
+        // The entries written above carry no stat data.
+        self.refresh_index()
+    }
 
+    /// The part of [`restore_paths`](Self::restore_paths) that is about the disk; the index has
+    /// the entries already.
+    fn write_files(
+        &self,
+        states: &[(BString, PathState)],
+        left_out: &HashSet<&BStr>,
+    ) -> Result<(), GitError> {
         let repo = self.gix();
         let restored: HashSet<&BStr> = states.iter().map(|(path, _)| path.as_bstr()).collect();
         for (path, state) in states {
@@ -263,10 +289,41 @@ impl Repository {
                 .run(&Interrupt::new())?
                 .ensure_success()?;
         }
-        self.update_entries("--skip-worktree", &skipped.into_vec())?;
-        self.update_entries("--assume-unchanged", &assumed)?;
-        // The entries written above carry no stat data.
-        self.refresh_index()
+        Ok(())
+    }
+
+    /// What `before` cannot be written to `path` over: a file or link where a folder goes, or
+    /// a file in a folder that stands at `path`. `None` when there is nothing, or when it is in
+    /// `recorded`, whose state now is known and can be brought back.
+    ///
+    /// `git checkout-index --force` would remove it.
+    pub(crate) fn in_the_way(
+        &self,
+        path: &BStr,
+        before: &PathState,
+        recorded: &HashSet<&BStr>,
+    ) -> Result<Option<BString>, GitError> {
+        let writes = match before.worktree {
+            WorktreeState::File { .. } | WorktreeState::MatchesIndex => true,
+            // Behind a link to a folder is a file that is not at `path`.
+            WorktreeState::Missing | WorktreeState::LeftOut if !self.is_gone(path) => false,
+            _ => return Ok(None),
+        };
+        let kind = |path: &BStr| {
+            std::fs::symlink_metadata(self.worktree_path(path))
+                .ok()
+                .map(|metadata| metadata.is_dir())
+        };
+        let parent = self_and_parents(path)
+            .skip(1)
+            .find(|parent| kind(parent) == Some(false) && !recorded.contains(parent));
+        if let Some(parent) = parent {
+            return Ok(Some(parent.to_owned()));
+        }
+        if writes && kind(path) == Some(true) {
+            return self.first_file_not_in(path, recorded);
+        }
+        Ok(None)
     }
 
     /// The files of `states` that a sparse checkout is to leave out: outside the chosen folders,
@@ -347,8 +404,10 @@ impl Repository {
     fn make_room(&self, path: &BStr, restored: &HashSet<&BStr>) -> Result<(), GitError> {
         let absolute = self.worktree_path(path);
         if std::fs::symlink_metadata(&absolute).is_ok_and(|metadata| metadata.is_dir()) {
-            // Fails, and leaves it, when it is not empty.
-            let _ = std::fs::remove_dir(&absolute);
+            std::fs::remove_dir(&absolute).map_err(|source| GitError::WriteFile {
+                path: absolute,
+                source,
+            })?;
         }
         let mut ancestor = BString::default();
         let components: Vec<&[u8]> = path.split_str("/").collect();
@@ -360,7 +419,13 @@ impl Repository {
             let at = self.worktree_path(ancestor.as_bstr());
             let in_the_way =
                 std::fs::symlink_metadata(&at).is_ok_and(|metadata| !metadata.is_dir());
-            if in_the_way && restored.contains(ancestor.as_bstr()) {
+            if in_the_way && !restored.contains(ancestor.as_bstr()) {
+                return Err(GitError::WriteFile {
+                    path: at,
+                    source: ErrorKind::NotADirectory.into(),
+                });
+            }
+            if in_the_way {
                 std::fs::remove_file(&at).map_err(|source| GitError::WriteFile {
                     path: at.clone(),
                     source,

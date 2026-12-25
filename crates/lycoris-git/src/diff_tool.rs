@@ -80,7 +80,8 @@ impl Repository {
         };
         let output = self
             .literal_git()
-            .args(["difftool", "--no-prompt"])
+            // As in `diff`: git finds nothing at a path in a folded folder otherwise.
+            .args(["-c", "index.sparse=false", "difftool", "--no-prompt"])
             .arg(format!("--tool={tool}"))
             .args(sides)
             .arg("--")
