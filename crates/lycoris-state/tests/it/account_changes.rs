@@ -467,7 +467,7 @@ fn an_empty_cached_list_asks_nothing_when_the_account_changes(cx: &mut TestAppCo
 
     fixture.bind("hubot", cx);
 
-    assert!(numbers(&sync, cx).1.is_empty());
+    assert_eq!(numbers(&sync, cx).1, [0; 0]);
     fixture.assert_finished();
 }
 
