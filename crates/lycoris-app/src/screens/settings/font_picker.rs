@@ -48,8 +48,8 @@ use lycoris_assets::IconName;
 use lycoris_store::FontChoice;
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Icon, PopoverAnchor, PopoverPadding, PopoverSurface, StyledExt as _, TextInput, TextInputEvent,
-    menu_actions,
+    HoverFill as _, Icon, PopoverAnchor, PopoverPadding, PopoverSurface, StyledExt as _, TextInput,
+    TextInputEvent, menu_actions,
 };
 
 use super::font_faces::{self, Face, FontFaces, face_font};
@@ -646,9 +646,7 @@ impl Render for FontPicker {
             } else {
                 colors.bg_field
             })
-            .when(!self.open, |trigger| {
-                trigger.hover(move |style| style.bg(colors.field_hover))
-            })
+            .hover_fill((!self.open).then_some(colors.field_hover))
             .cursor_pointer()
             .on_mouse_down(
                 gpui::MouseButton::Left,

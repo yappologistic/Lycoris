@@ -31,8 +31,6 @@ impl Render for DragGhost {
             .py_1()
             .rounded(metrics::RADIUS_MD)
             .bg(colors.bg_raised)
-            .border_1()
-            .border_color(colors.border_subtle)
             .shadow(Elevation::Level2.shadow(theme.appearance))
             .type_style(theme.typography.sm())
             .text_color(colors.text_primary)

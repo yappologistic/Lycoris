@@ -641,6 +641,45 @@ fn the_header_has_no_close_button_and_its_menu_closes_as_a_duplicate(cx: &mut Te
     );
 }
 
+/// A link into another repository names that repository's issue, never the issue of the same
+/// number in this one.
+#[gpui::test]
+fn a_duplicate_can_be_the_link_of_an_issue_in_another_repository(cx: &mut TestAppContext) {
+    let mut original: Value =
+        serde_json::from_str(&detail(98, "Gadgets stop too", "OPEN", None)).unwrap();
+    original["request"]["body"]["variables"]["name"] = json!("gadgets");
+    original["response"]["body"]["data"]["repository"]["issue"]["fullDatabaseId"] =
+        json!("4400000098");
+    let closing = json!({
+        "state": "closed", "state_reason": "duplicate", "duplicate_issue_id": 4_400_000_098_u64
+    });
+    let (app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&rows(), true),
+            detail_probe(12),
+            detail_12(),
+            original.to_string(),
+            patch_12(&closing, "closed", "duplicate"),
+            detail_probe(12),
+            detail(12, "The widget stops spinning", "CLOSED", Some("DUPLICATE")),
+        ],
+        cx,
+    );
+    open_12(&app, cx);
+    click("issue-more", cx);
+    press("end enter", cx);
+    cx.simulate_input("https://github.com/ada/gadgets/issues/98");
+    click("issue-duplicate-confirm", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    assert_eq!(
+        sent(&transport, "PATCH", &format!("{ISSUES}/12")),
+        [closing],
+        "the id of the issue the link names"
+    );
+}
+
 #[gpui::test]
 fn a_comment_goes_out_with_its_documented_body(cx: &mut TestAppContext) {
     let comment_url = format!("{ISSUES}/12/comments");
@@ -2067,6 +2106,77 @@ fn escape_keeps_an_issue_form_with_answers_open(cx: &mut TestAppContext) {
     assert!(!open(cx), "Cancel discards them");
 }
 
+/// The title in the new-issue sheet shown and whether its form has answers.
+fn sheet(app: &TestApp, cx: &mut VisualTestContext) -> Option<(String, bool)> {
+    let sheet = screen(app, cx).read_with(cx, |screen, _| screen.create_sheet().cloned())?;
+    Some(sheet.read_with(cx, |sheet, cx| {
+        let title = sheet.title_field().read(cx).text().to_owned();
+        (title, sheet.holds_answers(cx))
+    }))
+}
+
+/// The answers of an issue form are in no draft: the sheet itself waits while another
+/// repository is on screen, and is gone for good once cancelled.
+#[gpui::test]
+fn the_answers_of_an_issue_form_wait_for_a_switch_back(cx: &mut TestAppContext) {
+    let mut exchanges = vec![probe(), open_page(&rows(), true)];
+    exchanges.extend(templates());
+    exchanges.extend(gadgets_list());
+    let (app, transport, cx) = signed_in(widgets(), exchanges, cx);
+    transport.allow_unmatched("how often a list is read again is not what this checks");
+    transport.allow_unused("how often a list is read again is not what this checks");
+    let here = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let other = gadgets();
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let there = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let workspace = app_state(cx, |state, _| state.workspace.clone());
+    let activate = |id, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.activate(id, cx)));
+        cx.run_until_parked();
+        redraw(cx);
+    };
+    activate(here, cx);
+    press("ctrl-4", cx);
+    press("ctrl-i", cx);
+    cx.simulate_input("Crash on start");
+    press("enter", cx);
+    cx.simulate_input("It crashes");
+    redraw(cx);
+    let answered = sheet(&app, cx);
+    let (title, answers) = answered.clone().expect("the sheet is open");
+    assert!(title.starts_with("Crash on start") && answers, "{title}");
+
+    activate(there, cx);
+    assert_eq!(sheet(&app, cx), None, "no sheet of another repository");
+    activate(here, cx);
+    assert_eq!(sheet(&app, cx), answered, "the sheet is back");
+    // Another issue opened over it keeps it as well.
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(lycoris_app::issues::OpenIssue {
+                repo: lycoris_git::RemoteRepo {
+                    host: "github.com".to_owned(),
+                    owner: "ada".to_owned(),
+                    name: "widgets".to_owned(),
+                },
+                number: 12,
+            }),
+            cx,
+        );
+    });
+    redraw(cx);
+    assert_eq!(shown_issue(&app, cx).map(|(number, _)| number), Some(12));
+    press("ctrl-i", cx);
+    assert_eq!(sheet(&app, cx), answered, "and not a new one");
+
+    click("issue-create-cancel", cx);
+    assert_eq!(sheet(&app, cx), None);
+    activate(there, cx);
+    activate(here, cx);
+    assert_eq!(sheet(&app, cx), None, "cancelled for good");
+}
+
 /// An issue opened while another repository was active, as the Inbox does, and kept since:
 /// opened again from its own repository's list it offers what an issue there offers.
 #[gpui::test]
@@ -2261,4 +2371,84 @@ fn a_refused_close_takes_back_its_toast_and_the_row_of_a_later_page(cx: &mut Tes
             .map(|row| row.state)
     });
     assert_eq!(state, Some(IssueState::Open));
+}
+
+/// Close, reopen and close again before GitHub answered any of them, and GitHub refuses the
+/// first: the row of a later page shows the state of the changes still on their way, not the
+/// one from before the refused close.
+#[gpui::test]
+fn a_refused_close_leaves_the_row_to_the_changes_sent_after_it(cx: &mut TestAppContext) {
+    let page = |after: Option<&str>, next: Option<&str>, nodes: Value| {
+        graphql(
+            "IssueList",
+            json!({ "owner": "ada", "name": "widgets", "states": ["OPEN"], "after": after }),
+            json!({
+                "rateLimit": rate_limit(),
+                "repository": {
+                    "hasIssuesEnabled": true,
+                    "viewerPermission": "WRITE",
+                    "issues": {
+                        "totalCount": 2,
+                        "pageInfo": { "endCursor": next, "hasNextPage": next.is_some() },
+                        "nodes": nodes
+                    }
+                }
+            }),
+        )
+    };
+    let (app, gate, cx) = crate::pull_request_detail::gated_over(
+        vec![
+            probe(),
+            page(
+                None,
+                Some("two"),
+                json!([row(12, "The widget stops spinning")]),
+            ),
+            page(
+                Some("two"),
+                None,
+                json!([row(11, "Document the spin rate")]),
+            ),
+            detail_probe(11),
+            detail(11, "Document the spin rate", "OPEN", None),
+            exchange(
+                json!({ "method": "PATCH", "url": format!("{ISSUES}/11") }),
+                403,
+                json!({ "message": "You can't perform that action at this time." }),
+            ),
+        ],
+        cx,
+    );
+    press("ctrl-4", cx);
+    press("down enter", cx);
+    let detail = screen(&app, cx)
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .expect("#11 is open");
+    let row_state = |cx: &mut VisualTestContext| {
+        screen(&app, cx).read_with(cx, |screen, cx| {
+            let list = screen.list().unwrap().read(cx);
+            list.rows(cx)
+                .find(|row| row.number == 11)
+                .map(|row| row.state)
+        })
+    };
+    gate.hold();
+    click("composer-action-0", cx);
+    let closed = row_state(cx);
+    assert!(matches!(closed, Some(IssueState::Closed(_))), "{closed:?}");
+    click("composer-action-0", cx);
+    assert_eq!(row_state(cx), Some(IssueState::Open));
+    click("composer-action-0", cx);
+    assert_eq!(row_state(cx), closed);
+
+    // Only the first answer comes: the other two wait for their turn.
+    gate.release_one();
+    cx.run_until_parked();
+    assert_eq!(
+        detail.read_with(cx, |detail, cx| detail
+            .detail(cx)
+            .map(|detail| detail.summary.state)),
+        closed
+    );
+    assert_eq!(row_state(cx), closed, "as the issue itself shows");
 }

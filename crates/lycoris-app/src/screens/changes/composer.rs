@@ -14,6 +14,10 @@
 //!   is unchecked), the button turns into "Amend last commit", and a `warning` line says when
 //!   the commit is already on the upstream. The amend replaces only the commit whose message
 //!   was loaded: when another commit was made since, it is refused in a sentence.
+//! - **Messages set aside**: Amend, "Undo last commit", a squash merge and recall put another
+//!   message into the fields. What was typed there is kept, not replaced: it comes back when
+//!   Amend is unchecked, after the next commit, or at once with "Switch to it" on the line
+//!   that says a message is kept.
 //! - **Options** (the more menu): Bypass hooks, Add Signed-off-by, Allow empty commit.
 //! - **Notes** above the summary ([`super::notes`]): what GitHub will make of the commit
 //!   (a protected branch, an unlinked email, an unknown co-author, an unverified signature, a
@@ -76,8 +80,8 @@ use lycoris_git::{
     SigningKey, Status,
 };
 use lycoris_state::{
-    CommitDraft, Draft as KeptDraft, DraftKey, DraftStoreEvent, Job, JobError, JobOutcome,
-    RepositoryModel, SyncEvent,
+    CommitDraft, CommitMessage, Draft as KeptDraft, DraftKey, DraftStoreEvent, Job, JobError,
+    JobOutcome, RepositoryModel, SyncEvent,
 };
 use lycoris_store::RepoId;
 use lycoris_theme::{ActiveTheme as _, metrics};
@@ -112,6 +116,29 @@ const SUGGESTIONS_SHOWN: usize = 6;
 const AMEND_TARGET_MOVED: &str = "The last commit changed after Amend was turned on, so the \
     message shown belongs to an older commit. Nothing was amended; turn Amend off and on again \
     to amend the new last commit.";
+
+/// Why a commit asked for on `onto` is not made with `head` checked out: a checkout asked for
+/// before it came first. `past_hook`, for a commit without the hook that refused it, nothing
+/// may have been committed since either.
+fn elsewhere(onto: &Place, head: &lycoris_git::Head, past_hook: bool) -> Option<String> {
+    let name = |branch: Option<&str>| branch.unwrap_or("a detached HEAD").to_owned();
+    let now = head
+        .branch_name()
+        .map(|branch| branch.to_str_lossy().into_owned());
+    if onto.branch.as_deref() != now.as_deref() {
+        return Some(format!(
+            "Nothing was committed: it was meant for {}, but {} is checked out now.",
+            name(onto.branch.as_deref()),
+            name(now.as_deref()),
+        ));
+    }
+    (past_hook && onto.head != head.oid()).then(|| {
+        format!(
+            "Nothing was committed: {} has changed since the hook refused it. Commit again.",
+            name(now.as_deref()),
+        )
+    })
+}
 
 /// Shown when its repository comes back: another one was opened while a commit waited for the
 /// size of the staged files.
@@ -240,15 +267,59 @@ impl Signing {
 }
 
 /// What a problem line offers besides Details.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum ProblemAction {
     /// A hook rejected the commit: commit again without hooks.
-    CommitWithoutHooks,
+    CommitWithoutHooks {
+        /// Push after committing (Ctrl+Shift+Enter started it).
+        push: bool,
+        /// Where the refused commit was to go. The offer ends when something else is
+        /// checked out.
+        onto: Place,
+    },
     /// The filter hides staged files: commit them too.
     CommitAll {
         /// Push after committing (Ctrl+Shift+Enter started it).
         push: bool,
     },
+}
+
+impl ProblemAction {
+    /// The button's id and label.
+    fn button(&self) -> (&'static str, String) {
+        match self {
+            ProblemAction::CommitWithoutHooks { push: false, .. } => {
+                ("commit-without-hooks", "Commit without hooks".to_owned())
+            }
+            ProblemAction::CommitWithoutHooks { push: true, onto } => {
+                let label = match &onto.branch {
+                    Some(branch) => {
+                        let branch = crate::sync::shortened(branch);
+                        format!("Commit without hooks, then push {branch}")
+                    }
+                    None => "Commit without hooks, then push".to_owned(),
+                };
+                ("commit-without-hooks", label)
+            }
+            ProblemAction::CommitAll { .. } => ("commit-all", "Commit all".to_owned()),
+        }
+    }
+}
+
+/// What a commit is put on: the branch checked out and its last commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    branch: Option<SharedString>,
+    head: Option<Oid>,
+}
+
+impl Place {
+    fn of(context: &CommitContext) -> Place {
+        Place {
+            branch: context.branch.clone(),
+            head: context.head,
+        }
+    }
 }
 
 /// Why the last commit attempt made no commit, shown under the button.
@@ -313,8 +384,10 @@ pub(crate) enum ComposerEvent {
 struct SavedDraft {
     draft: Draft,
     options: Options,
-    /// The draft from before Amend was checked.
-    before_amend: Option<Draft>,
+    /// `Composer::set_aside`.
+    set_aside: Vec<Draft>,
+    /// `Composer::undone`.
+    undone: Option<(Oid, Draft)>,
     /// The commit whose message Amend loaded (`Composer::amend_of`).
     amend_of: Option<Oid>,
     /// How many hidden staged files the user agreed to commit there.
@@ -343,16 +416,22 @@ fn stored_draft(repo: Option<RepoId>, cx: &App) -> SavedDraft {
     let Some(kept) = kept else {
         return SavedDraft::default();
     };
+    let fields = |kept: CommitMessage| Draft {
+        summary: kept.summary,
+        description: kept.description,
+        co_authors: kept
+            .co_authors
+            .iter()
+            .filter_map(|text| co_authors::parse(text).ok())
+            .collect(),
+    };
     SavedDraft {
-        draft: Draft {
+        draft: fields(CommitMessage {
             summary: kept.summary,
             description: kept.description,
-            co_authors: kept
-                .co_authors
-                .iter()
-                .filter_map(|text| co_authors::parse(text).ok())
-                .collect(),
-        },
+            co_authors: kept.co_authors,
+        }),
+        set_aside: kept.set_aside.into_iter().map(fields).collect(),
         options: Options {
             amend: kept.amend,
             ..Options::default()
@@ -386,8 +465,13 @@ pub(crate) struct Composer {
     model: Option<WeakEntity<RepositoryModel>>,
     /// Drafts of the repositories that are not active.
     drafts: HashMap<RepoId, SavedDraft>,
-    /// The draft from before Amend was checked, restored when it is unchecked.
-    before_amend: Option<Draft>,
+    /// Messages that made room for the one in the fields, the last one to come back first
+    /// (module docs). Checking Amend always puts one here, an empty one too, which unchecking
+    /// it takes back.
+    set_aside: Vec<Draft>,
+    /// The commit "Undo last commit" took back and its message as it went into the fields:
+    /// when that commit returns (the undo undone), a message set aside for it does too.
+    undone: Option<(Oid, Draft)>,
     /// The commit whose message Amend loaded: the only commit the amend may replace, so a
     /// commit made since (in a terminal, by a queued job) never gets this message. `None`
     /// while Amend is unchecked, and for a draft an older version kept across a restart,
@@ -499,7 +583,8 @@ impl Composer {
             context: CommitContext::default(),
             model: None,
             drafts: HashMap::new(),
-            before_amend: None,
+            set_aside: Vec::new(),
+            undone: None,
             amend_of: None,
             facts: RepoFacts::default(),
             facts_task: None,
@@ -562,7 +647,8 @@ impl Composer {
                 let saved = SavedDraft {
                     draft: self.draft(cx),
                     options: self.options,
-                    before_amend: self.before_amend.take(),
+                    set_aside: std::mem::take(&mut self.set_aside),
+                    undone: self.undone.take(),
                     amend_of: self.amend_of.take(),
                     confirmed_hidden: self.confirmed_hidden.take(),
                     problem: self.problem.take(),
@@ -576,7 +662,8 @@ impl Composer {
                 .and_then(|repo| self.drafts.remove(&repo))
                 .unwrap_or_else(|| stored_draft(context.repo, cx));
             self.options = saved.options;
-            self.before_amend = saved.before_amend;
+            self.set_aside = saved.set_aside;
+            self.undone = saved.undone;
             self.amend_of = saved.amend_of;
             self.confirmed_hidden = saved.confirmed_hidden;
             self.problem = saved.problem;
@@ -596,12 +683,26 @@ impl Composer {
         if context.head.is_none() && self.options.amend {
             self.options.amend = false;
             self.amend_of = None;
+            // What Amend put aside; the text of the commit that is gone stays in the fields.
+            if self.set_aside.last().is_some_and(Draft::is_empty) {
+                self.set_aside.pop();
+            }
         }
         // The question about hidden files is about the count it named.
         if context.hidden_staged != self.context.hidden_staged
             && self.problem.as_ref().is_some_and(|problem| {
                 matches!(problem.action, Some(ProblemAction::CommitAll { .. }))
             })
+        {
+            self.problem = None;
+        }
+        // So is the way past a hook about the branch and the commit the refused commit was for:
+        // anywhere else it would commit, and push, what was never meant to go there.
+        if let Some(Problem {
+            action: Some(ProblemAction::CommitWithoutHooks { onto, .. }),
+            ..
+        }) = &self.problem
+            && *onto != Place::of(&context)
         {
             self.problem = None;
         }
@@ -615,6 +716,9 @@ impl Composer {
         // the box unticks and the message written before it comes back.
         if self.context.amend_blocked.is_some() && self.options.amend {
             self.set_amend(false, cx);
+        }
+        if head_changed && !repo_changed {
+            self.follow_undone(cx);
         }
         if let (true, true, Some(head)) = (reload_amend, self.options.amend, self.context.head) {
             self.load_amend_message(head, cx);
@@ -847,13 +951,82 @@ impl Composer {
         cx.notify();
     }
 
-    /// Puts a message back into the fields, as Undo last commit does.
-    pub(crate) fn restore_message(&mut self, message: &str, cx: &mut Context<'_, Self>) {
-        self.options.amend = false;
-        self.amend_of = None;
-        self.before_amend = None;
+    /// Whether `draft` holds nothing the user typed: empty fields, or only the template.
+    fn is_untouched(&self, draft: &Draft) -> bool {
+        let only_template = self
+            .facts
+            .template
+            .as_deref()
+            .is_some_and(|template| template.trim() == draft.description.trim());
+        draft.summary.trim().is_empty()
+            && draft.co_authors.is_empty()
+            && (only_template || draft.description.trim().is_empty())
+    }
+
+    /// Puts a message into the fields: a squash merge's, or that of the commit `undone` by
+    /// "Undo last commit". What was typed there is set aside.
+    ///
+    /// With Amend checked the typed message is aside already, and the fields hold the last
+    /// commit's text: when that is the commit undone, they stay as edited.
+    pub(crate) fn restore_message(
+        &mut self,
+        message: &str,
+        undone: Option<Oid>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let message = message::split(message);
+        let editing_it = self.options.amend
+            && undone.is_some()
+            && self.amend_of == undone
+            && self.amend_task.is_none();
+        let current = self.draft(cx);
+        if self.options.amend {
+            self.options.amend = false;
+            self.amend_of = None;
+            self.amend_task = None;
+        } else if !self.is_untouched(&current) && current != message {
+            self.set_aside.push(current);
+        }
+        self.recall_task = None;
+        self.recalled = None;
         self.problem = None;
-        self.set_draft(&message::split(message), cx);
+        self.undone = undone.map(|oid| (oid, message.clone()));
+        if !editing_it {
+            self.set_draft(&message, cx);
+        }
+        self.keep_draft(cx);
+        cx.notify();
+    }
+
+    /// `HEAD` moved: when it is the commit "Undo last commit" took back, and its message is
+    /// still in the fields as it came, the message set aside for it returns.
+    fn follow_undone(&mut self, cx: &mut Context<'_, Self>) {
+        let Some((oid, message)) = &self.undone else {
+            return;
+        };
+        if self.context.head != Some(*oid) {
+            return;
+        }
+        let unchanged = !self.options.amend && self.draft(cx) == *message;
+        self.undone = None;
+        if unchanged && let Some(aside) = take_set_aside(&mut self.set_aside) {
+            self.set_draft(&aside, cx);
+            self.keep_draft(cx);
+        }
+    }
+
+    /// "Switch to it": the message set aside last and the one in the fields change places.
+    fn switch_message(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(aside) = take_set_aside(&mut self.set_aside) else {
+            return;
+        };
+        let current = self.draft(cx);
+        if !self.is_untouched(&current) {
+            self.set_aside.push(current);
+        }
+        self.undone = None;
+        self.recalled = None;
+        self.set_draft(&aside, cx);
         self.keep_draft(cx);
     }
 
@@ -891,13 +1064,21 @@ impl Composer {
         if only_template {
             draft.description.clear();
         }
-        Self::store_draft(repo, draft, self.options.amend, self.amend_of, cx);
+        Self::store_draft(
+            repo,
+            draft,
+            &self.set_aside,
+            self.options.amend,
+            self.amend_of,
+            cx,
+        );
     }
 
-    /// Puts `draft` into the draft store as `repo`'s.
+    /// Puts `draft` into the draft store as `repo`'s, with the messages set aside for it.
     fn store_draft(
         repo: RepoId,
         draft: Draft,
+        set_aside: &[Draft],
         amend: bool,
         amend_of: Option<Oid>,
         cx: &mut Context<'_, Self>,
@@ -912,6 +1093,14 @@ impl Composer {
             amend,
             amend_of: amend_of.map(|oid| oid.to_string()),
             co_authors: draft.co_authors.iter().map(co_authors::display).collect(),
+            set_aside: set_aside
+                .iter()
+                .map(|draft| CommitMessage {
+                    summary: draft.summary.clone(),
+                    description: draft.description.clone(),
+                    co_authors: draft.co_authors.iter().map(co_authors::display).collect(),
+                })
+                .collect(),
         });
         store.update(cx, |store, cx| store.set(DraftKey::Commit(repo), kept, cx));
     }
@@ -926,9 +1115,13 @@ impl Composer {
                 |template| self.description.read(cx).text() == template,
             );
         let saved = stored_draft(self.context.repo, cx);
-        if !untouched || saved.draft == Draft::default() && !saved.options.amend {
+        let nothing_kept = saved.draft == Draft::default()
+            && !saved.options.amend
+            && saved.set_aside.iter().all(Draft::is_empty);
+        if !untouched || nothing_kept {
             return;
         }
+        self.set_aside = saved.set_aside;
         self.options.amend = saved.options.amend && self.context.head.is_some();
         self.amend_of = saved.amend_of.filter(|_| self.options.amend);
         self.set_draft(&saved.draft, cx);
@@ -1227,14 +1420,22 @@ impl Composer {
                 return;
             };
             self.options.amend = true;
-            self.before_amend = Some(self.draft(cx));
+            let draft = self.draft(cx);
+            self.set_aside.push(if self.is_untouched(&draft) {
+                Draft::default()
+            } else {
+                draft
+            });
             self.load_amend_message(head, cx);
         } else {
             self.options.amend = false;
             self.amend_of = None;
             self.amend_task = None;
-            let draft = self.before_amend.take().unwrap_or_default();
+            let draft = self.set_aside.pop().unwrap_or_default();
             self.set_draft(&draft, cx);
+            if draft.is_empty() {
+                self.fill_template(cx);
+            }
             self.keep_draft(cx);
         }
         self.problem = None;
@@ -1338,8 +1539,15 @@ impl Composer {
                 return;
             };
             this.update(cx, |this, cx| {
+                // The first recall replaces what the user typed, later ones only a recalled
+                // message.
+                let current = this.draft(cx);
+                if this.recalled.is_none() && !this.is_untouched(&current) {
+                    this.set_aside.push(current);
+                }
                 this.set_draft(&message::split(&text), cx);
                 this.recalled = Some(next);
+                this.keep_draft(cx);
             })
             .ok();
         }));
@@ -1725,6 +1933,19 @@ impl Composer {
 
     /// Commits what is staged (Ctrl+Enter), then pushes when `push` (Ctrl+Shift+Enter).
     pub(crate) fn commit(&mut self, push: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.commit_onto(push, Place::of(&self.context), false, window, cx);
+    }
+
+    /// Commits to the branch `onto` names, and nowhere else: the job looks before it commits.
+    /// `past_hook` leaves the hooks out, for this one commit.
+    fn commit_onto(
+        &mut self,
+        push: bool,
+        onto: Place,
+        past_hook: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.blocked(cx).is_some() {
             return;
         }
@@ -1736,7 +1957,7 @@ impl Composer {
                 if receiver.await.is_ok() {
                     this.update_in(cx, |this, window, cx| {
                         this.commit_waiting = None;
-                        this.commit(push, window, cx);
+                        this.commit_onto(push, onto, past_hook, window, cx);
                     })
                     .ok();
                 }
@@ -1807,7 +2028,7 @@ impl Composer {
             amend: self.options.amend,
             co_authors: self.co_authors.clone(),
             signoff: self.options.signoff,
-            no_verify: self.options.no_verify,
+            no_verify: self.options.no_verify || past_hook,
             allow_empty: self.options.allow_empty,
         };
         let (label, kind) = if request.amend {
@@ -1822,9 +2043,14 @@ impl Composer {
             .flatten();
         // Each line a hook prints shows as the job's progress while it runs. Cancel in the task
         // list stops a commit whose hook hangs; the value says whether it came too late.
+        let place = onto.clone();
         let job = Job::local(label, move |job| {
+            let head = job.repository().head()?;
+            if let Some(reason) = elsewhere(&place, &head, past_hook) {
+                return Err(GitError::Refused { reason });
+            }
             if let Some(loaded) = amends
-                && job.repository().head()?.oid() != Some(loaded)
+                && head.oid() != Some(loaded)
             {
                 return Err(GitError::Refused {
                     reason: AMEND_TARGET_MOVED.to_owned(),
@@ -1853,7 +2079,7 @@ impl Composer {
             let result = task.await;
             this.update(cx, |this, cx| {
                 if let Some(Committing { sent, .. }) = this.committing.remove(&target) {
-                    this.finish_commit(&model, result, &sent, push, cx);
+                    this.finish_commit(&model, result, &sent, push, onto, cx);
                 }
             })
             .ok();
@@ -1872,6 +2098,7 @@ impl Composer {
         result: Result<JobOutcome<(CommitOutcome, bool)>, JobError>,
         sent: &Draft,
         push: bool,
+        onto: Place,
         cx: &mut Context<'_, Self>,
     ) {
         // A failed job was posted by the queue, a cancelled one changed nothing; the draft stays
@@ -1890,15 +2117,14 @@ impl Composer {
                 if shown {
                     let next = self.draft(cx).without(sent);
                     typing = !next.is_empty();
-                    self.start_next(&next, cx);
+                    self.start_next(next, cx);
                     self.committed = Some(oid);
                 } else {
                     typing = false;
-                    let saved = self.drafts.remove(&target).unwrap_or_default();
-                    let draft = saved.draft.without(sent);
-                    if !draft.is_empty() {
-                        Self::store_draft(target, draft.clone(), false, None, cx);
-                    }
+                    let mut saved = self.drafts.remove(&target).unwrap_or_default();
+                    let typed = saved.draft.without(sent);
+                    let draft = next_message(typed, &mut saved.set_aside);
+                    Self::store_draft(target, draft.clone(), &saved.set_aside, false, None, cx);
                     let options = Options {
                         signoff: saved.options.signoff,
                         ..Options::default()
@@ -1907,6 +2133,7 @@ impl Composer {
                         target,
                         SavedDraft {
                             draft,
+                            set_aside: saved.set_aside,
                             options,
                             committed: Some(oid),
                             ..SavedDraft::default()
@@ -1940,8 +2167,10 @@ impl Composer {
                     Some(hook) => format!("The {hook} hook rejected the commit"),
                     None => "A hook rejected the commit".to_owned(),
                 };
+                // Another branch was checked out while the hook ran: only the refusal is said.
+                let still_there = !shown || onto == Place::of(&self.context);
                 Some(Problem {
-                    action: Some(ProblemAction::CommitWithoutHooks),
+                    action: still_there.then_some(ProblemAction::CommitWithoutHooks { push, onto }),
                     ..Problem::failed(title, output)
                 })
             }
@@ -1961,18 +2190,20 @@ impl Composer {
         cx.notify();
     }
 
-    /// Starts the message after a commit with `next`, what was typed while it ran; the template
-    /// comes back into an empty description. A field that stays as it is keeps its caret.
-    fn start_next(&mut self, next: &Draft, cx: &mut Context<'_, Self>) {
+    /// Starts the message after a commit with `typed`, what was typed while it ran, else with
+    /// the message set aside last; the template comes back into an empty description. A field
+    /// that stays as it is keeps its caret.
+    fn start_next(&mut self, typed: Draft, cx: &mut Context<'_, Self>) {
+        let next = next_message(typed, &mut self.set_aside);
         self.options = Options {
             signoff: self.options.signoff,
             ..Options::default()
         };
-        self.before_amend = None;
+        self.undone = None;
         self.amend_of = None;
         self.recalled = None;
         self.confirmed_hidden = None;
-        if self.draft(cx) != *next {
+        if self.draft(cx) != next {
             self.completion.close();
         }
         self.summary.update(cx, |summary, cx| {
@@ -1989,9 +2220,7 @@ impl Composer {
         if next.description.is_empty() {
             self.fill_template(cx);
         }
-        if !next.is_empty() {
-            self.keep_draft(cx);
-        }
+        self.keep_draft(cx);
         cx.notify();
     }
 
@@ -2195,21 +2424,15 @@ impl Composer {
         } else {
             theme.colors.danger
         };
-        let action = problem.action.map(|action| {
-            let (id, label) = match action {
-                ProblemAction::CommitWithoutHooks => {
-                    ("commit-without-hooks", "Commit without hooks")
-                }
-                ProblemAction::CommitAll { .. } => ("commit-all", "Commit all"),
-            };
+        let action = problem.action.clone().map(|action| {
+            let (id, label) = action.button();
             Button::new(id, label)
                 .ghost()
                 .size(ButtonSize::Sm)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
-                        ProblemAction::CommitWithoutHooks => {
-                            this.options.no_verify = true;
-                            this.commit(false, window, cx);
+                        ProblemAction::CommitWithoutHooks { push, ref onto } => {
+                            this.commit_onto(push, onto.clone(), true, window, cx);
                         }
                         ProblemAction::CommitAll { push } => this.commit(push, window, cx),
                     }),
@@ -2283,7 +2506,57 @@ impl Composer {
     }
 }
 
+/// Takes the message set aside last, past the empty ones Amend leaves.
+fn take_set_aside(set_aside: &mut Vec<Draft>) -> Option<Draft> {
+    while let Some(draft) = set_aside.pop() {
+        if !draft.is_empty() {
+            return Some(draft);
+        }
+    }
+    None
+}
+
+/// What the fields hold after a commit: `typed` while it ran, else the message set aside last.
+fn next_message(typed: Draft, set_aside: &mut Vec<Draft>) -> Draft {
+    if typed.is_empty() {
+        take_set_aside(set_aside).unwrap_or(typed)
+    } else {
+        typed
+    }
+}
+
 impl Composer {
+    /// The line that says a message is set aside. Amend's own is the checkbox's to bring back.
+    fn render_set_aside(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        if self.options.amend || self.set_aside.iter().all(Draft::is_empty) {
+            return None;
+        }
+        let theme = cx.theme();
+        Some(
+            div()
+                .debug_selector(|| "message-set-aside".into())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .type_style(theme.typography.sm())
+                .text_color(theme.colors.text_secondary)
+                .child(div().flex_1().min_w_0().child("Another message is kept."))
+                .child(
+                    div().flex_none().child(
+                        Button::new("switch-message", "Switch to it")
+                            .ghost()
+                            .size(ButtonSize::Sm)
+                            .tooltip("It comes back by itself after this commit", None)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.switch_message(cx);
+                            })),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_undo_row(oid: Oid, cx: &mut Context<'_, Self>) -> AnyElement {
         let theme = cx.theme();
         let short: String = oid.to_string().chars().take(7).collect();
@@ -2344,6 +2617,7 @@ impl Render for Composer {
             .problem
             .clone()
             .map(|problem| Self::render_problem(&problem, cx));
+        let set_aside = self.render_set_aside(cx);
         let summary_hint = self.render_summary_hint(cx);
         let notes = {
             let composer = cx.weak_entity();
@@ -2457,6 +2731,7 @@ impl Render for Composer {
                         ),
                     ),
             )
+            .children(set_aside)
             .when_some(warning, |column, remote| {
                 column.child(
                     div()

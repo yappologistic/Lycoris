@@ -37,8 +37,10 @@
 //!
 //! # Cost
 //!
-//! Each theme's colours (and its colour-blind variant) are resolved once per process into a
-//! static table, so [`ThemeId::colors`] is a lookup and a theme switch is a copy into the
+//! Each theme's colours (and its colour-blind variant) are resolved once per process, when they
+//! are first asked for, into a static table. The first window waits for the one theme it shows;
+//! [`ThemeId::resolve_all`] prepares the rest for the pickers off the UI thread. After that
+//! [`ThemeId::colors`] is a lookup and a theme switch is a copy into the
 //! [`Theme`](crate::Theme) global; frames read that global and pay nothing for themes.
 //!
 //! # Adding a theme
@@ -76,6 +78,7 @@ mod tests;
 
 use std::sync::OnceLock;
 
+use derive::Diffs;
 use gpui::Global;
 
 use crate::{Appearance, Colors};
@@ -433,23 +436,22 @@ impl ThemeId {
 
     /// The theme's colours, resolved once per process (see the module docs).
     pub fn colors(self) -> &'static Colors {
-        &self.resolved().normal
+        RESOLVED.get(self, Diffs::RedGreen)
     }
 
     /// The theme's colours with blue/orange diffs and states instead of green/red (the
     /// "Colour-blind friendly diffs" setting). Lycoris uses the design's table; a
     /// named theme lays its own blue and orange where its green and red were.
     pub fn colorblind_colors(self) -> &'static Colors {
-        &self.resolved().colorblind
+        RESOLVED.get(self, Diffs::BlueOrange)
     }
 
-    /// This theme's entry in the resolved table.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "`index` is a position in `ALL`, and the table has one entry per `ALL` item"
-    )]
-    fn resolved(self) -> &'static Resolved {
-        &RESOLVED.get_or_init(|| Box::new(ThemeId::ALL.map(ThemeId::resolve)))[self.index()]
+    /// Resolves what [`Self::colors`] returns for every theme, so that Settings can show all
+    /// of them at once. Takes tens of milliseconds the first time: call it off the UI thread.
+    pub fn resolve_all() {
+        for id in Self::ALL {
+            id.colors();
+        }
     }
 
     /// The upstream palette of a named theme, `None` for Lycoris's own.
@@ -507,35 +509,56 @@ impl ThemeId {
             .unwrap_or_default()
     }
 
-    /// Resolves the theme's two colour sets (uncached; [`Self::colors`] caches them).
-    fn resolve(self) -> Resolved {
-        match self.palette() {
-            None => {
+    /// Resolves the theme's colours (uncached; [`Self::colors`] caches them).
+    fn resolve(self, diffs: Diffs) -> Colors {
+        match (self.palette(), diffs) {
+            (Some(palette), _) => derive::colors(palette, diffs).colors,
+            (None, Diffs::RedGreen) => Colors::for_appearance(self.appearance()),
+            (None, Diffs::BlueOrange) => {
                 let appearance = self.appearance();
-                let normal = Colors::for_appearance(appearance);
-                Resolved {
-                    normal,
-                    colorblind: normal.with_colorblind_diffs(appearance),
-                }
+                Colors::for_appearance(appearance).with_colorblind_diffs(appearance)
             }
-            Some(palette) => Resolved {
-                normal: derive::colors(palette, derive::Diffs::RedGreen).colors,
-                colorblind: derive::colors(palette, derive::Diffs::BlueOrange).colors,
-            },
         }
     }
 }
 
-/// One theme's resolved colour sets.
-struct Resolved {
-    normal: Colors,
-    colorblind: Colors,
-}
+/// The colours of every theme asked for so far.
+static RESOLVED: Table = Table::new();
 
-/// Every theme's colours, in [`ThemeId::ALL`] order, resolved on first use. Boxed, so the
-/// static itself is a pointer: an unboxed table (tens of kilobytes) would be written into the
-/// binary's `.data`, since an empty `OnceLock` is not all zeros.
-static RESOLVED: OnceLock<Box<[Resolved; ThemeId::ALL.len()]>> = OnceLock::new();
+/// The colours of each theme, in [`ThemeId::ALL`] order, with red/green and with blue/orange
+/// diffs. Each is resolved on first use and boxed: the table is part of the binary's `.data`,
+/// since an empty `OnceLock` is not all zeros, and with the colours in place it would take tens
+/// of kilobytes there.
+struct Table([[OnceLock<Box<Colors>>; 2]; ThemeId::ALL.len()]);
+
+impl Table {
+    const fn new() -> Self {
+        Self([const { [const { OnceLock::new() }; 2] }; ThemeId::ALL.len()])
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`index` is a position in `ALL`, and the table has one entry per `ALL` item"
+    )]
+    fn get(&self, id: ThemeId, diffs: Diffs) -> &Colors {
+        let [red_green, blue_orange] = &self.0[id.index()];
+        let colors = match diffs {
+            Diffs::RedGreen => red_green,
+            Diffs::BlueOrange => blue_orange,
+        };
+        colors.get_or_init(|| Box::new(id.resolve(diffs)))
+    }
+
+    /// How many sets of colours it holds.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0
+            .iter()
+            .flatten()
+            .filter(|colors| colors.get().is_some())
+            .count()
+    }
+}
 
 /// The user's theme for each appearance (`appearance.dark_theme`, `appearance.light_theme`).
 /// Installed as a global next to [`ThemePreference`](crate::ThemePreference);

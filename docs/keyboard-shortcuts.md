@@ -464,7 +464,7 @@ The single letters never apply while a field, the composer or a menu has focus.
 | `Up` | Previous item | `menu::SelectPrevious` | `PullCommits` |
 | `Enter` | Open the selected item | `menu::Confirm` | `PullCommits` |
 | `Ctrl+C` | Copy commit SHA | `pull_requests::CopySha` | `PullCommits` |
-| `F2` | Edit the title | `pull_requests::EditTitle` | `PullRequestDetail` |
+| `F2` | Edit pull request title | `pull_requests::EditTitle` | `PullRequestDetail` |
 | `C` | Comment on pull request | `pull_requests::Comment` | `PullRequestDetail && !TextArea && !TextInput && !Menu` |
 | `N` | Next review thread | `review::NextThread` | `PullRequestDetail && !TextArea && !TextInput && !Menu` |
 | `Shift+N` | Previous review thread | `review::PreviousThread` | `PullRequestDetail && !TextArea && !TextInput && !Menu` |
@@ -485,7 +485,7 @@ The single letters never apply while a field, the composer or a menu has focus.
 | `Tab` | Accept the suggestion | `issues::AcceptCompletion` | `IssueFilter` |
 | `Ctrl+Enter` | Create the issue | `issues::SubmitIssue` | `IssueCreate` |
 | `Esc` | Back to the list | `issues::Back` | `IssueCreate`, `IssueDetail` |
-| `F2` | Edit the title | `issues::EditTitle` | `IssueDetail` |
+| `F2` | Edit issue title | `issues::EditTitle` | `IssueDetail` |
 | `C` | Comment on issue | `issues::Comment` | `IssueDetail && !TextArea && !TextInput && !Menu` |
 | `Ctrl+Shift+G` | Open issue on GitHub | `issues::OpenOnGitHub` | `IssueDetail`, `IssueList` |
 

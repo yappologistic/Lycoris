@@ -188,6 +188,10 @@ fn queue_amend(
     let runtime: Option<PathBuf> = AppState::global(cx).runtime_dir().map(Path::to_path_buf);
     let job = Job::local(format!("Amending {}", short(target)), move |job| {
         let repository = job.repository();
+        // Before the question: a yes could not be followed.
+        if let Err(GitError::Refused { reason }) = repository.refuse_at_cut(target) {
+            return Ok(Amended::Refused(reason));
+        }
         if !confirmed && reaches_pushed(repository, target)? {
             return Ok(Amended::Pushed);
         }
@@ -200,10 +204,10 @@ fn queue_amend(
             Ok(AmendOlder::NotOnBranch) => Ok(Amended::Refused(Refusal::NotAnAncestor.message())),
             Ok(AmendOlder::CommitRefused { output }) => Ok(Amended::CommitRefused(output)),
             Ok(AmendOlder::Edited(outcome)) => Ok(Amended::Edited(outcome)),
-            Err(PlanError::ContainsMerges { .. }) => {
-                Ok(Amended::Refused(Refusal::ContainsMerges.message()))
-            }
-            Err(error) => Err(error),
+            Err(error) => match Refusal::of(&error) {
+                Some(refusal) => Ok(Amended::Refused(refusal.message())),
+                None => Err(error),
+            },
         }
     })
     // The changed paths too: when replaying stops on a conflict, the resolved

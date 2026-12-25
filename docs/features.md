@@ -50,6 +50,8 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - 42 colour themes, 21 dark and 21 light; the light and the dark theme are chosen separately (Settings → Appearance).
 - The font pickers show each font's name in that font.
 - See [Configuration](configuration.md#themes) for the theme names.
+- Short, quiet transitions; menus, the palette, selecting, staging and moving between screens are instant.
+  When the desktop asks for less motion (GNOME: Settings → Accessibility → Reduce Animation), nothing moves.
 
 ## Changes and commit
 
@@ -73,6 +75,8 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - The message completes `#` issues and pull requests, `@` people and `:` emoji from what is already cached.
 - `Ctrl+Enter` commits; `Ctrl+Shift+Enter` commits and pushes.
 - You can start the next message while a commit runs: what you typed since stays in the fields.
+- A message you are writing is not lost when Amend, "Undo last commit" or a recalled message needs the fields.
+  It comes back when you turn Amend off, after the next commit, or at once with "Switch to it".
 
 Notes above the commit box say what GitHub will make of the commit:
 
@@ -233,6 +237,7 @@ A draft stays with the view it was written in.
 
 **The merge box** shows what blocks a merge and merges with the methods the repository allows.
 It also handles auto-merge, the merge queue, updating the branch and deleting it afterwards.
+"Merge pull request…" in the palette opens the same confirmation while GitHub allows the merge.
 When the pull request conflicts with its base, "Resolve conflicts" (also in the palette) checks out its branch at the latest commit, merges the latest base into it and opens the conflict editor.
 Uncommitted changes are stashed only after you agree.
 Once the merge is concluded, or when it had no conflicts after all, "Push to pull request" is offered; nothing is pushed by itself.
@@ -267,10 +272,13 @@ The current branch's pull request and its checks sit in the title bar.
 **Issues** (`Ctrl+4`) lists, filters and opens the repository's issues.
 
 - Create an issue (`Ctrl+I`), with templates.
-  A title and text you leave unsent are there when you open it again; the answers in an issue form are not kept, so `Esc` leaves a form with answers open.
+  A title and text you leave unsent are there when you open it again, also after a restart.
+  The answers in an issue form stay while you look at another repository or issue, but not after a restart; `Esc` leaves a form with answers open.
 - Comment, close with a reason, reopen and lock.
+- Subscribe to an issue's notifications or unsubscribe, and assign yourself while nobody is assigned, from its sidebar; a pull request has both too.
 - Rename an issue in place: click its title or press `F2`.
 - Create a branch for an issue, linked on GitHub when you may.
+- Pin an issue above the list, or unpin it, from its `⋯` menu or the palette when you may write to the repository; GitHub keeps at most three pinned.
 - Issue types, pinned issues, sub-issues, dependencies and field values are shown.
   The arrow keys reach the pinned issues too.
 
@@ -336,6 +344,8 @@ Open it from the sidebar or with "Show releases" in the palette.
 - "Save as draft" and "Pre-release".
   The button says what happens: "Publish release", "Save draft" or "Update release" (`Ctrl+Enter`).
 - If GitHub refuses (a tag that already has a release, a target it does not know), the reason shows in the dialog and nothing is lost.
+- Closing the dialog keeps what you typed. The next time it opens, the text is back, with a button to discard it.
+  For a release that is already on GitHub, only the fields you changed come back; a line says so when one of them was changed on GitHub too.
 - "Delete release" asks first; the release and its uploaded files go, the tag stays.
 - Files: "Add files…", or drop them on the dialog.
   Each shows its size and progress, and can be cancelled, removed or replaced.

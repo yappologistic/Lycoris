@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use lycoris_git::RemoteRepo;
 use lycoris_state::{
-    CommitDraft, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot, DraftStore,
-    GitHubDraftKey,
+    CommitDraft, CommitMessage, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot,
+    DraftStore, GitHubDraftKey, ReleaseDraft,
 };
 use lycoris_store::{AccountKey, DataDb, DraftChange, DraftRowKey, ItemDraftKey, Paths};
 
@@ -119,6 +119,21 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
             Draft::text("Two nits"),
         ),
         (
+            key(DraftItem::NewRelease, DraftSlot::Comment),
+            Draft::Release(ReleaseDraft {
+                tag: "v2.0.0".into(),
+                prerelease: true,
+                ..ReleaseDraft::default()
+            }),
+        ),
+        (
+            key(DraftItem::Release(7), DraftSlot::Comment),
+            Draft::Release(ReleaseDraft {
+                notes: "Faster".into(),
+                ..ReleaseDraft::default()
+            }),
+        ),
+        (
             key(DraftItem::NewIssue, DraftSlot::Comment),
             Draft::Titled {
                 title: "Crash on start".into(),
@@ -184,6 +199,14 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
                 amend: true,
                 amend_of: Some("0123456789012345678901234567890123456789".into()),
                 co_authors: vec!["Ada <ada@example.com>".into()],
+                set_aside: vec![
+                    CommitMessage::default(),
+                    CommitMessage {
+                        summary: "Skip tabs".into(),
+                        description: "As the docs say.".into(),
+                        co_authors: vec!["Grace <grace@example.com>".into()],
+                    },
+                ],
             }),
         ),
     ];
@@ -350,4 +373,193 @@ fn two_instances_keep_each_others_drafts(cx: &mut TestAppContext) {
         get(&reopened, &comment(2), cx),
         Some(Draft::text("from the second"))
     );
+}
+
+/// A draft written while the computer's clock ran a day ahead, which has been set right since.
+fn draft_from_tomorrow(db: &DataDb, body: &str) {
+    stored_draft(db, body, Utc::now() + chrono::TimeDelta::days(1));
+}
+
+/// The draft of `comment(1)` in the database, saved at `at`.
+fn stored_draft(db: &DataDb, body: &str, at: DateTime<Utc>) {
+    let key = DraftRowKey::Item(ItemDraftKey {
+        account: AccountKey {
+            host: "github.com".into(),
+            login: "octocat".into(),
+        },
+        host: "github.com".into(),
+        owner: "octo".into(),
+        name: "hello".into(),
+        item: "pull/1".into(),
+        thread: String::new(),
+    });
+    let record = serde_json::to_vec(&Draft::text(body)).unwrap();
+    db.write_drafts(&[DraftChange::Save {
+        key: &key,
+        record: &record,
+        updated_at: at,
+    }])
+    .unwrap();
+}
+
+#[gpui::test]
+fn text_typed_after_the_clock_was_set_back_is_saved(cx: &mut TestAppContext) {
+    let (_root, paths) = temp_paths();
+    let db = open_db(&paths);
+    draft_from_tomorrow(&db, "before");
+    let store = store(&db, cx);
+    let key = comment(1);
+    assert_eq!(get(&store, &key, cx), Some(Draft::text("before")));
+
+    set(&store, &key, Draft::text("before and after"), cx);
+    store.update(cx, DraftStore::save_now);
+    cx.run_until_parked();
+
+    let reopened = store_in_new_app(&paths, cx);
+    assert_eq!(
+        get(&reopened, &key, cx),
+        Some(Draft::text("before and after"))
+    );
+}
+
+#[gpui::test]
+fn a_draft_sent_or_emptied_after_the_clock_was_set_back_does_not_return(cx: &mut TestAppContext) {
+    for sent in [true, false] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        draft_from_tomorrow(&db, "sent already");
+        let store = store(&db, cx);
+        let key = comment(1);
+        if sent {
+            store.update(cx, |store, cx| store.clear(&key, cx));
+        } else {
+            set(&store, &key, Draft::text(""), cx);
+            store.update(cx, DraftStore::save_now);
+        }
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(get(&reopened, &key, cx), None, "sent: {sent}");
+    }
+}
+
+/// The same in the first moments, before the stored drafts were read.
+#[gpui::test]
+fn a_change_before_the_drafts_are_read_wins_after_the_clock_was_set_back(cx: &mut TestAppContext) {
+    for typed in [None, Some(Draft::text("typed since"))] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        draft_from_tomorrow(&db, "stored");
+        let key = comment(1);
+        let store = cx.new(|cx| DraftStore::new(db.clone(), cx));
+        store.update(cx, |store, cx| {
+            assert!(!store.is_loaded());
+            match typed.clone() {
+                None => store.clear(&key, cx),
+                Some(draft) => {
+                    store.set(key.clone(), draft, cx);
+                    store.save_now(cx);
+                }
+            }
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(DRAFT_SAVE_DELAY);
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(get(&reopened, &key, cx), typed);
+    }
+}
+
+/// What another window saved after a change made in those first moments is newer, and stays.
+#[gpui::test]
+fn another_windows_later_draft_outlives_a_change_before_the_drafts_are_read(
+    cx: &mut TestAppContext,
+) {
+    for typed in [None, Some(Draft::text("typed before"))] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        let key = comment(1);
+        let store = cx.new(|cx| DraftStore::new(db.clone(), cx));
+        store.update(cx, |store, cx| match typed {
+            None => store.clear(&key, cx),
+            Some(draft) => store.set(key.clone(), draft, cx),
+        });
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "drafts carry the real time in milliseconds; the test clock does not move it"
+        )]
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        stored_draft(&db, "the other window's", Utc::now());
+        cx.run_until_parked();
+        cx.executor().advance_clock(DRAFT_SAVE_DELAY);
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(
+            get(&reopened, &key, cx),
+            Some(Draft::text("the other window's"))
+        );
+    }
+}
+
+/// A kept draft of an existing release gives back what was typed, and nothing else: a field
+/// left alone and the state of the release are as they are on GitHub now.
+#[test]
+fn a_release_draft_gives_back_only_what_was_typed() {
+    let form = |title: &str, notes: &str, draft: bool| ReleaseDraft {
+        tag: "v1".into(),
+        title: title.into(),
+        notes: notes.into(),
+        draft,
+        ..ReleaseDraft::default()
+    };
+    let typed = ReleaseDraft {
+        opened: Some(Box::new(form("One", "Notes", true))),
+        ..form("Two", "Notes", true)
+    };
+
+    let (same, conflict) = typed.clone().brought_up_to(&form("One", "Notes", true));
+    assert_eq!((same, conflict), (typed.clone(), false));
+
+    // Published and with other notes since.
+    let now = form("One", "Rewritten", false);
+    let (merged, conflict) = typed.clone().brought_up_to(&now);
+    assert!(!conflict);
+    let expected = ReleaseDraft {
+        opened: Some(Box::new(now)),
+        ..form("Two", "Rewritten", false)
+    };
+    assert_eq!(merged, expected);
+    assert_eq!(
+        merged.brought_up_to(&form("One", "Again", false)).0.notes,
+        "Again",
+        "kept and brought up to date a second time"
+    );
+
+    // The title typed was changed on GitHub too: said each time until it is settled.
+    let now = form("Three", "Notes", true);
+    let (merged, conflict) = typed.clone().brought_up_to(&now);
+    assert!(conflict);
+    assert_eq!(merged.title, "Two");
+    assert!(merged.brought_up_to(&now).1);
+
+    // GitHub has what was typed.
+    let now = form("Two", "Notes", false);
+    let (merged, conflict) = typed.brought_up_to(&now);
+    assert_eq!((merged.opened.as_deref(), conflict), (Some(&now), false));
+    assert_eq!(
+        ReleaseDraft {
+            opened: None,
+            ..merged
+        },
+        now
+    );
+
+    // Turned into a draft in the form, but public: it stays public.
+    let turned = ReleaseDraft {
+        opened: Some(Box::new(form("One", "", false))),
+        ..form("Two", "", true)
+    };
+    assert!(!turned.brought_up_to(&form("One", "", false)).0.draft);
 }

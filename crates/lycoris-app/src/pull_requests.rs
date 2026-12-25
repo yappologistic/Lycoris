@@ -36,9 +36,9 @@ use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window};
 use lycoris_state::RepositoryModel;
 
 pub use actions::{
-    Back, ChangeBase, Close, Comment, CopyLink, Create, EditTitle, LinkToStack, OpenOnGitHub,
-    OpenPullRequest, Preview, Reopen, ResolveConflicts, ShowChecks, ShowCommits, ShowConversation,
-    StackDown, StackUp, Unstack,
+    Back, ChangeBase, Close, Comment, ConvertToDraft, CopyLink, Create, EditTitle, LinkToStack,
+    MarkReady, Merge, OpenOnGitHub, OpenPullRequest, Preview, Reopen, ResolveConflicts, ShowChecks,
+    ShowCommits, ShowConversation, StackDown, StackUp, Unstack,
 };
 pub use collaborators::collaborators;
 pub(crate) use create::remote_branches;
@@ -200,6 +200,26 @@ pub(crate) fn init(cx: &mut App) {
             .available(Availability::InFocus),
         Command::new(Comment, "Comment on pull request", Category::PullRequests)
             .synonyms(&["reply", "write comment", "composer"])
+            .available(Availability::InFocus),
+        Command::new(Merge, "Merge pull request…", Category::PullRequests)
+            .synonyms(&["merge pr", "squash and merge", "rebase and merge", "land"])
+            .available(Availability::InFocus),
+        Command::new(
+            MarkReady,
+            "Mark pull request ready for review",
+            Category::PullRequests,
+        )
+        .synonyms(&["undraft", "publish draft", "leave draft"])
+        .available(Availability::InFocus),
+        Command::new(
+            ConvertToDraft,
+            "Convert pull request to draft",
+            Category::PullRequests,
+        )
+        .synonyms(&["mark as draft", "work in progress", "wip"])
+        .available(Availability::InFocus),
+        Command::new(EditTitle, "Edit pull request title", Category::PullRequests)
+            .synonyms(&["rename pull request", "change title"])
             .available(Availability::InFocus),
         Command::new(ChangeBase, "Change base branch…", Category::PullRequests)
             .synonyms(&["edit base", "retarget pull request", "merge into"])

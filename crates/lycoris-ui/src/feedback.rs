@@ -57,12 +57,17 @@ impl Tone {
     }
 }
 
+/// The lines a toast's message takes at most: room for a refusal of some 300 characters that says
+/// what to do.
+const TOAST_MAX_LINES: usize = 6;
+
 /// A short past-tense message ("Discarded changes to 3 files") on a level-1 surface, with at
-/// most one ghost action ("Undo").
+/// most one ghost action ("Undo"). A message wider than the toast goes on in the next line.
 ///
 /// It slides in when first rendered. The owner shows one at a time, anchors it 16 px above
 /// the status bar at the sheet's left edge, and removes it after `motion::TOAST_DISMISS`
-/// (`TOAST_DISMISS_WITH_ACTION` with an action), pausing while hovered. Errors that need
+/// (`TOAST_DISMISS_WITH_ACTION` with an action), pausing while hovered; it may draw it
+/// [`Toast::leaving`] for `motion::TOAST_EXIT` more. Errors that need
 /// reading use a [`Banner`] instead.
 #[derive(IntoElement)]
 pub struct Toast {
@@ -70,6 +75,8 @@ pub struct Toast {
     message: SharedString,
     tone: Tone,
     action: Option<(SharedString, ClickHandler)>,
+    /// How opaque it still is while it leaves.
+    leaving: Option<f32>,
 }
 
 impl Toast {
@@ -80,6 +87,7 @@ impl Toast {
             message: message.into(),
             tone: Tone::Info,
             action: None,
+            leaving: None,
         }
     }
 
@@ -100,6 +108,14 @@ impl Toast {
         self.action = Some((label.into(), Box::new(handler)));
         self
     }
+
+    /// Draws the toast as it leaves, `opacity` (0–1) of it still showing: in place, without
+    /// its entrance, its button a picture that no longer acts.
+    #[must_use]
+    pub fn leaving(mut self, opacity: f32) -> Self {
+        self.leaving = Some(opacity.clamp(0.0, 1.0));
+        self
+    }
 }
 
 impl fmt::Debug for Toast {
@@ -117,15 +133,17 @@ impl RenderOnce for Toast {
         let theme = cx.theme();
         let colors = theme.colors;
         let show_icon = matches!(self.tone, Tone::Danger | Tone::Warning);
+        let leaving = self.leaving;
         let toast = div()
             .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap_2()
-            .h(metrics::TOAST_HEIGHT)
+            .min_h(metrics::TOAST_HEIGHT)
             .max_w(metrics::TOAST_MAX_WIDTH)
             .px_3()
+            .py_2()
             .rounded(metrics::RADIUS_LG)
             // A raised fill and shadow lift it; no outline.
             .bg(colors.bg_raised)
@@ -141,33 +159,45 @@ impl RenderOnce for Toast {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .whitespace_nowrap()
                     .text_ellipsis()
+                    .line_clamp(TOAST_MAX_LINES)
                     .child(self.message),
             )
             .when_some(self.action, |toast, (label, handler)| {
                 // Pull the button to the edge so its fill lines up with the toast's padding.
+                // The button of a leaving toast has another id: nothing finds it.
+                let name = if leaving.is_some() {
+                    "left"
+                } else {
+                    "action"
+                };
                 toast.child(
                     div().mr_neg_1p5().child(
-                        Button::new((self.id.clone(), "action"), label)
+                        Button::new((self.id.clone(), name), label)
                             .ghost()
                             .size(ButtonSize::Sm)
                             .surface(Surface::Raised)
+                            .picture(leaving.is_some())
                             .on_click(handler),
                     ),
                 )
             });
+        if let Some(opacity) = leaving {
+            return toast.opacity(opacity).into_any_element();
+        }
 
         // Under reduced motion GPUI draws the end state at once.
-        toast.with_animation(
-            (self.id, "enter"),
-            Animation::new(motion::TOAST_ENTER).with_easing(motion::ease_out),
-            |toast, delta| {
-                toast
-                    .opacity(delta)
-                    .top(metrics::TOAST_ENTER_OFFSET * (1.0 - delta))
-            },
-        )
+        toast
+            .with_animation(
+                (self.id, "enter"),
+                Animation::new(motion::TOAST_ENTER).with_easing(motion::ease_out),
+                |toast, delta| {
+                    toast
+                        .opacity(delta)
+                        .top(metrics::TOAST_ENTER_OFFSET * (1.0 - delta))
+                },
+            )
+            .into_any_element()
     }
 }
 
@@ -184,7 +214,8 @@ const SECONDARY_IDS: [&str; BANNER_MAX_SECONDARY_ACTIONS] = ["action", "action-2
 /// you don't have.", "Offline. Showing data from 14:02."). Most banners offer one secondary
 /// button ("Pull"); an operation in progress offers its next step as the primary button and
 /// up to two alternatives ("Continue rebase", "Skip commit", "Abort rebase"). The
-/// primary button comes first. Tests find the banner by its id (the debug selector) and a
+/// primary button comes first. A double click counts once: the banner of the next step may be
+/// there for the second click. Tests find the banner by its id (the debug selector) and a
 /// button by the debug selector `banner-action:<label>`.
 #[derive(IntoElement)]
 pub struct Banner {
@@ -270,7 +301,7 @@ impl RenderOnce for Banner {
                 Button::new((id.clone(), "primary"), label.clone())
                     .primary()
                     .size(ButtonSize::Sm)
-                    .on_click(handler),
+                    .on_first_click(handler),
             )
         });
         let secondary =
@@ -282,7 +313,7 @@ impl RenderOnce for Banner {
                         &label,
                         Button::new((id.clone(), name), label.clone())
                             .size(ButtonSize::Sm)
-                            .on_click(handler),
+                            .on_first_click(handler),
                     )
                 });
         let selector = id.to_string();

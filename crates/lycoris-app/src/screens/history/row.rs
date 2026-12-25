@@ -34,7 +34,9 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_git::{RefKind, RefLabel};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
-use lycoris_ui::{Avatar, AvatarSize, Icon, RefChip, RowSelection, StyledExt as _, Tooltip};
+use lycoris_ui::{
+    Avatar, AvatarSize, HoverFill as _, Icon, RefChip, RowSelection, StyledExt as _, Tooltip,
+};
 
 use super::signature::{SignatureMark, Tone};
 use crate::drag::DraggedRows;
@@ -441,9 +443,7 @@ impl RenderOnce for CommitRow {
             .overflow_hidden()
             .type_style(theme.typography.md())
             .when_some(fill, gpui::Styled::bg)
-            .when(fill.is_none(), |row| {
-                row.hover(move |style| style.bg(colors.hover_panel))
-            })
+            .hover_fill(fill.is_none().then_some(colors.hover_panel))
             .children(self.graph)
             .child(
                 div()

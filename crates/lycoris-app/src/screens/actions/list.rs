@@ -48,9 +48,9 @@ use lycoris_github::{RunFilter, RunState, StatusFilter, Workflow, WorkflowRun};
 use lycoris_state::{RunListScope, RunListWatch, ScopeEvent, ScopeSync, WorkflowsScope};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, FilterMenuButton, FilterMenuEvent, FilterValue, Icon, IconButton, Menu,
-    MenuEntry, Placeholder, RowSelection, ScrollbarOverlay, Spinner, StyledExt as _, Surface,
-    menu_actions, popover_at, row_menu_anchor,
+    Button, ButtonSize, FilterMenuButton, FilterMenuEvent, FilterValue, HoverFill as _, Icon,
+    IconButton, Menu, MenuEntry, Placeholder, RowSelection, ScrollbarOverlay, Spinner,
+    StyledExt as _, Surface, menu_actions, popover_at, row_menu_anchor,
 };
 
 use super::access::{Access, RepoAccess, repo_access};
@@ -888,9 +888,7 @@ impl RunListView {
             .px(cx.theme().row_padding())
             .rounded(metrics::RADIUS_MD)
             .when_some(fill, gpui::Styled::bg)
-            .when(fill.is_none(), |row| {
-                row.hover(move |row| row.bg(Surface::Panel.hover(&colors)))
-            })
+            .hover_fill(fill.is_none().then_some(Surface::Panel.hover(&colors)))
             // Ctrl+click: the run's page on GitHub, the list stays.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 this.focus.focus(window, cx);

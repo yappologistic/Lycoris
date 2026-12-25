@@ -15,11 +15,12 @@ use lycoris_app::settings_screen::{
 use lycoris_app::{AppState, DesktopAccent, Screen};
 use lycoris_git::GitEnv;
 use lycoris_store::{AccentSetting, FontChoice, ThemeSetting, load_settings};
+use lycoris_testkit::TestRepo;
 use lycoris_theme::{Accent, AccentColor, ActiveTheme as _, Appearance, Colors, Theme, ThemeId};
 
 use crate::operations::last_toast;
 use crate::repositories::{EnvFor, open_app};
-use crate::support::TestApp;
+use crate::support::{TestApp, active_model, app_state};
 
 /// Fonts the fixed queries report as installed.
 const INSTALLED: [&str; 3] = ["Cantarell", "Adwaita Mono", "Fira Code"];
@@ -258,6 +259,45 @@ fn a_repository_can_override_the_identity(cx: &mut TestAppContext) {
             .success(),
         "turning the override off removes it"
     );
+}
+
+/// An identity typed for one repository and not confirmed yet is that repository's, also
+/// when another one becomes active before the field is left.
+#[gpui::test]
+fn an_identity_typed_for_a_repository_is_saved_there_after_a_switch(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt base\ncommit first", cx);
+    let other = TestRepo::script("write b.txt base\ncommit first");
+    for repo in [app.repo(), &other] {
+        repo.git(&["config", "--local", "user.name", "Ada"]);
+        repo.git(&["config", "--local", "user.email", "ada@example.com"]);
+    }
+    let model = active_model(cx).unwrap();
+    let here = model.read_with(cx, |model, _| model.id);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let model = active_model(cx).unwrap();
+    let there = model.read_with(cx, |model, _| model.id);
+    let workspace = app_state(cx, |state, _| state.workspace.clone());
+    workspace.update(cx, |workspace, cx| workspace.activate(here, cx));
+    cx.run_until_parked();
+
+    let screen = open_settings(&app, cx);
+    show_page(&screen, Page::Git, cx);
+    let git = screen.read_with(cx, |screen, _| screen.git_page().clone());
+    let local = git.read_with(cx, |git, _| git.local_name_field().clone());
+    local.update_in(cx, |field, window, cx| {
+        gpui::Focusable::focus_handle(field, cx).focus(window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Ada at work");
+    workspace.update(cx, |workspace, cx| workspace.activate(there, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    let name = |repo: &TestRepo| repo.git(&["config", "--local", "user.name"]);
+    assert_eq!(name(app.repo()), "Ada at work\n");
+    assert_eq!(name(&other), "Ada\n", "nothing was typed for this one");
 }
 
 #[gpui::test]

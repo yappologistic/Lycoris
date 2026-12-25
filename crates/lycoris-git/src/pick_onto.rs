@@ -85,7 +85,8 @@ impl Repository {
     /// `HEAD`, the index and the working tree are never touched. Every outcome but
     /// [`PickOntoOutcome::Done`] leaves the branch where it was. [`GitError::NotFound`]
     /// without such a branch, and for a merge or root commit (neither has the single parent a
-    /// pick is made against).
+    /// pick is made against). [`GitError::Refused`] for the commit a shallow clone's history is
+    /// cut at, whose change is not known.
     ///
     /// Destructive: the write queue records an oplog entry first (`OpKind::CherryPick` with
     /// `CaptureScope::new().with_branch(branch)`), so undo moves the branch back.
@@ -104,6 +105,7 @@ impl Repository {
         if self.worktree_of(full.as_bstr())? {
             return Ok(PickOntoOutcome::CheckedOut);
         }
+        self.refuse_change_at_cut(commits)?;
         let ordered = self.history_order(commits)?;
         let sign = self.config_flag("commit.gpgSign")?;
         let mut tip = old_tip;

@@ -116,11 +116,25 @@ impl Repository {
     /// [`IntegrationOutcome::UpToDate`] when the branch already sits on `onto`, `Done` when the
     /// rebase finished, `Stopped` at a conflicting commit (the operation is
     /// `Operation::Rebase { step, total, .. }`), `WouldOverwrite` when local changes are in
-    /// the way and `autostash` is off.
+    /// the way and `autostash` is off. [`GitError::Refused`] when the commits to replay hold the
+    /// one a shallow clone's history is cut at, whose change is not known.
     ///
     /// Destructive: the write queue records an oplog entry (`OpKind::Rebase`) before it runs.
     pub fn rebase(&self, request: &RebaseRequest) -> Result<IntegrationOutcome, GitError> {
         let head_before = self.head()?.oid();
+        if self.is_shallow()
+            && let Some(head) = head_before
+        {
+            let replayed = self
+                .git()
+                .args(["rev-list", "--end-of-options"])
+                .args([head.to_string(), format!("^{}", request.onto)])
+                .background_read()
+                .run(&Interrupt::new())?
+                .ensure_success()?;
+            let replayed: Vec<Oid> = parse_oid_lines(&replayed)?.into_iter().flatten().collect();
+            self.refuse_change_at_cut(&replayed)?;
+        }
         let output = self
             .git()
             .arg("rebase")

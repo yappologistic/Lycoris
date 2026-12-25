@@ -11,7 +11,9 @@
 
 use lycoris_git::RemoteRepo;
 use lycoris_github::{CachedRow, FromBody, PullPage, PullRow};
-use lycoris_state::{GitHubScope, PullList, PullListScope, PullTab};
+use lycoris_state::{
+    GitHubScope, PullList, PullListScope, PullTab, ReviewThreadsScope, ReviewThreadsValue,
+};
 use lycoris_store::CacheDb;
 
 use crate::support::temp_paths;
@@ -83,4 +85,37 @@ fn a_pull_request_that_left_the_open_list_is_not_rendered_as_open_from_the_cache
         vec![419],
         "a closed pull request is rendered as open"
     );
+}
+
+/// What belongs to no item, or does not know its item's state, ages out: a filter typed once
+/// and the review threads of a pull request looked at once used to stay in the cache for
+/// ever, each a page of rows.
+#[test]
+fn searches_and_review_threads_age_out_of_the_cache() {
+    let (_root, paths) = temp_paths();
+    let cache = CacheDb::open(&paths).unwrap();
+    let repo = RemoteRepo {
+        host: "github.com".to_owned(),
+        owner: "octo-org".to_owned(),
+        name: "hello".to_owned(),
+    };
+    let search = PullListScope::new(repo.clone(), PullTab::Open, "label:bug");
+    search.write_cache(&cache, &list(&[418])).unwrap();
+    let threads = ReviewThreadsScope::new(repo, 418);
+    threads
+        .write_cache(&cache, &ReviewThreadsValue::default())
+        .unwrap();
+    let kept = |cache: &CacheDb| {
+        [search.key(), threads.detail_key()].map(|key| cache.detail(&key).unwrap().is_some())
+    };
+    let days = |days| chrono::Utc::now() + chrono::TimeDelta::days(days);
+
+    cache.evict(days(89)).unwrap();
+    assert_eq!(
+        kept(&cache),
+        [true, true],
+        "fetched within the last 90 days"
+    );
+    cache.evict(days(91)).unwrap();
+    assert_eq!(kept(&cache), [false, false], "not fetched for 91 days");
 }

@@ -334,20 +334,8 @@ impl GitHubScope for PullListScope {
                 else {
                     return Ok(None);
                 };
-                let pulls = match state {
-                    PullListState::Open => cache.pulls(repo, Some("open"))?,
-                    PullListState::Closed => cache
-                        .pulls(repo, None)?
-                        .into_iter()
-                        .filter(|pull| pull.state != "open")
-                        .collect(),
-                };
-                let rows = decode_rows(
-                    pulls
-                        .iter()
-                        .take(CACHED_PULLS)
-                        .map(|pull| pull.list_json.as_bytes()),
-                );
+                let pulls = cache.newest_pulls(repo, cached_states(*state), CACHED_PULLS)?;
+                let rows = decode_rows(pulls.iter().map(|pull| pull.list_json.as_bytes()));
                 Ok((!rows.is_empty()).then(|| PullList::new(rows, None, None)))
             }
             PullQuery::Search(_) | PullQuery::Filtered { .. } => read_search(cache, &self.key()),
@@ -373,10 +361,7 @@ impl GitHubScope for PullListScope {
                 // Rows this page no longer lists left the tab (closed, merged or reopened):
                 // drop them, or the cache would draw them in the wrong tab after a restart,
                 // and the probe's 304 would keep them there.
-                let states: &[&str] = match state {
-                    PullListState::Open => &["open"],
-                    PullListState::Closed => &["closed", "merged"],
-                };
+                let states = cached_states(*state);
                 let kept: Vec<u32> = value
                     .rows
                     .iter()
@@ -660,13 +645,9 @@ fn write_search(
     cache.put_detail(&CachedDetail {
         scope: key.to_owned(),
         host: host.to_owned(),
-        closed: false,
-        updated_at: value
-            .rows
-            .iter()
-            .map(|row| row.updated_at)
-            .max()
-            .unwrap_or(now),
+        // One row for every filter ever typed: it ages out once not searched for long.
+        closed: true,
+        updated_at: now,
         synced_at: now,
         body,
     })
@@ -688,6 +669,14 @@ fn index_rows(cache: &CacheDb, host: &str, value: &PullList) -> Result<(), Store
         })
         .collect();
     cache.index_search_batch(&entries)
+}
+
+/// The `state` column words ([`cached_pull`]) of the rows a list shows.
+fn cached_states(state: PullListState) -> &'static [&'static str] {
+    match state {
+        PullListState::Open => &["open"],
+        PullListState::Closed => &["closed", "merged"],
+    }
 }
 
 /// The `pulls` table row of a fetched list row.
@@ -791,20 +780,18 @@ mod tests {
         assert_eq!(
             counts(PullTab::Closed, "label:bug"),
             (
-                "is:pr repo:octo-org/hello is:open label:bug archived:false sort:updated-desc"
-                    .to_owned(),
-                "is:pr repo:octo-org/hello is:closed label:bug archived:false sort:updated-desc"
-                    .to_owned()
+                "is:pr repo:octo-org/hello is:open label:bug sort:updated-desc".to_owned(),
+                "is:pr repo:octo-org/hello is:closed label:bug sort:updated-desc".to_owned()
             )
         );
         let (open, closed) = counts(PullTab::Mine, "is:merged  sort:created-asc  fetch");
         assert_eq!(
             open,
-            "is:pr repo:octo-org/hello author:@me is:open sort:created-asc fetch archived:false"
+            "is:pr repo:octo-org/hello author:@me is:open sort:created-asc fetch"
         );
         assert_eq!(
             closed,
-            "is:pr repo:octo-org/hello author:@me is:closed sort:created-asc fetch archived:false"
+            "is:pr repo:octo-org/hello author:@me is:closed sort:created-asc fetch"
         );
         assert!(
             matches!(
@@ -834,15 +821,15 @@ mod tests {
         assert_eq!(query(PullTab::Closed, "  "), "list:closed");
         assert_eq!(
             query(PullTab::NeedsMyReview, ""),
-            "is:pr repo:octo-org/hello review-requested:@me is:open archived:false sort:updated-desc"
+            "is:pr repo:octo-org/hello review-requested:@me is:open sort:updated-desc"
         );
         assert_eq!(
             query(PullTab::Mine, "fetch"),
-            "is:pr repo:octo-org/hello author:@me is:open fetch archived:false sort:updated-desc"
+            "is:pr repo:octo-org/hello author:@me is:open fetch sort:updated-desc"
         );
         assert_eq!(
             query(PullTab::Closed, "label:bug"),
-            "is:pr repo:octo-org/hello is:closed label:bug archived:false sort:updated-desc"
+            "is:pr repo:octo-org/hello is:closed label:bug sort:updated-desc"
         );
     }
 
@@ -850,11 +837,11 @@ mod tests {
     fn a_filter_naming_a_state_replaces_the_tabs_state() {
         assert_eq!(
             query(PullTab::Open, "is:merged"),
-            "is:pr repo:octo-org/hello is:merged archived:false sort:updated-desc"
+            "is:pr repo:octo-org/hello is:merged sort:updated-desc"
         );
         assert_eq!(
             query(PullTab::Mine, "-IS:OPEN"),
-            "is:pr repo:octo-org/hello author:@me -IS:OPEN archived:false sort:updated-desc"
+            "is:pr repo:octo-org/hello author:@me -IS:OPEN sort:updated-desc"
         );
         assert!(
             query(PullTab::Open, "is:draft").contains("is:open"),

@@ -34,7 +34,7 @@ use lycoris_ui::{
 };
 
 use crate::AppState;
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 
 /// A way to sign in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,7 +351,7 @@ impl SignInDialog {
     fn finish(&mut self, signed_in: SignedIn, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.token.update(cx, |field, cx| field.set_text("", cx));
         if notes(&signed_in).is_empty() {
-            close_dialog(window, cx);
+            close_if_shown(cx.entity_id(), window, cx);
         } else {
             self.stage = Stage::Done(signed_in);
             // The token field is no longer drawn: the dialog takes focus, so Enter and Esc

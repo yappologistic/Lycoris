@@ -616,6 +616,233 @@ fn a_refused_lock_rolls_back_and_says_why(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Pinning
+
+/// Issue #12, pinned or not as `isPinned` says.
+fn detail_12_pinned(pinned: bool) -> String {
+    edited(&detail_12(None, false), |data| {
+        data["repository"]["issue"]["isPinned"] = json!(pinned);
+    })
+}
+
+/// The answer to one of the two pin mutations about #12.
+fn pin_write(operation: &str, field: &str, pinned: bool) -> String {
+    let answer: Value = serde_json::from_str(&detail_12(None, false)).unwrap();
+    let id = &answer["response"]["body"]["data"]["repository"]["issue"]["id"];
+    graphql(
+        operation,
+        json!({ "id": id }),
+        json!({ field: { "issue": { "isPinned": pinned } } }),
+    )
+}
+
+#[gpui::test]
+fn an_issue_is_pinned_from_its_menu_and_unpinned_from_the_palette(cx: &mut TestAppContext) {
+    let (_app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_pinned(false),
+            pin_write("PinIssue", "pinIssue", true),
+            detail_probe(12),
+            detail_12_pinned(true),
+            // The list's pinned section is read again.
+            probe(),
+            list_with_pinned(),
+            pin_write("UnpinIssue", "unpinIssue", false),
+            detail_probe(12),
+            detail_12_pinned(false),
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("issue-more", cx);
+    // Pin, Lock, Close as duplicate.
+    press("end up up enter", cx);
+    assert_eq!(operations(&transport, "PinIssue").len(), 1);
+    assert_eq!(operations(&transport, "IssueList").len(), 2);
+    assert!(!drawn("issue-detail-error", cx));
+
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("Unpin issue");
+    press("enter", cx);
+    assert_eq!(operations(&transport, "UnpinIssue").len(), 1);
+    assert_eq!(operations(&transport, "IssueList").len(), 3);
+    assert!(!drawn("issue-detail-error", cx));
+}
+
+/// The list's probe answered with `etag`, or 304 when it is asked with that ETag.
+fn list_probe(etag: &str, unchanged: bool) -> String {
+    let mut probe: Value = serde_json::from_str(&probe()).unwrap();
+    if unchanged {
+        probe["request"]["headers"] = json!({ "if-none-match": etag });
+        probe["response"] = json!({ "status": 304, "headers": { "etag": etag } });
+    } else {
+        probe["response"]["headers"]["etag"] = json!(etag);
+    }
+    probe.to_string()
+}
+
+/// Pinning, then back to the list before GitHub answered: the list shows the pin, although
+/// GitHub says that no issue changed.
+#[gpui::test]
+fn a_pin_answered_after_going_back_shows_in_the_list(cx: &mut TestAppContext) {
+    let (_app, gate, cx) = crate::pull_request_detail::gated_over(
+        vec![
+            list_probe("W/\"l1\"", false),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_pinned(false),
+            pin_write("PinIssue", "pinIssue", true),
+            list_probe("W/\"l1\"", true),
+            detail_probe(12),
+            detail_12_pinned(true),
+            list_probe("W/\"l1\"", false),
+            list_with_pinned(),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("issue-more", cx);
+    gate.hold();
+    press("end up up enter", cx);
+    press("escape", cx);
+    assert!(!drawn("issue-detail-title", cx), "back on the list");
+    assert!(!drawn("issue-pinned-7", cx));
+    gate.release();
+    cx.run_until_parked();
+    assert!(drawn("issue-pinned-7", cx), "the pinned issue shows");
+}
+
+/// A pin GitHub refuses is taken back, says why, and the issue is read again: a refusal can
+/// mean that it is pinned already.
+#[gpui::test]
+fn a_refused_pin_says_why_and_reads_the_issue_again(cx: &mut TestAppContext) {
+    let mut refused: Value =
+        serde_json::from_str(&pin_write("PinIssue", "pinIssue", true)).unwrap();
+    refused["response"]["body"] = json!({
+        "data": { "pinIssue": null },
+        "errors": [{ "path": ["pinIssue"], "message": "Not this one" }]
+    });
+    let (app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_pinned(false),
+            refused.to_string(),
+            detail_probe(12),
+            detail_12_pinned(true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("issue-more", cx);
+    press("end up up enter", cx);
+    assert!(drawn("issue-detail-error", cx), "the refusal is shown");
+    assert_eq!(operations(&transport, "IssueDetail").len(), 2);
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("Unpin issue");
+    cx.run_until_parked();
+    let titles = app.shell.update(cx, |shell, cx| {
+        let palette = shell.palette().expect("the palette is open");
+        palette.read(cx).titles(cx)
+    });
+    assert!(
+        titles.contains(&"Unpin issue".into()),
+        "the issue is pinned, as GitHub says now: {titles:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// The sidebar: notifications, assigning oneself
+
+/// Issue #12 that nobody is assigned to, its notifications as `state` says.
+fn detail_12_unassigned(state: &str, assigned: bool) -> String {
+    edited(&detail_12(None, false), |data| {
+        let issue = &mut data["repository"]["issue"];
+        issue["viewerCanSubscribe"] = json!(true);
+        issue["viewerSubscription"] = json!(state);
+        if !assigned {
+            issue["assignees"] = json!({ "nodes": [] });
+        }
+    })
+}
+
+#[gpui::test]
+fn the_sidebar_subscribes_to_an_issue_and_unsubscribes(cx: &mut TestAppContext) {
+    let answer: Value = serde_json::from_str(&detail_12(None, false)).unwrap();
+    let id = answer["response"]["body"]["data"]["repository"]["issue"]["id"].clone();
+    let write = |state: &str| {
+        graphql(
+            "UpdateSubscription",
+            json!({ "id": id, "state": state }),
+            json!({ "updateSubscription": { "subscribable": { "viewerSubscription": state } } }),
+        )
+    };
+    let (_app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", true),
+            write("UNSUBSCRIBED"),
+            detail_probe(12),
+            detail_12_unassigned("UNSUBSCRIBED", true),
+            write("SUBSCRIBED"),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("meta-subscribe", cx);
+    click("meta-subscribe", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    let states: Vec<Value> = operations(&transport, "UpdateSubscription")
+        .into_iter()
+        .map(|request| request["variables"]["state"].clone())
+        .collect();
+    assert_eq!(states, ["UNSUBSCRIBED", "SUBSCRIBED"]);
+}
+
+#[gpui::test]
+fn assign_yourself_is_offered_while_nobody_is_assigned(cx: &mut TestAppContext) {
+    let (_app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", false),
+            exchange(
+                json!({
+                    "method": "POST",
+                    "url": "https://api.github.com/repos/ada/widgets/issues/12/assignees",
+                    "body": { "assignees": ["ada"] }
+                }),
+                201,
+                json!({ "number": 12, "assignees": [{ "login": "ada" }] }),
+            ),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("meta-assign-self", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    assert!(!drawn("meta-assign-self", cx), "somebody is assigned now");
+    assert!(!drawn("issue-detail-error", cx));
+}
+
+// ---------------------------------------------------------------------------------------
 // Edit history
 
 #[gpui::test]

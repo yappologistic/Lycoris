@@ -22,20 +22,22 @@
 //!
 //! [`DraftStore::new`] reads every stored draft in the background at start, before the main
 //! window shows a composer; [`DraftStoreEvent::Loaded`] tells a composer created earlier to
-//! look again. A draft typed or cleared before the read lands is kept as typed or cleared.
+//! look again. A draft typed or cleared before the read lands is kept as typed or cleared,
+//! also over a stored one that a clock set back makes look newer.
 //!
 //! # Never lost silently
 //!
 //! A draft disappears only when it is sent, discarded or emptied by the user. Two instances on
 //! one database never lose each other's drafts: each change names one row, the text typed last
 //! wins per key, and a delete leaves a row that was changed after it (see `lycoris-store`'s
-//! `drafts` module).
+//! `drafts` module). A clock set back does not change that order: a change is never recorded as
+//! older than the one it replaces.
 //!
 //! # Threading
 //!
 //! A GPUI entity; every method runs on the UI thread and returns at once.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -93,6 +95,10 @@ pub enum DraftItem {
         /// The local branch with the changes.
         head: String,
     },
+    /// The new-release form of the repository.
+    NewRelease,
+    /// The form of the existing release with this id.
+    Release(u64),
 }
 
 /// Which box of an item a draft belongs to.
@@ -138,6 +144,75 @@ pub enum Draft {
     },
     /// A commit message with its choices.
     Commit(CommitDraft),
+    /// A release's form.
+    Release(ReleaseDraft),
+}
+
+/// The release form's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseDraft {
+    /// The tag typed.
+    pub tag: String,
+    /// The branch or commit typed for a new tag.
+    pub target: String,
+    /// The title.
+    pub title: String,
+    /// The notes.
+    pub notes: String,
+    /// "Save as draft" is on.
+    pub draft: bool,
+    /// "Pre-release" is on.
+    pub prerelease: bool,
+    /// What the form of an existing release showed before anything was typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Box<ReleaseDraft>>,
+}
+
+impl ReleaseDraft {
+    /// This draft of an existing release for a form that shows `now`, and whether the release
+    /// got another text since in a field the user changed too.
+    ///
+    /// Only what the user changed is taken over; every other field is as it is `now`, so
+    /// saving sends back no old value. A published release never becomes a draft this way.
+    #[must_use]
+    pub fn brought_up_to(self, now: &ReleaseDraft) -> (ReleaseDraft, bool) {
+        let Some(opened) = self.opened else {
+            // Nothing says what was typed.
+            return (now.clone(), false);
+        };
+        let mut conflict = false;
+        // The field for the form, and what it counts as changed from.
+        let mut text = |typed: String, opened: String, now: &String| {
+            if typed == opened || typed == *now {
+                return (now.clone(), now.clone());
+            }
+            conflict |= opened != *now;
+            (typed, opened)
+        };
+        let (tag, opened_tag) = text(self.tag, opened.tag, &now.tag);
+        let (target, opened_target) = text(self.target, opened.target, &now.target);
+        let (title, opened_title) = text(self.title, opened.title, &now.title);
+        let (notes, opened_notes) = text(self.notes, opened.notes, &now.notes);
+        let switch = |on: bool, opened: bool, now: bool| if on == opened { now } else { on };
+        let draft = ReleaseDraft {
+            tag,
+            target,
+            title,
+            notes,
+            draft: now.draft && switch(self.draft, opened.draft, now.draft),
+            prerelease: switch(self.prerelease, opened.prerelease, now.prerelease),
+            opened: Some(Box::new(ReleaseDraft {
+                tag: opened_tag,
+                target: opened_target,
+                title: opened_title,
+                notes: opened_notes,
+                draft: now.draft,
+                prerelease: now.prerelease,
+                opened: None,
+            })),
+        };
+        (draft, conflict)
+    }
 }
 
 /// The commit composer's content (summary, description, Amend and co-authors).
@@ -157,6 +232,31 @@ pub struct CommitDraft {
     /// Co-authors as `Name <email>`.
     #[serde(default)]
     pub co_authors: Vec<String>,
+    /// Messages that made room for this one (Amend and "Undo last commit" load another); the
+    /// last one comes back first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_aside: Vec<CommitMessage>,
+}
+
+/// A commit message of [`CommitDraft::set_aside`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitMessage {
+    /// The first line.
+    pub summary: String,
+    /// The rest of the message.
+    pub description: String,
+    /// Co-authors as `Name <email>`.
+    #[serde(default)]
+    pub co_authors: Vec<String>,
+}
+
+impl CommitMessage {
+    /// Whether there is nothing worth keeping.
+    pub fn is_empty(&self) -> bool {
+        self.summary.trim().is_empty()
+            && self.description.trim().is_empty()
+            && self.co_authors.is_empty()
+    }
 }
 
 impl Draft {
@@ -165,8 +265,8 @@ impl Draft {
         Draft::Text { body: body.into() }
     }
 
-    /// Whether there is nothing worth keeping: blank text, and for a commit no Amend and no
-    /// co-authors.
+    /// Whether there is nothing worth keeping: blank text, and for a commit no Amend, no
+    /// co-authors and no message set aside.
     pub fn is_empty(&self) -> bool {
         match self {
             Draft::Text { body } => body.trim().is_empty(),
@@ -176,7 +276,16 @@ impl Draft {
                     && commit.description.trim().is_empty()
                     && !commit.amend
                     && commit.co_authors.is_empty()
+                    && commit.set_aside.iter().all(CommitMessage::is_empty)
             }
+            Draft::Release(release) => [
+                &release.tag,
+                &release.target,
+                &release.title,
+                &release.notes,
+            ]
+            .iter()
+            .all(|field| field.trim().is_empty()),
         }
     }
 
@@ -184,7 +293,7 @@ impl Draft {
     pub fn body(&self) -> Option<&str> {
         match self {
             Draft::Text { body } => Some(body),
-            Draft::Titled { .. } | Draft::Commit(_) => None,
+            Draft::Titled { .. } | Draft::Commit(_) | Draft::Release(_) => None,
         }
     }
 }
@@ -221,8 +330,9 @@ pub struct DraftStore {
     drafts: HashMap<DraftKey, Kept>,
     /// Keys changed since the last write, with when: saved if in `drafts`, else deleted.
     unsaved: HashMap<DraftKey, DateTime<Utc>>,
-    /// Keys cleared before the stored drafts were read, which the read must not bring back.
-    cleared_before_load: HashSet<DraftKey>,
+    /// Keys cleared before the stored drafts were read, with when: the read must not bring
+    /// them back.
+    cleared_before_load: HashMap<DraftKey, DateTime<Utc>>,
     loaded: bool,
     /// The last change on the executor's clock; the save timer waits for this to be old enough.
     last_change: Option<Instant>,
@@ -292,7 +402,7 @@ impl DraftStore {
         DraftStore {
             drafts: HashMap::new(),
             unsaved: HashMap::new(),
-            cleared_before_load: HashSet::new(),
+            cleared_before_load: HashMap::new(),
             loaded: false,
             last_change: None,
             save_timer: None,
@@ -318,9 +428,10 @@ impl DraftStore {
     /// Keeps `draft` for `key` in memory and schedules the write (module docs). An empty draft
     /// removes the key: the user deleted the text. Call it on every change; it does no I/O.
     pub fn set(&mut self, key: DraftKey, draft: Draft, cx: &mut Context<'_, Self>) {
+        let updated_at = self.stamp(&key);
         if draft.is_empty() {
             if self.drafts.remove(&key).is_some() {
-                self.changed(key, cx);
+                self.changed(key, updated_at, cx);
             }
             return;
         }
@@ -331,7 +442,6 @@ impl DraftStore {
         {
             return;
         }
-        let updated_at = Utc::now();
         self.drafts.insert(key.clone(), Kept { draft, updated_at });
         self.unsaved.insert(key, updated_at);
         self.last_change = Some(cx.background_executor().now());
@@ -340,11 +450,12 @@ impl DraftStore {
 
     /// Forgets the draft of `key` because it was sent or discarded, and writes that at once.
     pub fn clear(&mut self, key: &DraftKey, cx: &mut Context<'_, Self>) {
+        let cleared_at = self.stamp(key);
         self.drafts.remove(key);
         if !self.loaded {
-            self.cleared_before_load.insert(key.clone());
+            self.cleared_before_load.insert(key.clone(), cleared_at);
         }
-        self.unsaved.insert(key.clone(), Utc::now());
+        self.unsaved.insert(key.clone(), cleared_at);
         self.save_now(cx);
     }
 
@@ -379,9 +490,18 @@ impl DraftStore {
         self.writes.load(Ordering::SeqCst)
     }
 
-    /// Records that `key` was removed by the user's typing and schedules the write.
-    fn changed(&mut self, key: DraftKey, cx: &mut Context<'_, Self>) {
-        self.unsaved.insert(key, Utc::now());
+    /// The time to record a change of `key` made now: the current time, but never before the
+    /// change it follows. The database keeps the newest change of a key, so with a clock that
+    /// was set back since the last one, what was typed after it would lose to what it replaced.
+    fn stamp(&self, key: &DraftKey) -> DateTime<Utc> {
+        let kept = self.drafts.get(key).map(|kept| kept.updated_at);
+        let known = kept.max(self.unsaved.get(key).copied());
+        known.map_or_else(Utc::now, |known| known.max(Utc::now()))
+    }
+
+    /// Records that `key` was removed by the user's typing at `at` and schedules the write.
+    fn changed(&mut self, key: DraftKey, at: DateTime<Utc>, cx: &mut Context<'_, Self>) {
+        self.unsaved.insert(key, at);
         self.last_change = Some(cx.background_executor().now());
         self.arm_save_timer(cx);
     }
@@ -481,6 +601,7 @@ impl DraftStore {
             tracing::warn!(%error, "could not read the saved drafts");
             Vec::new()
         });
+        let now = Utc::now();
         for row in rows {
             let Some(key) = draft_key(&row.key) else {
                 tracing::debug!(key = ?row.key, "skipping a draft of a kind this build does not know");
@@ -493,8 +614,16 @@ impl DraftStore {
                     continue;
                 }
             };
-            // Before the read, memory holds only what was typed since start: newer.
-            if self.drafts.contains_key(&key) || self.cleared_before_load.contains(&key) {
+            // Before the read, memory holds only what was typed since start. A row dated later
+            // than now was written before the clock was set back, and would win in the
+            // database over that change: the change is written again, as old as the row. A row
+            // that is only later than the change is another window's, and wins there.
+            let typed = self.drafts.get_mut(&key).map(|kept| &mut kept.updated_at);
+            if let Some(changed_at) = typed.or_else(|| self.cleared_before_load.get_mut(&key)) {
+                if row.updated_at > now {
+                    *changed_at = row.updated_at;
+                    self.unsaved.insert(key, row.updated_at);
+                }
                 continue;
             }
             self.drafts.insert(
@@ -507,6 +636,9 @@ impl DraftStore {
         }
         self.cleared_before_load.clear();
         self.loaded = true;
+        if !self.unsaved.is_empty() {
+            self.arm_save_timer(cx);
+        }
         cx.emit(DraftStoreEvent::Loaded);
         cx.notify();
     }
@@ -526,6 +658,8 @@ fn row_key(key: &DraftKey) -> DraftRowKey {
                 DraftItem::Issue(number) => format!("issue/{number}"),
                 DraftItem::NewIssue => "new-issue".to_owned(),
                 DraftItem::NewPull { head } => format!("new-pull/{head}"),
+                DraftItem::NewRelease => "new-release".to_owned(),
+                DraftItem::Release(id) => format!("release/{id}"),
             },
             thread: match &key.slot {
                 DraftSlot::Comment => String::new(),
@@ -559,6 +693,10 @@ fn draft_key(row: &DraftRowKey) -> Option<DraftKey> {
     };
     let item = if key.item == "new-issue" {
         DraftItem::NewIssue
+    } else if key.item == "new-release" {
+        DraftItem::NewRelease
+    } else if let Some(id) = key.item.strip_prefix("release/") {
+        DraftItem::Release(id.parse().ok()?)
     } else if let Some(number) = key.item.strip_prefix("pull/") {
         DraftItem::Pull(number.parse().ok()?)
     } else if let Some(number) = key.item.strip_prefix("issue/") {

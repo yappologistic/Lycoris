@@ -16,7 +16,12 @@
 
 use bstr::BString;
 
+use crate::history::find_commit;
 use crate::{GitEnv, GitError, Interrupt, Oid, Progress, Repository};
+
+/// The way out every refusal below ends with: the button is where History shows the cut.
+const FETCH_REST: &str = "Fetch the rest of the history first (\u{201c}Fetch all\u{201d}, at the \
+     end of the History list).";
 
 /// What a history walk depends on besides `HEAD`, the branches and the tags: where a shallow
 /// clone's history is cut (`shallow`), the old graft file (`info/grafts`) and the
@@ -91,6 +96,72 @@ impl Repository {
             tracing::debug!(%error, "cannot tell whether the clone is shallow");
             false
         })
+    }
+
+    /// Refuses ([`GitError::Refused`]) to write commit `oid` anew when a shallow clone's
+    /// history is cut at it. git reads such a commit as a root, so an amend or a history
+    /// edit would drop its parent, and with it all the history below, from the branch: a
+    /// force push would then replace the full history on the remote.
+    ///
+    /// A real root is fine, also when git lists it with the cut-off commits (a depth that
+    /// just reaches it): it names no parent.
+    pub fn refuse_at_cut(&self, oid: Oid) -> Result<(), GitError> {
+        if !self.is_cut_at(oid)? {
+            return Ok(());
+        }
+        Err(GitError::Refused {
+            reason: format!(
+                "This clone has only part of the history, and {} is the oldest commit it has. \
+                 Changing that commit would cut the branch off from the commits before it. \
+                 {FETCH_REST}",
+                oid.short(7)
+            ),
+        })
+    }
+
+    /// Refuses ([`GitError::Refused`]) to revert, pick or replay `commits` when a shallow
+    /// clone's history is cut at one of them. git reads such a commit as a root that brought
+    /// every file it holds, so a revert would delete them all, a pick or a rebase bring them all.
+    pub(crate) fn refuse_change_at_cut(&self, commits: &[Oid]) -> Result<(), GitError> {
+        for oid in commits {
+            if self.is_cut_at(*oid)? {
+                return Err(GitError::Refused {
+                    reason: format!(
+                        "This clone does not have the files as they were before {}, so what \
+                         that commit changed is not known. {FETCH_REST}",
+                        oid.short(7)
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a shallow clone's history is cut at `oid`: it names a parent git does not follow.
+    fn is_cut_at(&self, oid: Oid) -> Result<bool, GitError> {
+        let repo = self.gix();
+        Ok(crate::diff::is_shallow_boundary(&repo, oid)?
+            && find_commit(&repo, oid)?.parent_ids().next().is_some())
+    }
+
+    /// The commit a shallow clone is cut at whose missing parent is `parent`; `None` when
+    /// `parent` is here or nothing here names it.
+    pub(crate) fn cut_above(&self, parent: Oid) -> Result<Option<Oid>, GitError> {
+        let repo = self.gix();
+        let parent = gix::ObjectId::from(parent);
+        if repo.has_object(parent) {
+            return Ok(None);
+        }
+        let cut = repo
+            .shallow_commits()
+            .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?;
+        for oid in cut.iter().flat_map(|commits| commits.iter()) {
+            let oid = Oid::from(*oid);
+            if find_commit(&repo, oid)?.parent_ids().any(|id| id == parent) {
+                return Ok(Some(oid));
+            }
+        }
+        Ok(None)
     }
 
     /// Fetches `commits` more commits of history below the shallow boundary from `remote`:

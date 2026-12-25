@@ -27,7 +27,7 @@ mod preview;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity, SharedString, Window};
-use lycoris_git::{BranchKind, Head, Oid, PlanError, TodoList, UpstreamState, Verb};
+use lycoris_git::{BranchKind, GitError, Head, Oid, PlanError, TodoList, UpstreamState, Verb};
 use lycoris_state::{NewNotice, RepoSnapshot, RepositoryModel};
 
 pub use actions::{
@@ -223,6 +223,8 @@ fn opened(
             ),
             None => "That commit isn't on the current branch".to_owned(),
         }),
+        // A refusal is already a whole sentence saying what to do.
+        Err(PlanError::Git(GitError::Refused { reason })) => NewNotice::warning(reason),
         Err(error) => NewNotice::error("Can't read the history to edit").detail(error.to_string()),
     };
     Err(Box::new(notice))

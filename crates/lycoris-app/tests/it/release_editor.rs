@@ -2,7 +2,7 @@
 //! sends, what it shows when GitHub refuses, and that the list is read again after each
 //! confirmed write. Every exchange is strict: each write's body is asserted whole.
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext};
 use lycoris_app::releases::{ReleaseEditor, SaveKind};
 use lycoris_github::ReplayTransport;
 use lycoris_testkit::TestRepo;
@@ -592,4 +592,186 @@ fn older_releases_are_dropped_when_a_refresh_moves_the_end_of_the_first_page(
         screen.read_with(cx, lycoris_app::releases::ReleasesScreen::has_older),
         "older releases can be read again, after the new first page"
     );
+}
+
+/// Esc in the release form threw away the notes typed. They are kept as the other forms keep
+/// theirs, per release, and "Discard" brings the release's own text back.
+#[gpui::test]
+fn a_release_form_closed_by_mistake_comes_back_as_typed(cx: &mut TestAppContext) {
+    let first = listed("v1.0.0", "Widgets 1.0", 10, false);
+    let (app, _transport, cx) = releases_shown(vec![first], Vec::new(), cx);
+    let texts = |form: &Entity<ReleaseEditor>, cx: &mut VisualTestContext| {
+        form.read_with(cx, |form, cx| {
+            (
+                form.title_field().read(cx).text().to_owned(),
+                form.notes_field().read(cx).text().to_owned(),
+            )
+        })
+    };
+
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    let own = texts(&form, cx);
+    assert!(!drawn("release-discard", cx), "nothing typed yet");
+    let notes = form.read_with(cx, |form, _| form.notes_field().clone());
+    notes.update_in(cx, |area, window, cx| {
+        area.focus_handle(cx).focus(window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("An hour of writing");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(dialog::<ReleaseEditor>(&app, cx).is_none());
+
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    let new = editor(&app, cx);
+    assert_eq!(
+        texts(&new, cx),
+        (String::new(), String::new()),
+        "a new release is another form"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    assert_eq!(
+        texts(&form, cx),
+        (own.0.clone(), "An hour of writing".to_owned())
+    );
+    click("release-discard", cx);
+    assert_eq!(texts(&form, cx), own);
+    assert!(!drawn("release-discard", cx));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    assert_eq!(texts(&form, cx), own, "discarded for good");
+}
+
+/// A release GitHub refused after its form was closed says so, and the form still has it.
+#[gpui::test]
+fn a_release_refused_after_its_form_closed_is_said_and_kept(cx: &mut TestAppContext) {
+    let (app, _transport, cx) = releases_shown(
+        vec![],
+        vec![exchange(
+            json!({ "method": "POST", "url": RELEASES }),
+            422,
+            json!({
+                "message": "Validation Failed",
+                "errors": [{ "resource": "Release", "code": "already_exists",
+                             "field": "tag_name" }]
+            }),
+        )],
+        cx,
+    );
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    let form = editor(&app, cx);
+    let tag = form.read_with(cx, |form, _| form.tag_field().clone());
+    tag.update_in(cx, |field, window, cx| {
+        field.focus_handle(cx).focus(window, cx);
+    });
+    cx.simulate_input("v1.0.0");
+    form.update_in(cx, ReleaseEditor::save);
+    drop(form);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    assert!(dialog::<ReleaseEditor>(&app, cx).is_none());
+    assert!(
+        notice_titles(cx).contains(&"v1.0.0 was not saved".to_owned()),
+        "{:?}",
+        notice_titles(cx)
+    );
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    let again = editor(&app, cx);
+    let tag = again.read_with(cx, |form, cx| form.tag_field().read(cx).text().to_owned());
+    assert_eq!(tag, "v1.0.0");
+}
+
+/// A form typed in before the release was published and rewritten on GitHub brings back the
+/// title typed, not the old notes and not "Save as draft", and says that the title changed.
+#[gpui::test]
+fn a_kept_form_sends_back_nothing_that_was_not_typed(cx: &mut TestAppContext) {
+    let draft = listed("v2.0.0", "Widgets 2", 7, true);
+    let mut published = listed("v2.0.0", "Widgets 2.0", 7, false);
+    published["description"] = json!("Rewritten.");
+    let poll = std::time::Duration::from_secs(10 * 60 + 1);
+    let changed = json!({
+        "request": { "method": "GET", "url": format!("{RELEASES}?per_page=1"),
+                     "headers": { "if-none-match": "W/\"r1\"" } },
+        "response": { "status": 200, "headers": { "etag": "W/\"r2\"" }, "body": [{ "id": 7 }] }
+    });
+    let mut exchanges = vec![
+        changed.to_string(),
+        releases_page(None, vec![published.clone()], None),
+        exchange(
+            json!({ "method": "PATCH", "url": format!("{RELEASES}/7"),
+                    "body": { "tag_name": "v2.0.0" } }),
+            200,
+            json!({
+                "id": 7, "tag_name": "v2.0.0", "name": "Widgets Two", "draft": false,
+                "html_url": "https://github.com/ada/widgets/releases/tag/v2.0.0"
+            }),
+        ),
+        probe("W/\"r3\""),
+        releases_page(None, vec![published], None),
+    ];
+    exchanges.extend(crate::code::badge_polls(poll));
+    let (app, transport, cx) = releases_shown(vec![draft], exchanges, cx);
+
+    click("release-edit-0", cx);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Widgets Two");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    cx.executor().advance_clock(poll);
+    settle(cx);
+
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    form.read_with(cx, |form, cx| {
+        assert_eq!(form.title_field().read(cx).text(), "Widgets Two");
+        assert_eq!(form.notes_field().read(cx).text(), "Rewritten.");
+        assert_eq!(form.save_kind(), SaveKind::Update);
+    });
+    assert!(cx.debug_bounds("release-conflict").is_some());
+    click("release-save", cx);
+    assert_eq!(
+        bodies(&transport, "PATCH", &format!("{RELEASES}/7")),
+        [json!({ "tag_name": "v2.0.0", "name": "Widgets Two" })]
+    );
+}
+
+/// Notes GitHub generated are kept like typed ones.
+#[gpui::test]
+fn generated_notes_are_there_when_the_form_opens_again(cx: &mut TestAppContext) {
+    let (app, _transport, cx) = releases_shown(
+        vec![],
+        vec![exchange(
+            json!({ "method": "POST", "url": format!("{RELEASES}/generate-notes"),
+                    "body": { "tag_name": "v1.1.0" } }),
+            200,
+            json!({ "name": "Widgets 1.1", "body": "Spin faster" }),
+        )],
+        cx,
+    );
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    cx.simulate_input("v1.1.0");
+    settle(cx);
+    click("release-generate-notes", cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    cx.dispatch_action(lycoris_app::releases::NewRelease);
+    settle(cx);
+    let form = editor(&app, cx);
+    form.read_with(cx, |form, cx| {
+        assert_eq!(form.title_field().read(cx).text(), "Widgets 1.1");
+        assert_eq!(form.notes_field().read(cx).text(), "Spin faster");
+    });
 }

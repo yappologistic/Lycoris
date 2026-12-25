@@ -56,9 +56,9 @@ use lycoris_state::{
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::github::StateIcon;
 use lycoris_ui::{
-    Banner, Button, ButtonSize, Counter, EmptyState, Icon, IconButton, IconButtonSize, ListHeader,
-    ListRow, Menu, MenuEntry, Placeholder, RowSelection, ScrollbarOverlay, Segmented,
-    StyledExt as _, menu_actions, popover_at,
+    Banner, Button, ButtonSize, Counter, EmptyState, HoverFill as _, Icon, IconButton,
+    IconButtonSize, ListHeader, ListRow, Menu, MenuEntry, Placeholder, RowSelection,
+    ScrollbarOverlay, Segmented, StyledExt as _, menu_actions, popover_at,
 };
 
 pub use actions::{
@@ -1250,9 +1250,7 @@ impl InboxScreen {
             .px(cx.theme().row_padding())
             .rounded(metrics::RADIUS_MD)
             .when_some(fill, gpui::Styled::bg)
-            .when(fill.is_none(), |row| {
-                row.hover(move |style| style.bg(colors.hover_panel))
-            })
+            .hover_fill(fill.is_none().then_some(colors.hover_panel))
             // One click opens, as in the pull request and issue lists; the keys move the
             // cursor without opening. Ctrl+click: the thread's page on GitHub, the list stays.
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -1349,7 +1347,11 @@ impl InboxScreen {
         };
         let on = |key: &ThreadKey, act: fn(&mut Self, &mut Context<'_, Self>)| {
             let key = key.clone();
-            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+            cx.listener(move |this: &mut Self, event: &ClickEvent, _, cx| {
+                // The second click of a double click may meet the row that moved up.
+                if event.click_count() > 1 {
+                    return;
+                }
                 // A row's button acts on that row, whatever is selected.
                 this.cursor = Some(key.clone());
                 this.selected.clear();

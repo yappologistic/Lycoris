@@ -295,6 +295,39 @@ fn fetch_all_asks_first_and_unshallows_the_clone(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("history-shallow").is_none());
 }
 
+/// "Edit history from here…" on the oldest commit of a shallow clone says why it cannot be
+/// edited and what to do, and no editor opens.
+#[gpui::test]
+fn editing_from_the_cut_of_a_shallow_clone_says_to_fetch_the_rest_first(cx: &mut TestAppContext) {
+    let (_origin, clone) = shallow_clone();
+    let (app, cx) = TestApp::with(clone, cx);
+    let _screen = history(&app, cx);
+    let oldest = app.repo().git(&["rev-parse", "--short=7", "HEAD~4"]);
+
+    // What History dispatches for a row without parents.
+    cx.dispatch_action(lycoris_app::rebase_editor::Open {
+        base: lycoris_app::rebase_editor::EditBase::Root,
+    });
+    cx.run_until_parked();
+    let titles: Vec<String> = crate::support::notices(cx).read_with(cx, |notices, _| {
+        let titles = notices.notices().iter();
+        titles.map(|notice| notice.title.to_string()).collect()
+    });
+    assert_eq!(
+        titles,
+        [format!(
+            "This clone has only part of the history, and {} is the oldest commit it has. \
+             Changing that commit would cut the branch off from the commits before it. Fetch the \
+             rest of the history first (\u{201c}Fetch all\u{201d}, at the end of the History \
+             list).",
+            oldest.trim()
+        )]
+    );
+    assert!(
+        crate::operations::dialog::<lycoris_app::rebase_editor::RebaseEditor>(&app, cx).is_none()
+    );
+}
+
 #[gpui::test]
 fn a_whole_clone_shows_no_shallow_row(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(TITLES, cx);

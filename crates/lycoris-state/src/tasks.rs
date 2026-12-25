@@ -16,7 +16,7 @@
 //! A GPUI entity, updated on the UI thread. Progress arrives from the job's background thread
 //! through the queue, which applies it here.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use gpui::{App, Context, SharedString};
@@ -133,6 +133,8 @@ pub struct TaskCenter {
     cancels: HashMap<TaskId, Interrupt>,
     /// How to run each finished task again.
     retries: HashMap<TaskId, Retry>,
+    /// The unfinished tasks that change their repository ([`TaskCenter::writing`]).
+    writing: HashSet<TaskId>,
 }
 
 impl std::fmt::Debug for TaskCenter {
@@ -202,6 +204,22 @@ impl TaskCenter {
         // runs after this update ends.
         cx.defer(move |cx| retry(cx));
         true
+    }
+
+    /// Marks an unfinished task as one that changes its repository, which must stay where it is
+    /// until then: every job of a write queue except those that run beside it (a fetch).
+    pub(crate) fn mark_writing(&mut self, id: TaskId) {
+        if self.get(id).is_some_and(|task| !task.state.is_finished()) {
+            self.writing.insert(id);
+        }
+    }
+
+    /// The unfinished tasks that change a repository, in queue order.
+    pub fn writing(&self) -> impl Iterator<Item = &TaskEntry> {
+        self.tasks
+            .iter()
+            .take_while(|task| !task.state.is_finished())
+            .filter(|task| self.writing.contains(&task.id))
     }
 
     /// Adds a running task for work outside any repository's write queue and returns its id.
@@ -327,6 +345,7 @@ impl TaskCenter {
     ) {
         debug_assert!(state.is_finished(), "a task finishes with a final state");
         self.cancels.remove(&id);
+        self.writing.remove(&id);
         let Some(index) = self.tasks.iter().position(|task| task.id == id) else {
             return;
         };

@@ -45,16 +45,18 @@ pub(crate) struct ResetDialog {
     focus_handle: FocusHandle,
     model: Entity<RepositoryModel>,
     target: Oid,
-    branch: SharedString,
+    /// The branch the dialog names; `None` with a detached HEAD.
+    branch: Option<SharedString>,
     mode: ResetMode,
 }
 
 impl ResetDialog {
-    /// Opens the dialog for resetting `branch` of `model` to `target`.
+    /// Opens the dialog for resetting `branch` of `model` (`None`: a detached HEAD) to
+    /// `target`.
     pub(crate) fn open(
         model: Entity<RepositoryModel>,
         target: Oid,
-        branch: SharedString,
+        branch: Option<SharedString>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -69,7 +71,7 @@ impl ResetDialog {
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         close_dialog(window, cx);
-        commit_actions::reset(&self.model, self.target, self.mode, cx);
+        commit_actions::reset(&self.model, self.branch.clone(), self.target, self.mode, cx);
     }
 
     #[expect(
@@ -139,7 +141,11 @@ impl Render for ResetDialog {
         };
         Dialog::new(
             "history-reset",
-            format!("Reset {} to {}?", self.branch, super::short(self.target)),
+            format!(
+                "Reset {} to {}?",
+                self.branch.as_ref().map_or("HEAD", AsRef::as_ref),
+                super::short(self.target)
+            ),
         )
         .on_confirm(dialog_handler(cx, Self::confirm))
         .on_cancel(dialog_handler(cx, Self::cancel))

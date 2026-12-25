@@ -8,7 +8,7 @@ use lycoris_app::{Screen, Shell};
 use lycoris_state::{NoticeAction, Severity};
 
 use crate::operations::last_toast;
-use crate::support::{TestApp, active_model};
+use crate::support::{TestApp, active_model, double_click};
 
 /// Two stashes: an older one with a message on `main`, a newer automatic one on `feature`
 /// with a new, staged file.
@@ -459,4 +459,40 @@ fn right_clicking_a_stash_selects_it_and_offers_its_commands(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(stash_list(&app).len(), 1, "the older stash was popped");
     assert_eq!(app.repo().read("a.txt"), b"one\n");
+}
+
+/// The first click takes the selected stash and selects the next one, which the second click
+/// must leave alone.
+fn double_click_takes_one_stash(button: &'static str, cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(TWO_STASHES, cx);
+    show_stashes(&app, cx);
+    double_click(button, cx);
+    assert_eq!(stash_list(&app), ["On main: half-done parser"]);
+}
+
+#[gpui::test]
+fn a_double_click_on_drop_takes_one_stash(cx: &mut TestAppContext) {
+    double_click_takes_one_stash("stash-drop", cx);
+}
+
+#[gpui::test]
+fn a_double_click_on_pop_takes_one_stash(cx: &mut TestAppContext) {
+    double_click_takes_one_stash("stash-pop", cx);
+}
+
+/// Only the second click is left out, whatever became of the first: after a pop that git
+/// refused, the button works again.
+#[gpui::test]
+fn a_double_click_on_pop_that_git_refuses_leaves_the_button_working(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(TWO_STASHES, cx);
+    show_stashes(&app, cx);
+    app.repo().write("b.txt", "in the way");
+    double_click("stash-pop", cx);
+    assert_eq!(stash_list(&app).len(), 2, "git refused");
+
+    std::fs::remove_file(app.repo().path().join("b.txt")).unwrap();
+    let button = cx.debug_bounds("stash-pop").unwrap().center();
+    cx.simulate_click(button, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(stash_list(&app), ["On main: half-done parser"]);
 }

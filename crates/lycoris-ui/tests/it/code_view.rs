@@ -46,6 +46,32 @@ fn cursor(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> Option<usize> 
     view.read_with(cx, |view, _| view.cursor_line())
 }
 
+/// A new version of the file leaves the reader where they are, also with a find under way: the
+/// matches are counted again, but only a search the reader asks for moves the view.
+#[gpui::test]
+fn a_new_version_found_in_again_does_not_move_the_view(cx: &mut TestAppContext) {
+    let (view, cx) = view_of(500, cx);
+    view.update(cx, |view, cx| view.find("line 400", cx));
+    draw(cx);
+    view.update(cx, |view, cx| view.go_to_line(100, cx));
+    draw(cx);
+    let before = view.read_with(cx, |view, _| view.drawn_rows());
+    assert!(!before.contains(&400));
+    let mut source = String::new();
+    for line in 0..500 {
+        writeln!(source, "line {line}").unwrap();
+    }
+    source.push_str("line 400 again\n");
+    view.update(cx, |view, cx| {
+        view.update_source(Path::new("notes.txt"), Arc::from(source.into_bytes()), cx);
+    });
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.find_status(), Some((1, 2)));
+        assert_eq!(view.drawn_rows(), before);
+    });
+}
+
 #[gpui::test]
 fn the_cursor_moves_with_the_keys_and_reports_each_move(cx: &mut TestAppContext) {
     let (view, cx) = view_of(500, cx);

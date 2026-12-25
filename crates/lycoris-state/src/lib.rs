@@ -156,15 +156,15 @@ pub use sync::{
 pub use tasks::{FINISHED_KEPT, Retry, TaskCenter, TaskEntry, TaskId, TaskScope, TaskState};
 pub use undo::{HISTORY_DEPTH, RestoreOutcome, STAGE_FOLD_WINDOW, UndoHistoryEntry, UndoOutcome};
 pub use watcher::{FsWatcher, RepoWatcher, WatchEvent, WatcherError};
-pub use workspace::{AddError, Added, WARM_REPOSITORIES, Workspace, WorkspaceEvent};
+pub use workspace::{AddError, Added, Removal, WARM_REPOSITORIES, Workspace, WorkspaceEvent};
 pub use write_queue::{REMOVE_LOCK_AND_RETRY, failed_output, is_index_lock_of, stale_index_lock};
 mod branch_pins;
 pub use branch_pins::BranchPins;
 pub use lycoris_store::BranchSort;
 mod drafts;
 pub use drafts::{
-    CommitDraft, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot, DraftStore,
-    DraftStoreEvent, GitHubDraftKey,
+    CommitDraft, CommitMessage, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot,
+    DraftStore, DraftStoreEvent, GitHubDraftKey, ReleaseDraft,
 };
 pub use github::{
     PendingReview, PendingReviewEvent, PendingReviewScope, PendingReviewValue,

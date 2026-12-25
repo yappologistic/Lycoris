@@ -43,7 +43,7 @@ pub(crate) const PROBE: &str = "https://api.github.com/repos/ada/widgets/pulls?s
 const ETAG: &str = "W/\"5e1f0c\"";
 /// The "Needs my review" tab's search (also the sidebar count's).
 pub(crate) const REVIEW_SEARCH: &str =
-    "is:pr repo:ada/widgets review-requested:@me is:open archived:false sort:updated-desc";
+    "is:pr repo:ada/widgets review-requested:@me is:open sort:updated-desc";
 /// How long the filter waits for typing to pause.
 const FILTER_PAUSE: Duration = Duration::from_millis(300);
 
@@ -155,9 +155,8 @@ pub(crate) fn search(query: &str, nodes: Vec<Value>) -> String {
 /// GitHub's search for the filter `filter` on the Open tab of ada/widgets, answering
 /// `nodes` with how many match open and closed (the list's one request for a filter).
 pub(crate) fn filtered(filter: &str, nodes: Vec<Value>, open: usize, closed: usize) -> String {
-    let query = |state: &str| {
-        format!("is:pr repo:ada/widgets is:{state} {filter} archived:false sort:updated-desc")
-    };
+    let query =
+        |state: &str| format!("is:pr repo:ada/widgets is:{state} {filter} sort:updated-desc");
     graphql(
         "FilteredPullRequests",
         json!({ "search": query("open"), "open": query("open"), "closed": query("closed") }),
@@ -585,7 +584,7 @@ fn the_next_page_loads_when_the_last_row_comes_into_view(cx: &mut TestAppContext
 
 #[gpui::test]
 fn ctrl_tab_and_the_filter_ask_github_search(cx: &mut TestAppContext) {
-    let asked = "is:pr repo:ada/widgets is:open label:bug widget archived:false sort:updated-desc";
+    let asked = "is:pr repo:ada/widgets is:open label:bug widget sort:updated-desc";
     let mut exchanges = first_show(two_rows(), vec![draft(11, "Spin the widget faster")]);
     exchanges.extend([
         // The tab's own scope revalidates the search the count made.

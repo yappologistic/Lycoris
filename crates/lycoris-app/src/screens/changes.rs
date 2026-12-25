@@ -202,8 +202,12 @@ fn head_commit(cx: &App) -> Option<(Entity<RepositoryModel>, Oid)> {
 enum Handoff {
     /// Check Amend.
     Amend,
-    /// Put this message back (Undo last commit).
-    Restore(String),
+    /// Put this message into the fields: a squash merge's, or the one of the commit "Undo last
+    /// commit" took back.
+    Restore {
+        message: String,
+        undone: Option<Oid>,
+    },
 }
 
 /// The handoff waiting for the Changes screen; it takes it when it shows.
@@ -263,10 +267,11 @@ fn hand_off(repo: RepoId, handoff: Handoff, cx: &mut App) {
     navigate(Screen::Changes, cx);
 }
 
-/// Shows Changes with `message` in the commit fields of repository `repo`, replacing what
-/// was there (a squash merge's list of the commits it staged).
+/// Shows Changes with `message` in the commit fields of repository `repo` (a squash merge's
+/// list of the commits it staged). What was typed there is set aside.
 pub(crate) fn compose_message(repo: RepoId, message: String, cx: &mut App) {
-    hand_off(repo, Handoff::Restore(message), cx);
+    let undone = None;
+    hand_off(repo, Handoff::Restore { message, undone }, cx);
 }
 
 /// Shows Changes with Amend checked.
@@ -290,7 +295,10 @@ fn amend_last_commit(cx: &mut App) {
         );
         return;
     }
-    hand_off(repo, Handoff::Amend, cx);
+    navigate(Screen::Changes, cx);
+    // After the navigation, which gives the focus to the screen: the message takes it, so that
+    // what is typed next goes there and not to the file list's one-key commands.
+    cx.defer(move |cx| cx.set_global(PendingHandoff(Some((repo, Handoff::Amend)))));
 }
 
 /// Undoes the last commit of the active repository: a soft reset to its parent (a root
@@ -332,7 +340,11 @@ fn undo_last_commit(cx: &mut App) {
                 notice = notice.undo(entry);
             }
             notices::post(notice, cx);
-            hand_off(repo, Handoff::Restore(last.message), cx);
+            let handoff = Handoff::Restore {
+                message: last.message,
+                undone: Some(last.oid),
+            };
+            hand_off(repo, handoff, cx);
         });
     })
     .detach();
@@ -815,7 +827,7 @@ impl Changes {
         cx.set_global(PendingHandoff(None));
         self.composer.update(cx, |composer, cx| match handoff {
             Handoff::Amend => composer.set_amend(true, cx),
-            Handoff::Restore(message) => composer.restore_message(&message, cx),
+            Handoff::Restore { message, undone } => composer.restore_message(&message, undone, cx),
         });
         let focus = self.composer.read(cx).summary_focus(cx);
         focus.focus(window, cx);
@@ -1402,7 +1414,7 @@ impl Changes {
             .child(self.conflicts.clone())
             .when(empty, |column| column.child(self.render_empty_column(cx)))
             .when_some(pending, |column, pending| {
-                column.child(self.render_pending_column(pending, cx))
+                column.child(self.render_pending_column(pending, window, cx))
             })
             .when(only_conflicts, |column| {
                 // The list's focus lives here while there is no list, so keys still reach

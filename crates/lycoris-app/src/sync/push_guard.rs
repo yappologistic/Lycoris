@@ -48,7 +48,7 @@ const BUTTON_NAME_CHARS: usize = 24;
 
 /// `name` for a button: whole when short, else its start and end around "…", so a long
 /// branch name cannot push the dialog's footer past its edges.
-fn shortened(name: &str) -> String {
+pub(crate) fn shortened(name: &str) -> String {
     let count = name.chars().count();
     if count <= BUTTON_NAME_CHARS {
         return name.to_owned();

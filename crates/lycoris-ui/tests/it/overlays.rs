@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext,
-    VisualTestContext, WeakEntity, Window, div, point, px,
+    IntoElement, Modifiers, MouseDownEvent, MouseUpEvent, ParentElement as _, Render, Styled as _,
+    TestAppContext, VisualTestContext, WeakEntity, Window, div, point, px,
 };
 use lycoris_ui::{
     Banner, Button, CheckState, Checkbox, Dialog, Segmented, Select, TextInput, Toast, Tone,
@@ -312,6 +312,34 @@ impl Render for OperationBannerHost {
                 .on_dismiss(self.record("dismiss")),
         )
     }
+}
+
+/// After the first click the banner may offer the next step's buttons in the same place.
+#[gpui::test]
+fn a_double_click_on_a_banners_button_counts_once(cx: &mut TestAppContext) {
+    init(cx);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let (_host, cx) = cx.add_window_view(|_, _| OperationBannerHost {
+        pressed: pressed.clone(),
+    });
+    cx.run_until_parked();
+    for label in ["Continue rebase", "Skip commit"] {
+        let selector: &'static str = Box::leak(format!("banner-action:{label}").into_boxed_str());
+        let position = cx.debug_bounds(selector).unwrap().center();
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+        }
+    }
+    assert_eq!(*pressed.borrow(), ["continue", "skip"]);
 }
 
 #[gpui::test]

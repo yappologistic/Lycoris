@@ -73,6 +73,7 @@ use crate::diff_pane::shortcut_text;
 use crate::integrations;
 use crate::navigation::in_main_window;
 use crate::operations::active_model;
+use crate::shell::close_if_shown;
 use crate::{AppState, Shell, notices};
 
 /// The editor's key context.
@@ -786,8 +787,7 @@ impl ConflictEditor {
                     .update(cx, |_, window, cx| close_if_shown(editor, window, cx))
                     .ok();
             });
-            // Covered by another dialog (the credential sheet), the editor stays until it shows
-            // again; there is nothing left to lose then.
+            // Replaced by another dialog, the editor has nothing left to lose.
             this.update(cx, |this, cx| {
                 this.save_state = SaveState::Saved;
                 cx.notify();
@@ -1329,21 +1329,6 @@ impl ConflictEditor {
 }
 
 /// The index of `side`'s spans in [`SideSpans`].
-/// Closes the dialog layer only while it shows `editor`: a dialog that replaced it, or the
-/// credential sheet that covers it while git waits for an answer, stays open.
-fn close_if_shown(editor: gpui::EntityId, window: &mut Window, cx: &mut App) {
-    let Some(shell) = AppState::global(cx).shell() else {
-        return;
-    };
-    let shown = shell
-        .read(cx)
-        .dialog()
-        .is_some_and(|view| view.entity_id() == editor);
-    if shown {
-        shell.update(cx, |shell, cx| shell.close_dialog(window, cx));
-    }
-}
-
 fn side_index(side: BlockSide) -> usize {
     match side {
         BlockSide::Ours => 0,

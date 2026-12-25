@@ -202,6 +202,26 @@ fn a_frame_draws_only_the_releases_near_the_view(cx: &mut TestAppContext) {
     assert!(drawn_by_a_frame(&screen, cx) <= 5);
 }
 
+/// A window made taller at once, by more than the screenful kept drawn around the view, shows
+/// releases down to its end and no blank place.
+#[gpui::test]
+fn a_taller_window_shows_releases_down_to_its_end(cx: &mut TestAppContext) {
+    let (_app, screen, cx) = releases_open(long_releases(20), cx);
+    cx.simulate_resize(size(px(1280.), px(400.)));
+    cx.run_until_parked();
+    deliver_frames(cx);
+    drawn_by_a_frame(&screen, cx);
+    cx.simulate_resize(size(px(1280.), px(3000.)));
+    cx.run_until_parked();
+    deliver_frames(cx);
+    let bottom = (0..20)
+        .map_while(|index| cx.debug_bounds(format!("release-{index}").leak()))
+        .map(|release| release.bottom())
+        .last()
+        .expect("the first release is drawn");
+    assert!(bottom >= px(2950.), "drawn down to {bottom} of 3000px");
+}
+
 /// Presses `key` until the cursor is on release `last`, and checks at every step that the
 /// release under it is on screen.
 fn walk_to(last: usize, key: &str, screen: &Entity<ReleasesScreen>, cx: &mut VisualTestContext) {
