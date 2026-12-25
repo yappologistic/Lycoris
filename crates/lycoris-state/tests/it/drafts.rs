@@ -351,3 +351,131 @@ fn two_instances_keep_each_others_drafts(cx: &mut TestAppContext) {
         Some(Draft::text("from the second"))
     );
 }
+
+/// A draft written while the computer's clock ran a day ahead, which has been set right since.
+fn draft_from_tomorrow(db: &DataDb, body: &str) {
+    stored_draft(db, body, Utc::now() + chrono::TimeDelta::days(1));
+}
+
+/// The draft of `comment(1)` in the database, saved at `at`.
+fn stored_draft(db: &DataDb, body: &str, at: DateTime<Utc>) {
+    let key = DraftRowKey::Item(ItemDraftKey {
+        account: AccountKey {
+            host: "github.com".into(),
+            login: "octocat".into(),
+        },
+        host: "github.com".into(),
+        owner: "octo".into(),
+        name: "hello".into(),
+        item: "pull/1".into(),
+        thread: String::new(),
+    });
+    let record = serde_json::to_vec(&Draft::text(body)).unwrap();
+    db.write_drafts(&[DraftChange::Save {
+        key: &key,
+        record: &record,
+        updated_at: at,
+    }])
+    .unwrap();
+}
+
+#[gpui::test]
+fn text_typed_after_the_clock_was_set_back_is_saved(cx: &mut TestAppContext) {
+    let (_root, paths) = temp_paths();
+    let db = open_db(&paths);
+    draft_from_tomorrow(&db, "before");
+    let store = store(&db, cx);
+    let key = comment(1);
+    assert_eq!(get(&store, &key, cx), Some(Draft::text("before")));
+
+    set(&store, &key, Draft::text("before and after"), cx);
+    store.update(cx, DraftStore::save_now);
+    cx.run_until_parked();
+
+    let reopened = store_in_new_app(&paths, cx);
+    assert_eq!(
+        get(&reopened, &key, cx),
+        Some(Draft::text("before and after"))
+    );
+}
+
+#[gpui::test]
+fn a_draft_sent_or_emptied_after_the_clock_was_set_back_does_not_return(cx: &mut TestAppContext) {
+    for sent in [true, false] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        draft_from_tomorrow(&db, "sent already");
+        let store = store(&db, cx);
+        let key = comment(1);
+        if sent {
+            store.update(cx, |store, cx| store.clear(&key, cx));
+        } else {
+            set(&store, &key, Draft::text(""), cx);
+            store.update(cx, DraftStore::save_now);
+        }
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(get(&reopened, &key, cx), None, "sent: {sent}");
+    }
+}
+
+/// The same in the first moments, before the stored drafts were read.
+#[gpui::test]
+fn a_change_before_the_drafts_are_read_wins_after_the_clock_was_set_back(cx: &mut TestAppContext) {
+    for typed in [None, Some(Draft::text("typed since"))] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        draft_from_tomorrow(&db, "stored");
+        let key = comment(1);
+        let store = cx.new(|cx| DraftStore::new(db.clone(), cx));
+        store.update(cx, |store, cx| {
+            assert!(!store.is_loaded());
+            match typed.clone() {
+                None => store.clear(&key, cx),
+                Some(draft) => {
+                    store.set(key.clone(), draft, cx);
+                    store.save_now(cx);
+                }
+            }
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(DRAFT_SAVE_DELAY);
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(get(&reopened, &key, cx), typed);
+    }
+}
+
+/// What another window saved after a change made in those first moments is newer, and stays.
+#[gpui::test]
+fn another_windows_later_draft_outlives_a_change_before_the_drafts_are_read(
+    cx: &mut TestAppContext,
+) {
+    for typed in [None, Some(Draft::text("typed before"))] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        let key = comment(1);
+        let store = cx.new(|cx| DraftStore::new(db.clone(), cx));
+        store.update(cx, |store, cx| match typed {
+            None => store.clear(&key, cx),
+            Some(draft) => store.set(key.clone(), draft, cx),
+        });
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "drafts carry the real time in milliseconds; the test clock does not move it"
+        )]
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        stored_draft(&db, "the other window's", Utc::now());
+        cx.run_until_parked();
+        cx.executor().advance_clock(DRAFT_SAVE_DELAY);
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(
+            get(&reopened, &key, cx),
+            Some(Draft::text("the other window's"))
+        );
+    }
+}
