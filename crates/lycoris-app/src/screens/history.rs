@@ -264,6 +264,9 @@ impl PlanFailure {
             PlanFailure::Plan(PlanError::ContainsMerges { .. }) => refusal(Refusal::ContainsMerges),
             PlanFailure::Plan(PlanError::NotAnAncestor { .. }) => refusal(Refusal::NotAnAncestor),
             PlanFailure::Plan(PlanError::Stale) => refusal(Refusal::Stale),
+            PlanFailure::Plan(PlanError::Git(GitError::Refused { reason })) => {
+                refusal(Refusal::Engine(reason.clone()))
+            }
             PlanFailure::Plan(PlanError::Invalid(error))
             | PlanFailure::Quick(QuickError::Todo(error)) => {
                 NewNotice::warning(todo_error_message(error))

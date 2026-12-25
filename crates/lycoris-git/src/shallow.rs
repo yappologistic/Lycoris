@@ -16,6 +16,7 @@
 
 use bstr::BString;
 
+use crate::history::find_commit;
 use crate::{GitEnv, GitError, Interrupt, Oid, Progress, Repository};
 
 /// What a history walk depends on besides `HEAD`, the branches and the tags: where a shallow
@@ -91,6 +92,50 @@ impl Repository {
             tracing::debug!(%error, "cannot tell whether the clone is shallow");
             false
         })
+    }
+
+    /// Refuses ([`GitError::Refused`]) to write commit `oid` anew when a shallow clone's
+    /// history is cut at it. git reads such a commit as a root, so an amend or a history
+    /// edit would drop its parent, and with it all the history below, from the branch: a
+    /// force push would then replace the full history on the remote.
+    ///
+    /// A real root is fine, also when git lists it with the cut-off commits (a depth that
+    /// just reaches it): it names no parent.
+    pub(crate) fn refuse_at_cut(&self, oid: Oid) -> Result<(), GitError> {
+        let repo = self.gix();
+        if !crate::diff::is_shallow_boundary(&repo, oid)?
+            || find_commit(&repo, oid)?.parent_ids().next().is_none()
+        {
+            return Ok(());
+        }
+        Err(GitError::Refused {
+            reason: format!(
+                "This clone has only part of the history, and {} is the oldest commit it has. \
+                 Changing that commit would cut the branch off from the commits before it. \
+                 Fetch the rest of the history first.",
+                oid.short(7)
+            ),
+        })
+    }
+
+    /// The commit a shallow clone is cut at whose missing parent is `parent`; `None` when
+    /// `parent` is here or nothing here names it.
+    pub(crate) fn cut_above(&self, parent: Oid) -> Result<Option<Oid>, GitError> {
+        let repo = self.gix();
+        let parent = gix::ObjectId::from(parent);
+        if repo.has_object(parent) {
+            return Ok(None);
+        }
+        let cut = repo
+            .shallow_commits()
+            .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?;
+        for oid in cut.iter().flat_map(|commits| commits.iter()) {
+            let oid = Oid::from(*oid);
+            if find_commit(&repo, oid)?.parent_ids().any(|id| id == parent) {
+                return Ok(Some(oid));
+            }
+        }
+        Ok(None)
     }
 
     /// Fetches `commits` more commits of history below the shallow boundary from `remote`:
