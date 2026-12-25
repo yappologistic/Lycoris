@@ -281,51 +281,6 @@ impl Repository {
         self.pushed(command)
     }
 
-    /// Stashes the ignored files among `paths` and nothing else (`git stash push --all --
-    /// <paths>`). `paths` are what git named as in the way; those with changes a plain stash
-    /// takes are left out. Returns the new stash commit, or `None` when none of `paths` is
-    /// ignored.
-    ///
-    /// An ignored folder is refused ([`GitError::Refused`]) before anything is stashed: it can
-    /// be a build folder or the installed packages, tens of thousands of files.
-    ///
-    /// Not destructive and not recorded on its own, as [`stash_push`](Self::stash_push).
-    pub fn stash_ignored(&self, message: &str, paths: &[BString]) -> Result<Option<Oid>, GitError> {
-        let status = self.status(&Interrupt::new())?;
-        let index = self.read_index()?;
-        // git makes the entry and then stops, with the files still there, at a path that does
-        // not exist, so only what is there is passed.
-        let ignored: Vec<BString> = paths
-            .iter()
-            .filter(|path| {
-                index.entry_by_path(path.as_bstr()).is_none()
-                    && !status.entries.iter().any(|entry| covers(path, &entry.path))
-                    && std::fs::symlink_metadata(self.worktree_path(path.as_bstr())).is_ok()
-            })
-            .cloned()
-            .collect();
-        if ignored.is_empty() {
-            return Ok(None);
-        }
-        if let Some(folder) = ignored.iter().find(|path| {
-            std::fs::symlink_metadata(self.worktree_path(path.as_bstr()))
-                .is_ok_and(|found| found.is_dir())
-        }) {
-            return Err(GitError::Refused {
-                reason: format!(
-                    "The folder {folder} is in the way. git ignores it, so it could not be \
-                     brought back, and Lycoris does not stash whole ignored folders. Move it \
-                     somewhere else, then try again."
-                ),
-            });
-        }
-        self.stash_is_possible()?;
-        self.pushed(self.with_pathspecs(
-            ["stash", "push", "--quiet", "--all", "-m", message],
-            &ignored,
-        ))
-    }
-
     /// Refuses a stash git cannot make ([`GitError::Refused`], with the reason as a
     /// sentence), before it runs:
     ///

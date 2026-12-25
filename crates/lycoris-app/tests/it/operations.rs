@@ -413,10 +413,10 @@ fn stash_and_retry_merges_then_puts_the_local_changes_back(cx: &mut TestAppConte
     assert_eq!(banners(cx), []);
 }
 
-/// An ignored file in the way of a fast-forward is named; "Stash and retry" keeps it in
-/// Stashes and says so.
+/// An ignored file in the way of a fast-forward is named. "Stash and retry" cannot take it
+/// along: it stays, and the banner names it again.
 #[gpui::test]
-fn stash_and_retry_keeps_an_ignored_file_the_merge_replaces(cx: &mut TestAppContext) {
+fn an_ignored_file_in_the_way_of_a_merge_is_named_and_stays(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(
         "write .gitignore /local.conf\ncommit first\nswitch -c feature\n\
          write local.conf shared\ngit add -f local.conf\ngit commit -q -m track\n\
@@ -424,26 +424,17 @@ fn stash_and_retry_keeps_an_ignored_file_the_merge_replaces(cx: &mut TestAppCont
         cx,
     );
     merge(&app, "feature", cx);
+    for _ in 0..2 {
+        assert_eq!(app.repo().read("local.conf"), b"mine\n");
+        let banner = banners(cx).pop().expect("a banner names the file");
+        assert_eq!(
+            banner.title.as_ref(),
+            "Local changes would be overwritten in 1 file: local.conf"
+        );
+        press(&banner, &NoticeAction::Custom(STASH_AND_RETRY.into()), cx);
+    }
     assert_eq!(app.repo().read("local.conf"), b"mine\n");
-    let banner = banners(cx).pop().expect("a banner names the file");
-    assert_eq!(
-        banner.title.as_ref(),
-        "Local changes would be overwritten in 1 file: local.conf"
-    );
-
-    press(&banner, &NoticeAction::Custom(STASH_AND_RETRY.into()), cx);
-    assert_eq!(app.repo().read("local.conf"), b"shared\n");
-    assert_eq!(
-        app.repo().git(&["show", "stash@{0}^3:local.conf"]),
-        "mine\n"
-    );
-    let said = notices(cx).read_with(cx, |notices, _| {
-        notices.notices().iter().any(|notice| {
-            notice.title.as_ref()
-                == "Files that git ignores here were in the way; they're in Stashes"
-        })
-    });
-    assert!(said);
+    assert_eq!(stash_list(&app), Vec::<String>::new());
 }
 
 #[gpui::test]

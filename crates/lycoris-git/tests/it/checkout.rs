@@ -3,8 +3,8 @@
 
 use bstr::BString;
 use lycoris_git::{
-    CaptureScope, CarryChanges, CheckoutOutcome, CheckoutTarget, GitError, IntegrationOutcome,
-    MergeRequest, OpKind, UndoBlocked, parse_overwritten,
+    CaptureScope, CarryChanges, CheckoutOutcome, CheckoutTarget, IntegrationOutcome, MergeRequest,
+    OpKind, OpRecord, parse_overwritten,
 };
 use lycoris_testkit::TestRepo;
 
@@ -227,8 +227,6 @@ fn ignored_here_tracked_there() -> TestRepo {
     );
     repo.write(".gitignore", "/local.conf\n/build\n");
     repo.run("add .gitignore\ncommit ignore them");
-    write_ignored(&repo);
-    assert_eq!(repo.git(&["status", "--porcelain"]), "");
     repo
 }
 
@@ -248,107 +246,87 @@ fn in_the_way() -> Vec<BString> {
     vec!["build".into(), "local.conf".into()]
 }
 
+/// Switches to `target` and gives the record that undoes it.
+fn recorded_switch(repo: &TestRepo, target: &CheckoutTarget) -> OpRecord {
+    let engine = open(repo);
+    let scope = CaptureScope::checkout(target, CarryChanges::Carry);
+    let mut record = engine.capture(OpKind::Checkout, &scope).unwrap();
+    let outcome = engine.checkout(target, CarryChanges::Carry).unwrap();
+    assert_eq!(outcome, CheckoutOutcome::Switched);
+    engine.finish_capture(&mut record).unwrap();
+    record
+}
+
 #[test]
 fn a_switch_names_the_ignored_files_it_would_replace() {
     let repo = ignored_here_tracked_there();
+    write_ignored(&repo);
+    repo.write("new.txt", "untracked\n");
+    repo.git(&["tag", "v1", "old"]);
     let old = repo.rev_parse("old").parse().unwrap();
-    for target in [branch("old"), CheckoutTarget::Detached(old)] {
-        let outcome = open(&repo).checkout(&target, CarryChanges::Carry).unwrap();
-        assert_ignored_kept(&repo);
-        assert_eq!(
-            outcome,
-            CheckoutOutcome::WouldOverwrite {
-                paths: in_the_way()
-            }
-        );
-        assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
+    for target in [
+        branch("old"),
+        CheckoutTarget::Tag("v1".into()),
+        CheckoutTarget::Detached(old),
+    ] {
+        for changes in [CarryChanges::Carry, CarryChanges::Stash] {
+            let outcome = open(&repo).checkout(&target, changes).unwrap();
+            assert_ignored_kept(&repo);
+            assert_eq!(
+                outcome,
+                CheckoutOutcome::WouldOverwrite {
+                    paths: in_the_way()
+                }
+            );
+            assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
+            assert_eq!(repo.read("new.txt"), b"untracked\n", "put back");
+            assert_eq!(repo.git(&["stash", "list"]), "");
+        }
     }
-}
-
-#[test]
-fn stash_mode_keeps_ignored_files_in_the_way_and_undo_brings_them_back() {
-    let repo = ignored_here_tracked_there();
-    std::fs::remove_dir_all(repo.path().join("build")).unwrap();
-    repo.write(".git/info/exclude", "/other.conf\n");
-    repo.write("other.conf", "not in the way\n");
-    let engine = open(&repo);
-    let scope = CaptureScope::checkout(&branch("old"), CarryChanges::Stash);
-    let mut record = engine.capture(OpKind::Checkout, &scope).unwrap();
-    let outcome = engine
-        .checkout(&branch("old"), CarryChanges::Stash)
-        .unwrap();
-    assert_eq!(outcome, CheckoutOutcome::Switched);
-    engine.finish_capture(&mut record).unwrap();
-    assert_eq!(repo.read("local.conf"), b"shared\n");
-    assert_eq!(repo.read("other.conf"), b"not in the way\n");
-    assert_eq!(
-        repo.git(&["ls-tree", "-r", "--name-only", "stash@{0}^3"]),
-        "local.conf\n",
-        "only the file in the way"
-    );
-    assert_eq!(
-        repo.git(&["stash", "list", "--format=%gs"]),
-        "On main: lycoris: ignored files on main\n"
-    );
-
-    engine
-        .run_undo(&engine.plan_undo(&record).unwrap())
-        .unwrap();
-    assert_eq!(repo.read("local.conf"), b"mine\n");
-    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
-    assert_eq!(repo.git(&["stash", "list"]), "");
-}
-
-#[test]
-fn stash_mode_leaves_an_ignored_folder_in_the_way_alone() {
-    let repo = ignored_here_tracked_there();
-    repo.write("new.txt", "untracked\n");
-    let refused = open(&repo).checkout(&branch("old"), CarryChanges::Stash);
-    assert!(
-        matches!(&refused, Err(GitError::Refused { reason }) if reason.contains("folder build")),
-        "{refused:?}"
-    );
-    assert_ignored_kept(&repo);
-    assert_eq!(repo.read("new.txt"), b"untracked\n");
-    assert_eq!(repo.git(&["stash", "list"]), "");
-    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
-}
-
-#[test]
-fn stash_mode_keeps_changes_and_ignored_files_apart() {
-    let repo = ignored_here_tracked_there();
-    std::fs::remove_dir_all(repo.path().join("build")).unwrap();
-    repo.write("new.txt", "untracked\n");
-    let outcome = open(&repo)
-        .checkout(&branch("old"), CarryChanges::Stash)
-        .unwrap();
-    assert_eq!(outcome, CheckoutOutcome::Switched);
-    assert_eq!(
-        repo.git(&["stash", "list", "--format=%gs"]),
-        "On main: lycoris: ignored files on main\nOn main: lycoris: auto-stash on main\n"
-    );
 }
 
 #[test]
 fn undoing_a_switch_never_replaces_ignored_files() {
     let repo = ignored_here_tracked_there();
-    std::fs::remove_file(repo.path().join("local.conf")).unwrap();
-    std::fs::remove_dir_all(repo.path().join("build")).unwrap();
     repo.git(&["switch", "-q", "old"]);
-    let engine = open(&repo);
-    let scope = CaptureScope::checkout(&branch("main"), CarryChanges::Carry);
-    let mut record = engine.capture(OpKind::Checkout, &scope).unwrap();
-    engine
-        .checkout(&branch("main"), CarryChanges::Carry)
-        .unwrap();
-    engine.finish_capture(&mut record).unwrap();
+    let record = recorded_switch(&repo, &branch("main"));
     write_ignored(&repo);
 
-    let plan = engine.plan_undo(&record);
-    let Err(UndoBlocked::LocalChanges { paths }) = plan else {
-        panic!("{plan:?}");
-    };
-    assert_eq!(paths, in_the_way());
+    let engine = open(&repo);
+    let undone = engine.run_undo(&engine.plan_undo(&record).unwrap());
+    assert_ignored_kept(&repo);
+    assert!(undone.is_err());
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
+}
+
+/// Tracked files that become a folder, and the folder a submodule leaves behind, are in
+/// nobody's way.
+#[test]
+fn a_clean_switch_is_undone_past_folders() {
+    let sub = TestRepo::script("write s.txt s\ncommit sub");
+    let repo = TestRepo::script(
+        "
+        write base file
+        commit first
+        branch old
+        git rm -q base
+        write base/x inside
+        commit folder
+        switch old
+        ",
+    );
+    let url = sub.path().to_str().unwrap().to_owned();
+    let allow = "protocol.file.allow=always";
+    repo.git(&["-c", allow, "submodule", "--quiet", "add", &url, "sub"]);
+    repo.git(&["commit", "-qm", "with sub"]);
+    let record = recorded_switch(&repo, &branch("main"));
+
+    let engine = open(&repo);
+    engine
+        .run_undo(&engine.plan_undo(&record).unwrap())
+        .unwrap();
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/old\n");
+    assert_eq!(repo.read("base"), b"file\n");
 }
 
 #[test]
@@ -362,37 +340,19 @@ fn a_fast_forward_names_the_ignored_files_it_would_replace() {
     repo.git(&["add", "-f", "local.conf", "build"]);
     repo.run("commit track them\nswitch main");
     write_ignored(&repo);
-    let engine = open(&repo);
+    let before = repo.rev_parse("HEAD");
     let request = MergeRequest {
         theirs: "refs/heads/next".into(),
         no_ff: false,
         squash: false,
     };
-    let outcome = engine.merge(&request).unwrap();
+    let outcome = open(&repo).merge(&request).unwrap();
     assert_ignored_kept(&repo);
-    let paths = in_the_way();
     assert_eq!(
         outcome,
         IntegrationOutcome::WouldOverwrite {
-            paths: paths.clone()
+            paths: in_the_way()
         }
     );
-    // A folder stays with the user; a file goes to a stash, and the merge runs.
-    assert!(matches!(
-        engine.stash_ignored("kept", &paths),
-        Err(GitError::Refused { .. })
-    ));
-    assert_ignored_kept(&repo);
-    assert_eq!(repo.git(&["stash", "list"]), "");
-    std::fs::remove_dir_all(repo.path().join("build")).unwrap();
-    assert!(engine.stash_ignored("kept", &paths).unwrap().is_some());
-    assert!(matches!(
-        engine.merge(&request).unwrap(),
-        IntegrationOutcome::Done { .. }
-    ));
-    assert_eq!(repo.read("local.conf"), b"shared\n");
-    // Back where the file is ignored, the entry gives it back.
-    repo.git(&["switch", "-q", "--detach", "ORIG_HEAD"]);
-    repo.git(&["stash", "pop", "-q"]);
-    assert_eq!(repo.read("local.conf"), b"mine\n");
+    assert_eq!(repo.rev_parse("HEAD"), before);
 }

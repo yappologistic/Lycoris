@@ -8,7 +8,7 @@
 //! file over it, and deletes a whole ignored folder that stands where the target has a file,
 //! with no copy left. A local settings file is often ignored on one branch and tracked on
 //! another, so the switch runs with [`KEEP_IGNORED`] and such files refuse it as untracked
-//! ones do. Stashing first takes the files in the way along, in an entry of their own.
+//! ones do. Stashing does not take ignored files along, so only moving them helps.
 
 use bstr::{BString, ByteSlice as _};
 
@@ -52,9 +52,7 @@ pub enum CarryChanges {
     /// the target changes the same files.
     Carry,
     /// Stash them on the current branch first (untracked files included), as
-    /// `lycoris: auto-stash on <branch>`, then switch. Ignored files stay where they are,
-    /// unless the target has files of their names: those are stashed too, as `lycoris:
-    /// ignored files on <branch>`. An ignored folder in the way is an error, and nothing changes.
+    /// `lycoris: auto-stash on <branch>`, then switch.
     Stash,
 }
 
@@ -86,35 +84,24 @@ impl Repository {
         target: &CheckoutTarget,
         changes: CarryChanges,
     ) -> Result<CheckoutOutcome, GitError> {
-        if changes == CarryChanges::Carry {
-            return self.switch(target);
-        }
-        let label = match self.head()?.branch_name() {
-            Some(branch) => branch.to_str_lossy().into_owned(),
-            None => "detached HEAD".to_owned(),
+        let stashed = match changes {
+            CarryChanges::Carry => None,
+            CarryChanges::Stash => {
+                let label = match self.head()?.branch_name() {
+                    Some(branch) => branch.to_str_lossy().into_owned(),
+                    None => "detached HEAD".to_owned(),
+                };
+                self.stash_push(Some(&format!("lycoris: auto-stash on {label}")), true)?
+            }
         };
-        let stashed = self.stash_push(Some(&format!("lycoris: auto-stash on {label}")), true)?;
-        let mut outcome = self.switch(target);
-        let mut ignored = None;
-        if let Ok(CheckoutOutcome::WouldOverwrite { paths }) = &outcome {
-            match self.stash_ignored(&format!("lycoris: ignored files on {label}"), paths) {
-                Ok(None) => {}
-                Ok(stash) => {
-                    ignored = stash;
-                    outcome = self.switch(target);
-                }
-                Err(error) => outcome = Err(error),
-            }
-        }
-        if !matches!(outcome, Ok(CheckoutOutcome::Switched)) {
+        let outcome = self.switch(target);
+        if stashed.is_some() && !matches!(outcome, Ok(CheckoutOutcome::Switched)) {
             // The switch was refused or failed before changing anything: put the changes
-            // back, the last stashed first, so the checkout as a whole changes nothing.
-            for _ in [ignored, stashed].into_iter().flatten() {
-                self.git()
-                    .args(["stash", "pop", "--quiet", "--index", "stash@{0}"])
-                    .run(&Interrupt::new())?
-                    .ensure_success()?;
-            }
+            // back so the checkout as a whole changes nothing.
+            self.git()
+                .args(["stash", "pop", "--quiet", "--index", "stash@{0}"])
+                .run(&Interrupt::new())?
+                .ensure_success()?;
         }
         outcome
     }
