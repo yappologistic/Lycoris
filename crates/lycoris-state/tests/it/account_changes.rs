@@ -13,13 +13,14 @@ use futures::future::BoxFuture;
 use gpui::{AppContext as _, Entity, TestAppContext};
 use lycoris_git::RemoteRepo;
 use lycoris_github::{
-    ApiError, Client, Host, ReplayTransport, RepoRef, Request, Response, Secret, Transport,
-    TransportError,
+    ApiError, CheckRollup, Client, Host, ReplayTransport, RepoRef, Request, Response, RollupState,
+    Secret, Transport, TransportError,
 };
 use lycoris_state::{
     AccountStatus, BranchRulesCache, BranchTarget, Capabilities, Collaborators, FetchContext,
     GitHubContext, GitHubScope, GitHubWrites, OpenPullsState, RepoList, RepoListState,
-    RepositoryBinding, ScopeAnswer, ScopeProblem, ScopeSync, Session, SyncService, WindowActivity,
+    RepositoryBinding, ScopeAnswer, ScopeProblem, ScopeSync, Session, SyncService, SyncStatus,
+    WindowActivity,
 };
 use lycoris_store::{AccountKey, CacheDb, CachedDetail, DataDb, MemoryStore, StoreError};
 use parking_lot::Mutex;
@@ -650,4 +651,155 @@ fn a_late_refusal_of_a_signed_out_account_leaves_the_next_one_signed_in(cx: &mut
         let hubot = session.account(&AccountKey::new("github.com", "hubot"));
         assert_eq!(hubot.unwrap().status, AccountStatus::Active);
     });
+}
+
+#[gpui::test]
+fn the_old_accounts_rate_limit_does_not_stop_the_new_ones_open_pull_requests(
+    cx: &mut TestAppContext,
+) {
+    let limited = json!({
+        "request": {
+            "method": "GET",
+            "url": PULLS,
+            "headers": { "authorization": format!("Bearer {FIRST}") }
+        },
+        "response": {
+            "status": 403,
+            "headers": {
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-used": "5000",
+                "x-ratelimit-resource": "core",
+                "x-ratelimit-reset": (chrono::Utc::now().timestamp() + 1800).to_string()
+            },
+            "body": { "message": "API rate limit exceeded" }
+        }
+    });
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [
+            open_pulls(FIRST, 1),
+            limited,
+            branch_pulls(SECOND, 2),
+            open_pulls(SECOND, 2),
+        ],
+    );
+    let sync = sync_service(&fixture, cx);
+    sync.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    follow_feature(&sync, cx);
+    let status = sync.read_with(cx, |sync, _| sync.status());
+    assert!(
+        matches!(status, SyncStatus::RateLimited { .. }),
+        "{status:?}"
+    );
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(numbers(&sync, cx), (Some(2), vec![2]));
+    fixture.assert_finished();
+}
+
+const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+
+/// The checks of [`HEAD`] as `token` sees them: one, finished with `conclusion`.
+fn finished_checks(token: &str, conclusion: &str) -> [Value; 2] {
+    let commit = format!("https://api.github.com/repos/octo/widgets/commits/{HEAD}");
+    let request = |path: &str| {
+        json!({
+            "method": "GET",
+            "url": format!("{commit}/{path}?per_page=100"),
+            "headers": { "authorization": format!("Bearer {token}") }
+        })
+    };
+    [
+        json!({
+            "request": request("check-runs"),
+            "response": { "status": 200, "body": { "total_count": 1, "check_runs": [{
+                "id": 1, "name": "build", "status": "completed", "conclusion": conclusion,
+                "started_at": "2026-12-03T10:00:00Z", "completed_at": "2026-12-03T10:01:00Z",
+                "html_url": "https://github.com/octo/widgets/runs/1", "details_url": null,
+                "app": { "slug": "github-actions", "name": "GitHub Actions" },
+                "check_suite": { "id": 1 }, "output": {}
+            }] } }
+        }),
+        json!({
+            "request": request("status"),
+            "response": { "status": 200, "body": {
+                "state": "success", "statuses": [], "total_count": 0, "sha": HEAD
+            } }
+        }),
+    ]
+}
+
+/// Finished checks are not polled, but another account may be told something else.
+#[gpui::test]
+fn finished_checks_are_read_again_as_the_new_account(cx: &mut TestAppContext) {
+    let mut exchanges = vec![branch_pulls(FIRST, 1), branch_pulls(SECOND, 2)];
+    exchanges.extend(finished_checks(FIRST, "success"));
+    exchanges.extend(finished_checks(SECOND, "failure"));
+    let fixture = fixture(cx, &[(FIRST, "octocat"), (SECOND, "hubot")], exchanges);
+    let sync = sync_service(&fixture, cx);
+    let target = BranchTarget {
+        host: "github.com".to_owned(),
+        repo: RepoRef::new("octo", "widgets"),
+        branch: "feature".to_owned(),
+        pushed: Some(HEAD.to_owned()),
+    };
+    sync.update(cx, |sync, cx| sync.set_target(Some(target), cx));
+    cx.run_until_parked();
+    let checks = |cx: &mut TestAppContext| {
+        sync.read_with(cx, |sync, _| {
+            sync.branch().checks.as_ref().and_then(CheckRollup::state)
+        })
+    };
+    assert_eq!(checks(cx), Some(RollupState::Success));
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(checks(cx), Some(RollupState::Failure));
+    fixture.assert_finished();
+}
+
+/// The service remembers what the branches left before showed; signing out forgets that also
+/// while no branch is followed.
+#[gpui::test]
+fn a_branch_left_before_signing_out_shows_nothing_of_the_old_account(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, &[(FIRST, "octocat")], [branch_pulls(FIRST, 1)]);
+    let sync = sync_service(&fixture, cx);
+    follow_feature(&sync, cx);
+    assert_eq!(numbers(&sync, cx).0, Some(1));
+    sync.update(cx, |sync, cx| sync.set_target(None, cx));
+
+    fixture.sign_out("octocat", cx);
+    follow_feature(&sync, cx);
+
+    assert_eq!(numbers(&sync, cx).0, None);
+}
+
+/// The same for the branch and the open pull requests on screen when the account signs out.
+#[gpui::test]
+fn what_is_shown_of_a_repository_goes_with_its_account(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat")],
+        [branch_pulls(FIRST, 1), open_pulls(FIRST, 1)],
+    );
+    let sync = sync_service(&fixture, cx);
+    follow_feature(&sync, cx);
+    sync.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    assert_eq!(numbers(&sync, cx), (Some(1), vec![1]));
+
+    fixture.sign_out("octocat", cx);
+    assert_eq!(numbers(&sync, cx), (None, vec![]));
+    assert_eq!(
+        sync.read_with(cx, |sync, _| sync.status()),
+        SyncStatus::NoAccount
+    );
+
+    sync.update(cx, |sync, cx| sync.set_target(None, cx));
+    follow_feature(&sync, cx);
+    assert_eq!(numbers(&sync, cx).0, None);
 }

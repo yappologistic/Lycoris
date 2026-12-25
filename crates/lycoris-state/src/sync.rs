@@ -25,7 +25,8 @@
 //!   the account is active again.
 //! - Another account speaks for the repository (it was chosen for it, or the one before signed
 //!   out): requests still out are dropped with their answers, and everything is asked again as
-//!   the new account.
+//!   the new account, finished checks included. What an account saw that signed out is no
+//!   longer shown.
 //!
 //! # Open pull requests
 //!
@@ -137,6 +138,8 @@ pub struct BranchState {
     pub synced_at: Option<DateTime<Utc>>,
     pull_etag: Option<String>,
     checks_etag: Option<String>,
+    /// Another account saw the checks: finished or not, they are read once more.
+    checks_as_before: bool,
 }
 
 impl BranchState {
@@ -168,10 +171,11 @@ impl BranchState {
     /// Whether every check has finished (a commit without checks has nothing to wait for
     /// until the next pull-request refresh looks again).
     fn checks_settled(&self) -> bool {
-        matches!(
-            self.checks.as_ref().and_then(CheckRollup::state),
-            Some(RollupState::Success | RollupState::Failure)
-        )
+        !self.checks_as_before
+            && matches!(
+                self.checks.as_ref().and_then(CheckRollup::state),
+                Some(RollupState::Success | RollupState::Failure)
+            )
     }
 }
 
@@ -253,19 +257,22 @@ pub struct SyncService {
     cache: Arc<CacheDb>,
     target: Option<BranchTarget>,
     current: BranchState,
-    recent: HashMap<BranchTarget, BranchState>,
+    /// What the branches left before showed, each with the account that read it.
+    recent: HashMap<BranchTarget, (Option<AccountKey>, BranchState)>,
     visible: bool,
     status: SyncStatus,
     offline_delay: Duration,
     load: Option<Task<()>>,
     pull_loop: Option<Task<()>>,
     checks_loop: Option<Task<()>>,
-    /// The account the polls ask as.
+    /// The account the polls ask as, and [`SyncService::branch`] belongs to.
     polled_as: Option<AccountKey>,
+    /// The pull request shown is what the account before `polled_as` saw.
+    pull_as_before: bool,
     open_pulls: OpenPullList,
     open_pulls_for: Option<(String, RepoRef)>,
     open_pulls_task: Option<Task<()>>,
-    /// The account that asked for the open pull requests last.
+    /// The account the open pull requests belong to.
     open_pulls_as: Option<AccountKey>,
     _session_events: Subscription,
 }
@@ -304,6 +311,7 @@ impl SyncService {
             pull_loop: None,
             checks_loop: None,
             polled_as: None,
+            pull_as_before: false,
             open_pulls: OpenPullList::default(),
             open_pulls_for: None,
             open_pulls_task: None,
@@ -354,13 +362,16 @@ impl SyncService {
         self.load = None;
         self.pull_loop = None;
         self.checks_loop = None;
-        self.polled_as = None;
+        let read_as = self.polled_as.take();
+        let as_before = std::mem::take(&mut self.pull_as_before);
         if let Some(old) = self.target.take() {
             let state = std::mem::take(&mut self.current);
             if self.recent.len() >= RECENT_BRANCHES {
                 self.recent.clear();
             }
-            self.recent.insert(old, state);
+            if !as_before {
+                self.recent.insert(old, (read_as, state));
+            }
         }
         self.target = target;
         let Some(target) = self.target.clone() else {
@@ -369,7 +380,8 @@ impl SyncService {
             Self::changed(cx);
             return;
         };
-        if let Some(state) = self.recent.remove(&target) {
+        self.polled_as = self.account_for(&target.remote(), cx);
+        if let Some((_, state)) = self.recent.remove(&target) {
             self.current = state;
             Self::changed(cx);
             self.start(cx);
@@ -433,13 +445,15 @@ impl SyncService {
             );
             return;
         };
+        self.open_pulls_as = self.account_for(&remote(&host, &repo), cx);
+        // The status is about the followed branch, which another account may poll.
         if let SyncStatus::RateLimited { until: reset_at } = self.status
             && reset_at > Utc::now()
+            && self.open_pulls_as == self.polled_as
         {
             self.set_open_pulls_state(OpenPullsState::Failed(rate_limit_text(reset_at)), cx);
             return;
         }
-        self.open_pulls_as = self.account_for(&remote(&host, &repo), cx);
         self.set_open_pulls_state(OpenPullsState::Loading, cx);
         let cache = self.cache.clone();
         let key = open_pulls_key(&host, &repo);
@@ -550,7 +564,7 @@ impl SyncService {
             return false;
         }
         let (host, repo) = followed;
-        self.report(&remote(host, repo), error, cx);
+        self.report(self.open_pulls_as.clone(), error, cx);
         if retrying {
             tracing::debug!(%repo, %error, "GitHub failed listing open pull requests; retrying");
             self.set_open_pulls_state(OpenPullsState::Retrying, cx);
@@ -629,6 +643,7 @@ impl SyncService {
         let Some((host, repo)) = wanted else {
             return;
         };
+        self.open_pulls_as = self.account_for(&remote(&host, &repo), cx);
         let cache = self.cache.clone();
         let key = open_pulls_key(&host, &repo);
         let read = cx.background_spawn(async move { read_response::<OpenPulls>(&cache, &key) });
@@ -656,9 +671,9 @@ impl SyncService {
         cx.notify();
     }
 
-    /// Tells the session about a failed request for `repo` (a 401 signs its account out).
-    fn report(&self, repo: &RemoteRepo, error: &ApiError, cx: &mut Context<'_, Self>) {
-        if let Some(key) = self.account_for(repo, cx) {
+    /// Tells the session about a failed request of `asker` (a 401 signs it out).
+    fn report(&self, asker: Option<AccountKey>, error: &ApiError, cx: &mut Context<'_, Self>) {
+        if let Some(key) = asker {
             self.session
                 .update(cx, |session, cx| session.report_error(&key, error, cx));
         }
@@ -786,9 +801,10 @@ impl SyncService {
 
     /// The request one poll step sends, or `None` when there is nothing to poll (no
     /// target, no client).
-    fn request(&self, scope: Scope, cx: &Context<'_, Self>) -> Option<PendingRequest> {
+    fn request(&mut self, scope: Scope, cx: &Context<'_, Self>) -> Option<PendingRequest> {
         let target = self.target.clone()?;
         let client = self.session.read(cx).client_for_repo(&target.remote())?;
+        self.polled_as = self.account_for(&target.remote(), cx);
         if let SyncStatus::RateLimited { until: reset_at } = self.status
             && reset_at > Utc::now()
         {
@@ -846,6 +862,7 @@ impl SyncService {
         match result {
             Ok(fetched) => {
                 self.answered(cx);
+                self.pull_as_before = false;
                 match fetched {
                     Fetched::Fresh { value, etag, body } => {
                         self.store(key, etag.clone(), body.to_vec(), cx);
@@ -862,6 +879,7 @@ impl SyncService {
             Err(ApiError::NotFound) => {
                 // The repository is gone or the token cannot see it: no pull request to show.
                 self.answered(cx);
+                self.pull_as_before = false;
                 self.current.pull = None;
                 self.current.pull_etag = None;
                 self.current.synced_at = Some(Utc::now());
@@ -888,6 +906,7 @@ impl SyncService {
         match result {
             Ok(fetched) => {
                 self.answered(cx);
+                self.current.checks_as_before = false;
                 match fetched {
                     Fetched::Fresh { value, etag, body } => {
                         self.store(key, etag.clone(), body.to_vec(), cx);
@@ -903,6 +922,7 @@ impl SyncService {
                 // GitHub does not know the commit yet (not pushed): nothing to show until the
                 // next pull-request refresh looks again.
                 self.answered(cx);
+                self.current.checks_as_before = false;
                 self.current.checks = None;
                 self.current.checks_etag = None;
                 Self::changed(cx);
@@ -950,7 +970,7 @@ impl SyncService {
         error: &ApiError,
         cx: &mut Context<'_, Self>,
     ) -> Option<Duration> {
-        self.report(&target.remote(), error, cx);
+        self.report(self.polled_as.clone(), error, cx);
         match error {
             ApiError::Unauthorized => {
                 self.set_status(SyncStatus::SignedOut, cx);
@@ -988,36 +1008,62 @@ impl SyncService {
     }
 
     /// Drops the requests an account made that no longer speaks for its repository (it signed
-    /// out, or the repository uses another one now) and asks again as the new one, if there is
-    /// one. What is shown stays until that answers; what is remembered of other branches and
-    /// the ETags do not, since they say what the old account could see. The dropped answers
-    /// must not reach the cache, which signing out clears.
+    /// out, or the repository uses another one now): their answers must not reach the cache,
+    /// which signing out clears. What it saw of other branches is forgotten.
+    ///
+    /// Another account in its place asks for everything again, finished checks included. What
+    /// is shown stays until that answers when the old account is still signed in, and goes at
+    /// once when it is not.
     fn follow_accounts(&mut self, cx: &mut Context<'_, Self>) {
-        if let Some((host, repo)) = &self.open_pulls_for
-            && self.open_pulls_as.is_some()
-            && self.account_for(&remote(host, repo), cx) != self.open_pulls_as
-        {
-            self.open_pulls_task = None;
-            self.open_pulls_as = None;
-            self.open_pulls.state = OpenPullsState::Cached;
-            self.refresh_open_pulls(cx);
-        }
+        let mut recent = std::mem::take(&mut self.recent);
+        recent.retain(|target, (read_as, _)| self.account_for(&target.remote(), cx) == *read_as);
+        self.recent = recent;
+        // The branch first: its status can hold the old account's rate limit.
         if let Some(target) = &self.target
-            && self.polled_as.is_some()
-            && self.account_for(&target.remote(), cx) != self.polled_as
+            && let Some(before) = &self.polled_as
+            && let account = self.account_for(&target.remote(), cx)
+            && account.as_ref() != Some(before)
         {
-            self.polled_as = None;
-            self.recent.clear();
-            self.current.pull_etag = None;
-            self.current.checks_etag = None;
             self.pull_loop = None;
             self.checks_loop = None;
-            // The limit was the old account's.
+            if self.session.read(cx).account(before).is_some() {
+                self.pull_as_before = true;
+                self.current.pull_etag = None;
+                self.current.checks_etag = None;
+                self.current.checks_as_before = true;
+            } else {
+                self.load = None;
+                self.pull_as_before = false;
+                self.current = BranchState::default();
+                Self::changed(cx);
+            }
+            self.polled_as = account;
             if matches!(self.status, SyncStatus::RateLimited { .. }) {
                 self.set_status(SyncStatus::Idle, cx);
             }
             if self.load.is_none() {
                 self.start(cx);
+            }
+        }
+        if let Some((host, repo)) = &self.open_pulls_for
+            && let Some(before) = &self.open_pulls_as
+            && let account = self.account_for(&remote(host, repo), cx)
+            && account.as_ref() != Some(before)
+        {
+            let gone = self.session.read(cx).account(before).is_none();
+            let asked = self.open_pulls.state != OpenPullsState::Cached;
+            self.open_pulls_as = account;
+            if self.open_pulls.state == OpenPullsState::Retrying {
+                // Nothing retries that request any more.
+                self.session.update(cx, Session::report_gave_up);
+            }
+            if gone {
+                self.open_pulls = OpenPullList::default();
+            }
+            if gone || asked {
+                self.open_pulls_task = None;
+                self.set_open_pulls_state(OpenPullsState::Cached, cx);
+                self.refresh_open_pulls(cx);
             }
         }
     }
