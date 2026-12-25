@@ -16,6 +16,8 @@ use bstr::{BStr, BString, ByteSlice as _};
 
 use crate::index::nul_joined;
 use crate::oplog::paths::MODE_GITLINK;
+use crate::process::GitEnv;
+use crate::stash::ScratchIndex;
 use crate::{Change, GitError, Interrupt, Oid, Repository, Status, StatusEntry};
 
 /// From how many files on a list is used. Below, git's own way costs a few milliseconds.
@@ -253,6 +255,14 @@ impl Repository {
         &self,
         entries: impl IntoIterator<Item = (&'a BString, Option<TreeEntry>)>,
     ) -> Result<(), GitError> {
+        self.write_index_list_in(self.env(), entries)
+    }
+
+    fn write_index_list_in<'a>(
+        &self,
+        env: &GitEnv,
+        entries: impl IntoIterator<Item = (&'a BString, Option<TreeEntry>)>,
+    ) -> Result<(), GitError> {
         let mut list = Vec::new();
         for (path, entry) in entries {
             // Mode 0 removes every stage of the path.
@@ -266,6 +276,7 @@ impl Repository {
             }
         }
         self.git()
+            .env(env)
             .args(["update-index", "--replace", "-z", "--index-info"])
             .stdin(list)
             .run(&Interrupt::new())?
@@ -285,11 +296,36 @@ impl Repository {
 
     /// Writes the files `paths` to the working tree as the index has them, over what is there.
     pub(crate) fn check_out_list(&self, paths: &[BString]) -> Result<(), GitError> {
+        self.check_out_list_in(self.env(), paths)
+    }
+
+    /// Gives the files `paths` the entries beside them, in the working tree and then in the
+    /// index. As with `git restore --staged --worktree`, the index keeps what was staged when
+    /// a file cannot be written, and the files come from `entries` whatever else is staged
+    /// meanwhile: they are written from a copy of the index.
+    pub(crate) fn restore_list(
+        &self,
+        paths: &[BString],
+        entries: &[TreeEntry],
+    ) -> Result<(), GitError> {
+        let list = || paths.iter().zip(entries.iter().copied().map(Some));
+        let scratch = ScratchIndex::copy_of(&self.layout().git_dir)?;
+        let env = self
+            .env()
+            .clone()
+            .with_var("GIT_INDEX_FILE", scratch.path().as_os_str());
+        self.write_index_list_in(&env, list())?;
+        self.check_out_list_in(&env, paths)?;
+        self.write_index_list(list())
+    }
+
+    fn check_out_list_in(&self, env: &GitEnv, paths: &[BString]) -> Result<(), GitError> {
         // In the order of the index, as git does: a `.gitattributes` goes before the files
         // beside and below it, which are written as it says.
         let mut paths = paths.to_vec();
         paths.sort_unstable();
         self.git()
+            .env(env)
             .args(["checkout-index", "--force", "-z", "--stdin"])
             .stdin(nul_joined(&paths))
             .run(&Interrupt::new())?

@@ -225,9 +225,7 @@ impl Repository {
             self.remove_empty_directories(path.as_bstr())?;
         }
         if listed {
-            let entries = restored.into_iter().map(Some);
-            self.write_index_list(restore.iter().zip(entries))?;
-            self.check_out_list(&restore)?;
+            self.restore_list(&restore, &restored)?;
             self.refresh_index()?;
         } else if !restore.is_empty() {
             self.with_pathspecs(

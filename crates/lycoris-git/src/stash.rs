@@ -88,16 +88,18 @@ pub(crate) struct ScratchIndex {
 }
 
 impl ScratchIndex {
-    /// Copies `<git_dir>/index` to a new file beside it.
-    fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
+    /// Copies `<git_dir>/index` to a new file beside it. Without one the copy is missing too,
+    /// which git takes for an empty index.
+    pub(crate) fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
         let scratch = ScratchIndex::empty(git_dir);
-        std::fs::copy(git_dir.join("index"), &scratch.path).map_err(|source| {
-            GitError::WriteFile {
+        match std::fs::copy(git_dir.join("index"), &scratch.path) {
+            Ok(_) => Ok(scratch),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(scratch),
+            Err(source) => Err(GitError::WriteFile {
                 path: scratch.path.clone(),
                 source,
-            }
-        })?;
-        Ok(scratch)
+            }),
+        }
     }
 
     /// Names a new index beside `<git_dir>/index`; the first git command that writes it

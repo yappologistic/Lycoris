@@ -291,6 +291,41 @@ fn discarded_attributes_do_not_apply_to_what_is_discarded_with_them() {
     }
 }
 
+/// A file that cannot be written ends the discard with what was staged still in the index.
+#[test]
+fn a_discard_that_fails_keeps_what_was_staged() {
+    for action in [Action::DiscardPaths, Action::DiscardAll] {
+        let repo = TestRepo::new();
+        repo.write(".gitattributes", "*.txt filter=broken\n");
+        for index in 0..FILLER {
+            repo.write(&filler(index), "one\n");
+        }
+        repo.git(&["add", "--all"]);
+        repo.git(&["commit", "--quiet", "--message", "many"]);
+        for index in 0..FILLER {
+            repo.write(&filler(index), "staged\n");
+        }
+        repo.git(&["add", "--all"]);
+        repo.git(&["config", "filter.broken.clean", "cat"]);
+        repo.git(&["config", "filter.broken.smudge", "false"]);
+        repo.git(&["config", "filter.broken.required", "true"]);
+        let staged = repo.git(&["ls-files", "--stage"]);
+        let engine = open(&repo);
+        let paths = paths_of(action, &engine.status(&Interrupt::new()).unwrap());
+
+        let since = command_log().recorded();
+        run(&engine, action, paths).unwrap_err();
+        let commands: Vec<String> = command_log()
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.sequence > since)
+            .map(|entry| entry.line)
+            .collect();
+        assert!(uses_a_list(&commands), "{action:?}: {commands:?}");
+        assert_eq!(repo.git(&["ls-files", "--stage"]), staged, "{action:?}");
+    }
+}
+
 /// Before the first commit there is nothing to go back to.
 #[test]
 fn many_files_are_unstaged_before_the_first_commit() {
