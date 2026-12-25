@@ -27,7 +27,7 @@ use lycoris_git::RemoteRepo;
 use lycoris_github::{Host, ReplayTransport, RunFilter, RunState, Secret, StatusFilter};
 use serde_json::{Value, json};
 
-use crate::bound_account::{BOUND_TOKEN, bound_viewer};
+use crate::bound_account::{BOUND_TOKEN, bind_active_to_second_account, bound_viewer};
 use crate::issues::widgets;
 use crate::operations::dialog;
 use crate::pull_requests::{exchange, get};
@@ -1190,6 +1190,43 @@ fn a_shown_log_goes_with_its_account_and_comes_back_with_the_next(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(count(&transport, "GET", BLOB), 2, "asked for again");
     assert!(held(cx) > 0 && lines(cx) > 0, "and shown again");
+}
+
+/// The same when the repository was given to another account first: the log stays while its
+/// account is signed in, and goes when that signs out, not only when the current one does.
+#[gpui::test]
+fn a_shown_log_goes_with_the_account_that_read_it(cx: &mut TestAppContext) {
+    let runs = [run(30, 5, "completed", Some("failure"))];
+    let mut exchanges = vec![runs_on_main(&runs), workflows(), repository_access(true)];
+    exchanges.extend(failed_run());
+    exchanges.extend(failed_job_log());
+    exchanges.push(bound_viewer());
+    let (app, transport, cx) = signed_in(exchanges, cx);
+    transport.allow_unmatched("the page is asked for again as the second account");
+    press("ctrl-5", cx);
+    let detail = screen(&app, cx)
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .unwrap();
+    let held = |cx: &mut VisualTestContext| detail.read_with(cx, |d, _| d.held_log_bytes());
+    bind_active_to_second_account(cx);
+    assert!(held(cx) > 0, "the first account is still signed in");
+    // Another run and back: the log comes from memory, which does not know who read it.
+    let screen = screen(&app, cx);
+    for run in [31, 30] {
+        screen.update_in(cx, |screen, window, cx| {
+            screen.open_run(run, None, window, cx);
+        });
+        cx.run_until_parked();
+    }
+    let detail = screen
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .unwrap();
+    let held = |cx: &mut VisualTestContext| detail.read_with(cx, |d, _| d.held_log_bytes());
+    assert!(held(cx) > 0, "shown from memory");
+
+    sign_out_first(cx);
+
+    assert_eq!(held(cx), 0, "the log went with the account that read it");
 }
 
 /// Signs out the account signed in first, as Settings does.
