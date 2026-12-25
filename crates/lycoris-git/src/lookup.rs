@@ -130,7 +130,8 @@ impl Repository {
     /// entries are listed like files.
     ///
     /// A background read of the index file, no subprocess; `interrupt` stops it with
-    /// [`GitError::Cancelled`]. Blocks.
+    /// [`GitError::Cancelled`]. Blocks. An index that holds whole folders as one entry (a sparse
+    /// index) is asked of git, which lists their files.
     pub fn files(&self, interrupt: &Interrupt) -> Result<Vec<BString>, GitError> {
         /// How many entries are copied between two looks at the interrupt flag.
         const CHECK_EVERY: usize = 4096;
@@ -138,6 +139,20 @@ impl Repository {
         let index = repo
             .index_or_empty()
             .map_err(|error| GitError::gix("cannot read the index", error))?;
+        if index.is_sparse() {
+            let output = self
+                .git()
+                .args(["ls-files", "-z", "--deduplicate"])
+                .background_read()
+                .run(interrupt)?
+                .ensure_success()?;
+            return Ok(output
+                .stdout
+                .split_str("\0")
+                .filter(|path| !path.is_empty())
+                .map(BString::from)
+                .collect());
+        }
         let mut files: Vec<BString> = Vec::with_capacity(index.entries().len());
         for (count, entry) in index.entries().iter().enumerate() {
             if count % CHECK_EVERY == 0 && interrupt.is_interrupted() {

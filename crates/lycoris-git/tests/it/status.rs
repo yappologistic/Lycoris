@@ -79,7 +79,7 @@ fn ours(entry: &StatusEntry) -> Record {
 
 /// Asserts that the engine's status equals git's, and returns it for further checks.
 #[track_caller]
-fn assert_matches_git(repo: &TestRepo) -> Status {
+pub(crate) fn assert_matches_git(repo: &TestRepo) -> Status {
     let status = open(repo).status(&Interrupt::new()).unwrap();
     let mut actual: Vec<Record> = status.entries.iter().map(ours).collect();
     let mut expected: Vec<Record> = porcelain_status(repo.path())

@@ -40,7 +40,32 @@ impl Repository {
         if self.may_stage_list(paths)? {
             return self.stage_list(paths);
         }
-        self.with_pathspecs(["add", "--all"], paths)
+        let gone = self.deleted_outside(paths)?;
+        if !gone.is_empty() {
+            self.git()
+                .args(["update-index", "--remove", "-z", "--stdin"])
+                .stdin(nul_joined(&gone))
+                .run(&Interrupt::new())?
+                .ensure_success()?;
+        }
+        let rest: Vec<BString>;
+        let paths = if gone.is_empty() {
+            paths
+        } else {
+            let gone: HashSet<&BString> = gone.iter().collect();
+            rest = paths
+                .iter()
+                .filter(|path| !gone.contains(path))
+                .cloned()
+                .collect();
+            &rest
+        };
+        if paths.is_empty() {
+            return Ok(());
+        }
+        // `--sparse`: git refuses a file outside a sparse checkout otherwise, and `git rm` passes
+        // over it without a word. Whoever chose the file means it.
+        self.with_pathspecs(["add", "--all", "--sparse"], paths)
             .run(&Interrupt::new())?
             .ensure_success()?;
         Ok(())
@@ -80,6 +105,7 @@ impl Repository {
                 [
                     "rm",
                     "--cached",
+                    "--sparse",
                     "--force",
                     "--quiet",
                     "-r",

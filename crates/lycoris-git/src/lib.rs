@@ -186,6 +186,7 @@ mod reset;
 mod resolve;
 mod revert;
 mod sequencer;
+mod sparse_index;
 mod ssh_alias;
 mod stash;
 mod stashes;

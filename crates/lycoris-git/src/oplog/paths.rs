@@ -11,7 +11,7 @@
 //!
 //! A stage action is about the index alone: [`Repository::index_states`] reads only the
 //! entries and marks the file [`WorktreeState::Unrecorded`], and writing such a state back
-//! leaves the file alone.
+//! leaves the file alone. A file that a sparse checkout leaves out is marked the same way.
 //!
 //! A path below a file (`a.txt/x.txt` while `a.txt` is a file) holds nothing: it reads as
 //! [`WorktreeState::Missing`]. Writing states back copes with a file and a directory having
@@ -29,7 +29,10 @@ use std::path::PathBuf;
 use bstr::{BStr, BString, ByteSlice};
 
 use super::{IndexEntry, PathState, WorktreeState};
+use crate::index::nul_joined;
 use crate::many_paths::DistinctPaths;
+use crate::many_paths::TreeEntry;
+use crate::sparse_index::FoldedFolders;
 use crate::{GitError, Interrupt, Oid, Repository, Status, StatusEntry};
 
 /// Git's mode for a regular file, an executable file, a symbolic link and a submodule.
@@ -121,17 +124,24 @@ impl Repository {
             .map(|entry| (entry.path.trim_end_with(|c| c == '/').as_bstr(), entry))
             .collect();
         let repo = self.gix();
+        let mut folded = FoldedFolders::new(&repo, &index);
+        let sparse = self.is_sparse_checkout();
         paths
             .iter()
             .map(|path| {
-                let entries = index_entries(&index, path.as_bstr());
-                let worktree = self.worktree_state(
+                let entries = index_entries(&index, &mut folded, path.as_bstr())?;
+                let mut worktree = self.worktree_state(
                     &repo,
                     path.as_bstr(),
                     &entries,
                     changed.get(path.as_bstr()),
                     store,
                 )?;
+                if sparse && worktree == WorktreeState::MatchesIndex && self.is_gone(path.as_bstr())
+                {
+                    // Unchanged and not on disk: the sparse checkout leaves it out.
+                    worktree = WorktreeState::Unrecorded;
+                }
                 Ok(PathState {
                     index: entries,
                     worktree,
@@ -145,13 +155,17 @@ impl Repository {
     /// file; no `git status`, no git process.
     pub(crate) fn index_states(&self, paths: &[BString]) -> Result<Vec<PathState>, GitError> {
         let index = self.read_index()?;
-        Ok(paths
+        let repo = self.gix();
+        let mut folded = FoldedFolders::new(&repo, &index);
+        paths
             .iter()
-            .map(|path| PathState {
-                index: index_entries(&index, path.as_bstr()),
-                worktree: WorktreeState::Unrecorded,
+            .map(|path| {
+                Ok(PathState {
+                    index: index_entries(&index, &mut folded, path.as_bstr())?,
+                    worktree: WorktreeState::Unrecorded,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Writes `states` back: index entries first, then removals, then files.
@@ -161,10 +175,14 @@ impl Repository {
     /// except an empty one where a file goes; a file that was not recorded
     /// ([`WorktreeState::Unrecorded`]) is left exactly as it is. A removal also removes the directories it
     /// leaves empty. Only paths in `states` are ever removed to make room (module docs).
+    ///
+    /// The entry of a file that a sparse checkout leaves out says so again, or git would count
+    /// the file as deleted.
     pub(crate) fn restore_paths(&self, states: &[(BString, PathState)]) -> Result<(), GitError> {
         if states.is_empty() {
             return Ok(());
         }
+        let left_out = self.left_out(states)?;
         let mut index_info = Vec::new();
         for (path, state) in states {
             // A mode-0 record removes every stage of the path; the entries follow.
@@ -184,6 +202,13 @@ impl Repository {
             .stdin(index_info)
             .run(&Interrupt::new())?
             .ensure_success()?;
+        if !left_out.is_empty() {
+            self.git()
+                .args(["update-index", "--skip-worktree", "-z", "--stdin"])
+                .stdin(nul_joined(&left_out))
+                .run(&Interrupt::new())?
+                .ensure_success()?;
+        }
 
         let repo = self.gix();
         let restored: HashSet<&BStr> = states.iter().map(|(path, _)| path.as_bstr()).collect();
@@ -221,6 +246,43 @@ impl Repository {
         }
         // The entries written above carry no stat data.
         self.refresh_index()
+    }
+
+    /// The files of `states` that a sparse checkout leaves out: outside the chosen folders, not
+    /// on disk, and not on disk when they were recorded either.
+    fn left_out(&self, states: &[(BString, PathState)]) -> Result<Vec<BString>, GitError> {
+        if !self.is_sparse_checkout() {
+            return Ok(Vec::new());
+        }
+        let absent: Vec<BString> = states
+            .iter()
+            .filter(|(path, state)| {
+                matches!(state.index.as_slice(), [entry] if entry.stage == 0)
+                    && state.worktree == WorktreeState::Unrecorded
+                    && self.is_gone(path.as_bstr())
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        if absent.is_empty() {
+            return Ok(absent);
+        }
+        let output = self
+            .git()
+            .args(["sparse-checkout", "check-rules", "-z"])
+            .stdin(nul_joined(&absent))
+            .background_read()
+            .run(&Interrupt::new())?
+            .ensure_success()?;
+        let chosen: HashSet<&[u8]> = output.stdout.split(|&byte| byte == 0).collect();
+        Ok(absent
+            .into_iter()
+            .filter(|path| !chosen.contains(path.as_slice()))
+            .collect())
+    }
+
+    /// Whether nothing is on disk at `path`.
+    pub(crate) fn is_gone(&self, path: &BStr) -> bool {
+        std::fs::symlink_metadata(self.worktree_path(path)).is_err_and(|error| is_absent(&error))
     }
 
     /// The absolute path of `path` (relative to the working directory).
@@ -419,18 +481,28 @@ pub(crate) fn is_absent(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
-/// Every index entry for exactly `path`, in stage order.
-fn index_entries(index: &gix::index::File, path: &BStr) -> Vec<IndexEntry> {
+/// Every index entry for exactly `path`, in stage order; for a file in a folder the index
+/// holds as one entry, the one it would have.
+fn index_entries(
+    index: &gix::index::File,
+    folded: &mut FoldedFolders<'_>,
+    path: &BStr,
+) -> Result<Vec<IndexEntry>, GitError> {
     let Some(range) = index.entry_range(path) else {
-        return Vec::new();
+        let entry = folded.get(path)?.map(|TreeEntry { mode, oid }| IndexEntry {
+            mode,
+            oid,
+            stage: 0,
+        });
+        return Ok(entry.into_iter().collect());
     };
-    index
+    Ok(index
         .entries()
         .get(range)
         .unwrap_or_default()
         .iter()
         .map(index_entry)
-        .collect()
+        .collect())
 }
 
 /// What the oplog records of one entry of the index: its mode, object and stage.

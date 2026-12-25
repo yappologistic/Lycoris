@@ -5,9 +5,13 @@
 //! is on a branch whose file cannot be decoded (zero-length after a crash, or garbled): the
 //! library looks the current commit up before it compares anything. git treats such a branch
 //! as one with no commits yet and compares the index with nothing, so every file in the index
-//! is a staged addition and the working directory is read as ever. For that one case the
+//! is a staged addition and the working directory is read as ever. For that case the
 //! status is asked of git, which is slower (one process) but says exactly what the user's
 //! terminal says.
+//!
+//! So is the status of a sparse checkout. The library refuses a sparse index, which holds whole
+//! folders as one entry (`git sparse-checkout set --sparse-index`), and without one it passes
+//! over every file outside the chosen folders, also one that is on disk and changed.
 //!
 //! The records (`-z`: each ends in a NUL, paths are raw bytes):
 //!
@@ -39,6 +43,16 @@ impl Repository {
             .ensure_success()?;
         let mut entries = parse(&output.stdout)?;
         entries.sort_by(|a, b| a.path.cmp(&b.path));
+        // A file that only the index has lost is two records, `D.` and `?`: one entry here.
+        entries.dedup_by(|untracked, staged| {
+            let same = untracked.path == staged.path
+                && untracked.worktree == Some(Change::Untracked)
+                && staged.worktree.is_none();
+            if same {
+                staged.worktree = untracked.worktree;
+            }
+            same
+        });
         Ok(Status {
             entries,
             warnings: Vec::new(),

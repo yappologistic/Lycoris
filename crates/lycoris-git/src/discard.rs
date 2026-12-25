@@ -125,7 +125,14 @@ impl Repository {
                 let submodules = states.iter().any(holds_submodule);
                 if !placeholders.is_empty() {
                     self.with_pathspecs(
-                        ["rm", "--cached", "--force", "--quiet", "--ignore-unmatch"],
+                        [
+                            "rm",
+                            "--cached",
+                            "--sparse",
+                            "--force",
+                            "--quiet",
+                            "--ignore-unmatch",
+                        ],
                         &placeholders,
                     )
                     .run(&Interrupt::new())?
@@ -207,6 +214,7 @@ impl Repository {
                 [
                     "rm",
                     "--cached",
+                    "--sparse",
                     "--force",
                     "--quiet",
                     "-r",

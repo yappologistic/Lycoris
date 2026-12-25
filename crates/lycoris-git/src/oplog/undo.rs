@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use bstr::{BStr, BString, ByteSlice as _};
 
 use super::paths::Store;
-use super::{OpKind, OpRecord, PathState, Snapshot, StashEntry};
+use super::{OpKind, OpRecord, PathState, Snapshot, StashEntry, WorktreeState};
 use crate::branch::branch_ref;
 use crate::checkout::KEEP_IGNORED;
 use crate::{GitError, Head, Interrupt, Oid, Operation, Repository};
@@ -499,7 +499,11 @@ impl Repository {
         let mut changed = Vec::new();
         for (path, now) in recorded.iter().zip(&current) {
             let after = path.after.as_ref().ok_or(UndoBlocked::Unfinished)?;
-            if now != after {
+            // An entry recorded before files left out by a sparse checkout were told apart.
+            let left_out = now.worktree == WorktreeState::Unrecorded
+                && after.worktree == WorktreeState::MatchesIndex
+                && now.index == after.index;
+            if now != after && !left_out {
                 changed.push(path.path.clone());
             }
         }

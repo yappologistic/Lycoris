@@ -372,8 +372,9 @@ pub enum WorktreeState {
     },
     /// A directory: a submodule or a nested repository. Undo never touches its content.
     Directory,
-    /// Not looked at: the record is about the index alone ([`OpKind::Stage`]). Undo neither
-    /// compares the file with anything nor writes it.
+    /// Not looked at: the record is about the index alone ([`OpKind::Stage`]), or a sparse
+    /// checkout leaves the file out. Undo neither compares the file with anything nor writes
+    /// it.
     Unrecorded,
 }
 

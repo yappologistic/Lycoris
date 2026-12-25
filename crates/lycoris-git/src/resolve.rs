@@ -171,7 +171,8 @@ impl Repository {
     /// Resolves the conflicted `path` (relative to the working directory) as `resolution`
     /// says, giving the index git's own commands give (`checkout --ours|--theirs` then `add`,
     /// `rm`, `add`). A submodule takes the chosen side's commit. Paths are literal (no glob
-    /// patterns). A path without unmerged entries is refused ([`GitError::NotFound`]) rather
+    /// patterns), and may lie outside a sparse checkout (`--sparse`): a merge writes a conflicted
+    /// file to disk there too. A path without unmerged entries is refused ([`GitError::NotFound`]) rather
     /// than touched.
     ///
     /// Not destructive by itself: the operation's oplog entry was recorded when it started, and
@@ -187,15 +188,15 @@ impl Repository {
             Resolution::Ours => 2,
             Resolution::Theirs => 3,
             Resolution::MarkResolved => {
-                return self.run_literal(&["add", "--"], path);
+                return self.run_literal(&["add", "--sparse", "--"], path);
             }
             Resolution::Delete => {
-                return self.run_literal(&["rm", "--quiet", "--"], path);
+                return self.run_literal(&["rm", "--sparse", "--quiet", "--"], path);
             }
         };
         let Some(entry) = stages.iter().find(|entry| entry.stage == side) else {
             // That side deleted the path.
-            return self.run_literal(&["rm", "--quiet", "--"], path);
+            return self.run_literal(&["rm", "--sparse", "--quiet", "--"], path);
         };
         if entry.mode == GITLINK_MODE {
             // `checkout --ours` cannot write a submodule; set the commit in the index directly.
@@ -211,7 +212,7 @@ impl Repository {
         }
         let flag = if side == 2 { "--ours" } else { "--theirs" };
         self.run_literal(&["checkout", flag, "--"], path)?;
-        self.run_literal(&["add", "--"], path)
+        self.run_literal(&["add", "--sparse", "--"], path)
     }
 
     /// Whether the working-tree file at `path` still contains a conflict block: a start
@@ -303,7 +304,7 @@ impl Repository {
             }
         }
         replace_file(&full, resolved)?;
-        self.run_literal(&["add", "--"], path)?;
+        self.run_literal(&["add", "--sparse", "--"], path)?;
         Ok(SaveOutcome::Saved)
     }
 

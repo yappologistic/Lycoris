@@ -56,10 +56,10 @@ impl Repository {
                 let index = repo
                     .open_index()
                     .map_err(|error| GitError::gix("cannot read the index", error))?;
-                let Some(entry) = index.entry_by_path(path) else {
+                let Some(oid) = self.staged_object(&index, path)? else {
                     return Err(not_found(source, path));
                 };
-                read_blob(&repo, entry.id, source, path)
+                read_blob(&repo, oid.into(), source, path)
             }
             FileSource::Commit(oid) => {
                 let repo = self.gix();

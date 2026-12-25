@@ -178,6 +178,9 @@ mod repository_programs;
 // First-day edge cases: the empty repository, conflicts, identity, host names, no network.
 #[cfg(test)]
 mod day_one;
+// An index that holds whole folders as one entry.
+#[cfg(test)]
+mod sparse_index;
 // Splitting a commit in two, against git, for every kind of file.
 #[cfg(test)]
 mod split;
