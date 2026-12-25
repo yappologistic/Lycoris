@@ -17,6 +17,7 @@ use lycoris_git::{
     Operation, PathScope, Resolution, ResolutionWork,
 };
 use lycoris_state::{Job, NewNotice, RefreshScope, RepositoryModel};
+use lycoris_store::RepoId;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
     Button, ButtonSize, Counter, FileChange, IconButton, IconButtonSize, ListRow, Menu, MenuEntry,
@@ -65,6 +66,8 @@ pub enum ConflictPanelEvent {
 pub struct ConflictPanel {
     active: ActiveRepository,
     focus_handle: FocusHandle,
+    /// The repository `files` were read from.
+    repo: Option<RepoId>,
     files: Vec<ConflictedFile>,
     sides: Option<ConflictSides>,
     operation: Option<OperationKind>,
@@ -106,6 +109,7 @@ impl ConflictPanel {
         let mut panel = ConflictPanel {
             active,
             focus_handle: cx.focus_handle(),
+            repo: None,
             files: Vec::new(),
             sides: None,
             operation: None,
@@ -513,7 +517,12 @@ impl ConflictPanel {
             cx.notify();
             return;
         };
-        let previous: Vec<ConflictedFile> = std::mem::take(&mut self.files);
+        let repo = self.active.model(cx).map(|model| model.read(cx).id);
+        let mut previous: Vec<ConflictedFile> = std::mem::take(&mut self.files);
+        if std::mem::replace(&mut self.repo, repo) != repo {
+            // A file of the same name in another repository is another file.
+            previous.clear();
+        }
         let selected_path = previous.get(self.selected).map(|file| file.path.clone());
         self.files = snapshot
             .status

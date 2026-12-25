@@ -329,6 +329,36 @@ fn the_resolutions_menu_never_resolves_another_file(cx: &mut TestAppContext) {
     assert_eq!(app.repo().read("f01.txt"), before);
 }
 
+/// The other repository has a conflict in a file of the same name: the menu was not about it.
+#[gpui::test]
+fn the_resolutions_menu_closes_when_the_repository_changes(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&many_conflicts(1), cx);
+    let a = active_id(cx);
+    let other = TestRepo::script(&many_conflicts(1));
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let b = active_id(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+    let panel =
+        changes_screen(&app, cx).read_with(cx, |changes, _| changes.conflict_panel().clone());
+    cx.update(|window, cx| panel.focus_handle(cx).focus(window, cx));
+    cx.run_until_parked();
+    keys(cx, "shift-f10");
+    assert!(!panel_has_focus(&app, cx), "the menu has the focus");
+
+    activate(b, cx);
+    cx.run_until_parked();
+    let before = other.read("f00.txt");
+    keys(cx, "down enter");
+    assert_eq!(
+        xy(&other, "f00.txt"),
+        "UU",
+        "the menu was for the other one"
+    );
+    assert_eq!(other.read("f00.txt"), before);
+}
+
 /// Two files marked resolved one right after the other: the first still has markers, which is
 /// said although the second is on its way already.
 #[gpui::test]
