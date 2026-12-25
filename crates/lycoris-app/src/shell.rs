@@ -378,6 +378,7 @@ impl Shell {
     /// Builds the shell for `window`, records it as the main window in [`AppState`], and
     /// shows the screen the workspace routes to (first run until a repository is active).
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        window.on_window_should_close(cx, |_, cx| crate::background::may_close_window(cx));
         let state = AppState::global(cx);
         let workspace = state.workspace.clone();
         let sync = state.sync.clone();

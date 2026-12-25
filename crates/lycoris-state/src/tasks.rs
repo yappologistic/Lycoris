@@ -16,7 +16,7 @@
 //! A GPUI entity, updated on the UI thread. Progress arrives from the job's background thread
 //! through the queue, which applies it here.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use gpui::{App, Context, SharedString};
@@ -133,6 +133,8 @@ pub struct TaskCenter {
     cancels: HashMap<TaskId, Interrupt>,
     /// How to run each finished task again.
     retries: HashMap<TaskId, Retry>,
+    /// The unfinished tasks that quitting must not cut off ([`TaskCenter::hold_quit`]).
+    hold_quit: HashSet<TaskId>,
 }
 
 impl std::fmt::Debug for TaskCenter {
@@ -202,6 +204,23 @@ impl TaskCenter {
         // runs after this update ends.
         cx.defer(move |cx| retry(cx));
         true
+    }
+
+    /// Marks an unfinished task as one that quitting must not cut off: stopped half way it
+    /// would leave something half done. Every job of a repository's write queue is one, except
+    /// those that run beside it (a fetch); work outside the queues says so itself.
+    pub fn hold_quit(&mut self, id: TaskId) {
+        if self.get(id).is_some_and(|task| !task.state.is_finished()) {
+            self.hold_quit.insert(id);
+        }
+    }
+
+    /// The unfinished tasks marked with [`TaskCenter::hold_quit`], in queue order.
+    pub fn holding_quit(&self) -> impl Iterator<Item = &TaskEntry> {
+        self.tasks
+            .iter()
+            .take_while(|task| !task.state.is_finished())
+            .filter(|task| self.hold_quit.contains(&task.id))
     }
 
     /// Adds a running task for work outside any repository's write queue and returns its id.
@@ -327,6 +346,7 @@ impl TaskCenter {
     ) {
         debug_assert!(state.is_finished(), "a task finishes with a final state");
         self.cancels.remove(&id);
+        self.hold_quit.remove(&id);
         let Some(index) = self.tasks.iter().position(|task| task.id == id) else {
             return;
         };

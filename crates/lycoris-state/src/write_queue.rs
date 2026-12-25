@@ -305,7 +305,11 @@ impl RepositoryModel {
         let repo = self.id;
         let label = spec.label;
         let task = self.services.tasks.update(cx, |tasks, cx| {
-            tasks.queued(repo, label.clone(), spec.kind, cancel, now, cx)
+            let id = tasks.queued(repo, label.clone(), spec.kind, cancel, now, cx);
+            if !spec.beside {
+                tasks.hold_quit(id);
+            }
+            id
         });
         // A destructive job records and settles oplog entries, which only the main lane does.
         let lane = if spec.beside && spec.capture.is_none() {

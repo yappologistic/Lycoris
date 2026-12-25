@@ -712,7 +712,10 @@ impl ReleaseUploads {
             files => format!("Uploading {files} files to {tag}"),
         };
         self.tasks.update(cx, |tasks, cx| {
-            tasks.start_external(label.into(), JobKind::Network, Some(interrupt.clone()), cx)
+            let id =
+                tasks.start_external(label.into(), JobKind::Network, Some(interrupt.clone()), cx);
+            tasks.hold_quit(id);
+            id
         })
     }
 

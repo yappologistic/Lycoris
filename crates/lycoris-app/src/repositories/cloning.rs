@@ -207,7 +207,9 @@ impl Clones {
         let label = SharedString::from(format!("Cloning {}", request.name));
         let interrupt = self.interrupt.clone();
         self.task_id = Some(tasks.update(cx, |tasks, cx| {
-            tasks.start_external(label, JobKind::Network, Some(interrupt), cx)
+            let id = tasks.start_external(label, JobKind::Network, Some(interrupt), cx);
+            tasks.hold_quit(id);
+            id
         }));
         cx.notify();
 
