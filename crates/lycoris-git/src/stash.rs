@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bstr::{BStr, BString, ByteSlice as _};
 
-use crate::oplog::paths::{expand_paths, self_and_parents};
+use crate::oplog::paths::{changed_paths, self_and_parents};
 use crate::{Change, GitError, Interrupt, Oid, RefError, Repository};
 
 /// What a stash asked for before the first commit is refused with.
@@ -323,8 +323,17 @@ impl Repository {
         if !self.is_sparse_checkout() {
             return Ok(());
         }
+        let given: HashSet<&BStr> = paths
+            .iter()
+            .map(|path| path.strip_suffix(b"/").unwrap_or(path).as_bstr())
+            .collect();
         let status = self.status(&Interrupt::new())?;
-        match self.outside(expand_paths(paths, &status))?.first() {
+        // The old name of a renamed file only when it was asked for as well.
+        let changed = changed_paths(&status)
+            .into_iter()
+            .filter(|path| self_and_parents(path.as_bstr()).any(|path| given.contains(path)))
+            .collect();
+        match self.outside(changed)?.first() {
             Some(path) => Err(GitError::Refused {
                 reason: format!(
                     "Can't stash {path} by itself: it is outside the folders of this sparse \

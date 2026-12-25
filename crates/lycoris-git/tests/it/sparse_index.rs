@@ -7,7 +7,7 @@ use bstr::BString;
 use lycoris_git::{
     CaptureScope, Change, DiffRequest, DiffTarget, Discard, FileSource, GitError, Interrupt,
     OpKind, OpRecord, PatchTarget, PathScope, Repository, RepositoryOptions, ResetMode, Resolution,
-    Snapshot, StashOutcome, StashUse, StatusEntry, UndoBlocked, WorktreeState,
+    Snapshot, StashOutcome, StashUse, StatusEntry, ToolCommand, UndoBlocked, WorktreeState,
 };
 use lycoris_testkit::{TestRepo, porcelain_status};
 use proptest::prelude::*;
@@ -390,6 +390,57 @@ fn a_new_file_in_a_folder_that_took_a_files_place_survives_an_undo() {
     assert_eq!(repo.read("a"), b"a file\n");
 }
 
+/// Refused before anything is written, also when the new folder is empty.
+#[test]
+fn an_empty_folder_in_a_folder_that_took_a_files_place_is_named() {
+    let repo = TestRepo::script(
+        "
+        write a/deep/b.txt inside
+        commit first
+        git rm -q -r a
+        write a a file
+        commit second
+        ",
+    );
+    let engine = open(&repo);
+    let to = repo.rev_parse("HEAD^").parse().unwrap();
+    let scope = CaptureScope::new().with_paths(PathScope::ResetTo(to));
+    let record = captured(&engine, OpKind::Reset, &scope, || {
+        repo.git(&["reset", "-q", "--hard", "HEAD^"]);
+    });
+    let empty = repo.path().join("a/deep/empty");
+    std::fs::create_dir(&empty).unwrap();
+    assert_eq!(blocked(&engine, &record), ["a/deep/empty"]);
+    std::fs::remove_dir(empty).unwrap();
+    undo(&engine, &record);
+    assert_eq!(repo.read("a"), b"a file\n");
+}
+
+/// Reading a named pipe would wait for ever.
+#[test]
+fn a_named_pipe_in_place_of_a_file_is_not_read() {
+    for hide in [true, false] {
+        let repo = sparse_with("--no-sparse-index");
+        if hide {
+            repo.git(&["update-index", "--assume-unchanged", "in/a.txt"]);
+        }
+        let pipe = repo.path().join("in/a.txt");
+        std::fs::remove_file(&pipe).unwrap();
+        let made = ToolCommand::new("mkfifo").arg(&pipe).run(&Interrupt::new());
+        assert!(made.unwrap().success());
+        let to = repo.rev_parse("HEAD^").parse().unwrap();
+        let scope = CaptureScope::new().with_paths(PathScope::ResetTo(to));
+        let (send, receive) = std::sync::mpsc::channel();
+        let engine = open(&repo);
+        std::thread::spawn(move || {
+            let _ = send.send(engine.capture(OpKind::Reset, &scope));
+        });
+        let outcome = receive.recv_timeout(std::time::Duration::from_secs(20));
+        let outcome = outcome.expect("the capture ends");
+        assert!(matches!(outcome, Err(GitError::Refused { .. })), "{hide}");
+    }
+}
+
 /// The files left out are not taken for deleted when an undo stops half way.
 #[test]
 fn an_undo_that_fails_deletes_nothing_left_out() {
@@ -721,6 +772,17 @@ fn a_stash_git_cannot_finish_is_refused() {
         let stash = engine.stash_paths(None, &paths(&["in/a.txt"])).unwrap();
         assert!(stash.is_some(), "{index}");
         assert_eq!(git_status(&repo), " M out/one.txt\n", "{index}");
+        repo.git(&["reset", "-q", "--hard"]);
+        repo.git(&["stash", "clear"]);
+
+        // Of a file renamed into the chosen folders, the new name alone.
+        repo.git(&["sparse-checkout", "reapply"]);
+        std::fs::create_dir_all(repo.path().join("in")).unwrap();
+        repo.git(&["mv", "--sparse", "out/deep/two.txt", "in/two.txt"]);
+        assert_eq!(git_status(&repo), "R  out/deep/two.txt -> in/two.txt\n");
+        refused(engine.stash_paths(None, &paths(&["in/two.txt", "out/deep/two.txt"])));
+        let stash = engine.stash_paths(None, &paths(&["in/two.txt"])).unwrap();
+        assert!(stash.is_some(), "{index}");
         repo.git(&["reset", "-q", "--hard"]);
         repo.git(&["stash", "clear"]);
 

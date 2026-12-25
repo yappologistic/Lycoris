@@ -320,8 +320,35 @@ impl Repository {
         if let Some(parent) = parent {
             return Ok(Some(parent.to_owned()));
         }
-        if writes && kind(path) == Some(true) {
-            return self.first_file_not_in(path, recorded);
+        if !writes || kind(path) != Some(true) {
+            return Ok(None);
+        }
+        if let Some(file) = self.first_file_not_in(path, recorded)? {
+            return Ok(Some(file));
+        }
+        // Folders that the removal of the recorded files empties go with them; one that is
+        // empty now is the user's.
+        let mut folders = vec![path.to_owned()];
+        while let Some(folder) = folders.pop() {
+            let absolute = self.worktree_path(folder.as_bstr());
+            let failed = |source| GitError::ReadFile {
+                path: absolute.clone(),
+                source,
+            };
+            let mut empty = true;
+            for entry in std::fs::read_dir(&absolute).map_err(failed)? {
+                let entry = entry.map_err(failed)?;
+                empty = false;
+                if entry.file_type().map_err(failed)?.is_dir() {
+                    let mut child = folder.clone();
+                    child.push(b'/');
+                    child.extend_from_slice(entry.file_name().as_bytes());
+                    folders.push(child);
+                }
+            }
+            if empty && folder != path {
+                return Ok(Some(folder));
+            }
         }
         Ok(None)
     }
@@ -494,6 +521,13 @@ impl Repository {
         } else if metadata.is_symlink() {
             let target = std::fs::read_link(&absolute).map_err(read_error)?;
             (MODE_SYMLINK, target.into_os_string().into_encoded_bytes())
+        } else if !metadata.is_file() {
+            // Reading a named pipe waits until someone writes to it.
+            return Err(GitError::Refused {
+                reason: format!(
+                    "Can't keep {path} for undo: it is not an ordinary file. Move it away first."
+                ),
+            });
         } else {
             let executable = metadata.permissions().mode() & 0o100 != 0;
             let bytes = std::fs::read(&absolute).map_err(read_error)?;
