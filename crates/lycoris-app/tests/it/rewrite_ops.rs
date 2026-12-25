@@ -2,6 +2,8 @@
 //! default branch (`Ctrl+Shift+U`) in its merge and rebase forms, stashing only some files
 //! or only what is staged, and a stash compared with the working tree.
 
+use std::os::unix::fs::PermissionsExt as _;
+
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use lycoris_app::Screen;
 use lycoris_app::operations::{MergePicker, squash_message};
@@ -9,7 +11,7 @@ use lycoris_app::stashes::{CompareWithWorkingTree, StashesScreen};
 use lycoris_store::UpdateFromDefault;
 use lycoris_testkit::TestRepo;
 
-use crate::operations::{dialog, last_toast};
+use crate::operations::{all_notices, dialog, last_toast};
 use crate::support::{TestApp, app_state};
 
 fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
@@ -195,6 +197,51 @@ fn ctrl_shift_u_fetches_and_merges_the_default_branch(cx: &mut TestAppContext) {
     );
     press_keys(&app, "ctrl-shift-z", cx);
     assert_eq!(repo.rev_parse("HEAD"), merge);
+}
+
+/// The update is meant for the branch it was asked on: switching while the fetch runs (here
+/// from the fetch itself) leaves the branch switched to alone.
+#[gpui::test]
+fn a_branch_switched_to_while_the_default_branch_is_fetched_is_not_updated(
+    cx: &mut TestAppContext,
+) {
+    let (_origin, repo) = behind_default();
+    repo.git(&["branch", "elsewhere"]);
+    let before = repo.rev_parse("elsewhere");
+    let pack = repo.home().join("switching-upload-pack");
+    std::fs::write(
+        &pack,
+        format!(
+            "#!/bin/sh\nenv -u GIT_DIR git -C '{}' checkout -q elsewhere\nexec git-upload-pack \"$@\"\n",
+            repo.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&pack, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo.git(&[
+        "config",
+        "remote.origin.uploadpack",
+        &pack.to_string_lossy(),
+    ]);
+    let (app, cx) = TestApp::with(repo, cx);
+
+    keys(cx, "ctrl-shift-u");
+
+    assert_eq!(
+        app.repo().git(&["branch", "--show-current"]).trim(),
+        "elsewhere"
+    );
+    assert_eq!(app.repo().rev_parse("elsewhere"), before);
+    let said: Vec<String> = all_notices(cx)
+        .iter()
+        .flat_map(|notice| [Some(&notice.title), notice.detail.as_ref()])
+        .flatten()
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        said.iter().any(|text| text.contains("elsewhere is")),
+        "{said:?}"
+    );
 }
 
 /// A fork whose contributions go to the fork itself (`DataDb::contribution_target`)
