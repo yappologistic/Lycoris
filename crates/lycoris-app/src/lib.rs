@@ -286,6 +286,11 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| cx.new(|cx| Shell::new(window, cx)))
-        .context("failed to open the main window")
+    let window = cx
+        .open_window(options, |window, cx| cx.new(|cx| Shell::new(window, cx)))
+        .context("failed to open the main window")?;
+    // Settings shows every theme at once; the window needed only its own.
+    cx.background_spawn(async { lycoris_theme::ThemeId::resolve_all() })
+        .detach();
+    Ok(window)
 }
