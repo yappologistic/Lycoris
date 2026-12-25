@@ -7,19 +7,20 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Entity, Focusable as _, InteractiveElement as _, ParentElement as _,
-    Styled as _, TestAppContext, VisualTestContext,
+    AppContext as _, Entity, Focusable as _, InteractiveElement as _, Keystroke,
+    ParentElement as _, Styled as _, TestAppContext, VisualTestContext,
 };
 use lycoris_app::TogglePalette;
 use lycoris_app::conversation::Composer;
 use lycoris_git::RemoteRepo;
 use lycoris_github::Actor;
 use lycoris_state::Draft;
+use lycoris_store::{CachedPull, CachedRepo};
 
 use crate::drafts::{
     comment_key, kept, launch, launch_serving, open_composer, stop_typing, stored_drafts,
 };
-use crate::support::Dirs;
+use crate::support::{Dirs, app_state};
 
 /// A composer inside a `Workspace` key context, as every composer of the main window is;
 /// counts the Ctrl+K presses that reach the workspace (they open the palette there).
@@ -45,6 +46,14 @@ impl gpui::Render for Host {
     }
 }
 
+fn repository() -> RemoteRepo {
+    RemoteRepo {
+        host: "github.com".into(),
+        owner: "ada".into(),
+        name: "widgets".into(),
+    }
+}
+
 /// An app with the default keymap and a focused composer in a workspace.
 fn open(
     cx: &mut TestAppContext,
@@ -59,17 +68,7 @@ fn open(
     let palette = Rc::new(Cell::new(0));
     let counted = palette.clone();
     let (host, cx) = cx.add_window_view(|window, cx| Host {
-        composer: cx.new(|cx| {
-            Composer::new(
-                RemoteRepo {
-                    host: "github.com".into(),
-                    owner: "ada".into(),
-                    name: "widgets".into(),
-                },
-                window,
-                cx,
-            )
-        }),
+        composer: cx.new(|cx| Composer::new(repository(), window, cx)),
         focus: cx.focus_handle(),
         palette: counted,
     });
@@ -248,6 +247,95 @@ fn the_completion_list_keeps_enter_and_tab_inside_a_list_item(cx: &mut TestAppCo
     assert_state!(&composer, cx, "- @grace @grace ", 16..16);
     press(cx, "enter");
     assert_state!(&composer, cx, "- @grace @grace \n- ", 19..19);
+}
+
+/// Puts a new composer in place of the host's, with pull request 418 in the cache, and
+/// presses `keys` before that composer has read the cache; then lets the read end.
+fn type_before_the_cache_is_read(
+    host: &Entity<Host>,
+    keys: &[&'static str],
+    cx: &mut VisualTestContext,
+) -> Entity<Composer> {
+    let cache = app_state(cx, |state, _| state.cache.clone());
+    let now = chrono::Utc::now();
+    let repo = cache
+        .upsert_repo(&CachedRepo {
+            host: "github.com".into(),
+            owner: "ada".into(),
+            name: "widgets".into(),
+            node_id: None,
+            json: "{}".into(),
+            synced_at: now,
+        })
+        .unwrap();
+    cache
+        .upsert_pull(&CachedPull {
+            repo,
+            number: 418,
+            node_id: None,
+            state: "open".into(),
+            is_draft: false,
+            title: "Mend the widget".into(),
+            author: None,
+            head_ref: None,
+            head_oid: None,
+            updated_at: now,
+            review_decision: None,
+            checks_state: None,
+            list_json: "{}".into(),
+        })
+        .unwrap();
+    let composer = cx.update(|window, cx| {
+        let composer = cx.new(|cx| Composer::new(repository(), window, cx));
+        composer.update(cx, |composer, cx| {
+            let people = ["grace", "grant"].map(|login| Actor {
+                login: login.into(),
+                avatar_url: String::new(),
+                is_bot: false,
+            });
+            composer.set_participants(people.to_vec(), cx);
+        });
+        host.update(cx, |host, cx| {
+            host.composer = composer.clone();
+            cx.notify();
+        });
+        composer.focus_handle(cx).focus(window, cx);
+        composer
+    });
+    for key in keys {
+        // Not `simulate_keystrokes`, which would let the read end first.
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+        });
+    }
+    cx.run_until_parked();
+    composer
+}
+
+/// A `#` typed before the cached pull requests are read offers them once they are.
+#[gpui::test]
+fn references_read_after_the_hash_was_typed_are_offered(cx: &mut TestAppContext) {
+    let (host, _, _, cx) = open(cx);
+    let composer = type_before_the_cache_is_read(&host, &["#"], cx);
+    press(cx, "enter");
+    assert_state!(&composer, cx, "#418 ", 5..5);
+}
+
+/// They open no list that Esc closed or the caret left, and do not touch the one for `@`.
+#[gpui::test]
+fn references_read_late_leave_every_other_list_alone(cx: &mut TestAppContext) {
+    let (host, _, _, cx) = open(cx);
+    let composer = type_before_the_cache_is_read(&host, &["#", "escape"], cx);
+    press(cx, "enter");
+    assert_state!(&composer, cx, "#\n", 2..2);
+
+    let composer = type_before_the_cache_is_read(&host, &["#", "left"], cx);
+    press(cx, "enter");
+    assert_state!(&composer, cx, "\n#", 1..1);
+
+    let composer = type_before_the_cache_is_read(&host, &["@", "g", "r", "down"], cx);
+    press(cx, "enter");
+    assert_state!(&composer, cx, "@grant ", 7..7);
 }
 
 /// An aid is kept as the draft like typed text: in memory at once, on disk only after

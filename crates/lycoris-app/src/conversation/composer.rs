@@ -455,7 +455,7 @@ impl Composer {
             let references = read.await;
             this.update(cx, |this, cx| {
                 this.references = references;
-                cx.notify();
+                this.offer_references(cx);
             })
             .ok();
         })
@@ -527,6 +527,18 @@ impl Composer {
         self.query = query;
         self.highlighted = 0;
         cx.notify();
+    }
+
+    /// Fills the list of a `#` typed before the references were read. A list closed with Esc
+    /// has no query left, and one for `@` keeps its highlighted row.
+    fn offer_references(&mut self, cx: &mut Context<'_, Self>) {
+        let editor = self.editor.read(cx);
+        let at_caret = query_at(editor.text(), editor.selection().end);
+        if at_caret.is_some_and(|query| {
+            query.trigger == Trigger::Reference && self.query.as_ref() == Some(&query)
+        }) {
+            self.update_completion(cx);
+        }
     }
 
     fn close_completion(&mut self, cx: &mut Context<'_, Self>) {
@@ -854,6 +866,14 @@ impl Render for Composer {
             .when(self.cancellable, |composer| {
                 composer.on_action(cx.listener(Self::on_cancel))
             })
+            // Esc before the list has anything to show closes it too, and goes on to the text.
+            .capture_action(
+                cx.listener(|this, _: &lycoris_ui::text_actions::Cancel, _, _| {
+                    if !this.completing() {
+                        this.query = None;
+                    }
+                }),
+            )
             .on_action(cx.listener(Self::next_completion))
             .on_action(cx.listener(Self::previous_completion))
             .on_action(cx.listener(Self::accept_completion))
