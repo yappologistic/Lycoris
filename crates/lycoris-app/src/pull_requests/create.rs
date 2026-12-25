@@ -889,7 +889,7 @@ impl CreatePullRequestDialog {
             let (why, url) = match &error {
                 FormError::AlreadyExists { url } => (ALREADY_EXISTS.to_owned(), url.clone()),
                 FormError::Refused(messages) => (messages.join(" "), None),
-                FormError::Other(message) => (message.to_string(), None),
+                FormError::Other(message) => (message.clone(), None),
             };
             let head = &self.head.local;
             let title = format!("Couldn't create the pull request from {head}: {why}");
