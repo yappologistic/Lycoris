@@ -75,6 +75,9 @@ pub struct Metadata {
     /// Whether the base's maintainers may push to the head branch, for the author of an open
     /// pull request from a fork (the switch is theirs); `None` hides it.
     pub maintainer_edits: Option<bool>,
+    /// The signed-in person, when they may assign people: with nobody assigned, "Assign
+    /// yourself" is offered.
+    pub self_assignable: Option<Actor>,
     /// The author's login, never offered as a reviewer.
     pub author: Option<String>,
     /// Logins of the reviewers whose review GitHub would let the viewer request again
@@ -462,7 +465,16 @@ impl MetaSidebar {
     fn assignees(&self, cx: &mut Context<'_, Self>) -> MetaSection {
         let section = MetaSection::new("meta-assignees", "Assignees");
         let section = if self.metadata.assignees.is_empty() {
-            section.child(none_yet("No one assigned", cx))
+            section.child(none_yet("No one assigned", cx)).children(
+                self.metadata.self_assignable.clone().map(|viewer| {
+                    Button::new("meta-assign-self", "Assign yourself")
+                        .size(ButtonSize::Sm)
+                        .full_width()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(MetaSidebarEvent::AddAssignees(vec![viewer.clone()]));
+                        }))
+                }),
+            )
         } else {
             let rows: Vec<_> = self
                 .metadata

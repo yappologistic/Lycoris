@@ -269,6 +269,7 @@ The current branch's pull request and its checks sit in the title bar.
 - Create an issue (`Ctrl+I`), with templates.
   A title and text you leave unsent are there when you open it again; the answers in an issue form are not kept, so `Esc` leaves a form with answers open.
 - Comment, close with a reason, reopen and lock.
+- Subscribe to an issue's notifications or unsubscribe, and assign yourself while nobody is assigned, from its sidebar; a pull request has both too.
 - Rename an issue in place: click its title or press `F2`.
 - Create a branch for an issue, linked on GitHub when you may.
 - Pin an issue above the list, or unpin it, from its `⋯` menu or the palette when you may write to the repository; GitHub keeps at most three pinned.

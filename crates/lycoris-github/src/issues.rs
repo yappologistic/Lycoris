@@ -82,6 +82,7 @@ use crate::error::ApiError;
 use crate::graphql::{GraphQlOperation, OperationKind};
 use crate::labels::{Label, Milestone};
 use crate::older_servers::{DocumentKind, Documents};
+use crate::pulls::Subscription;
 use crate::repos::RepoRef;
 use crate::timeline::{
     Actor, CloseReason, LockReason, Reaction, Reference, TimelineItem, WireItem, WirePageInfo,

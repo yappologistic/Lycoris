@@ -615,6 +615,9 @@ fn a_refused_lock_rolls_back_and_says_why(cx: &mut TestAppContext) {
     );
 }
 
+// ---------------------------------------------------------------------------------------
+// Pinning
+
 /// Issue #12, pinned or not as `isPinned` says.
 fn detail_12_pinned(pinned: bool) -> String {
     edited(&detail_12(None, false), |data| {
@@ -669,6 +672,89 @@ fn an_issue_is_pinned_from_its_menu_and_unpinned_from_the_palette(cx: &mut TestA
     press("enter", cx);
     assert_eq!(operations(&transport, "UnpinIssue").len(), 1);
     assert_eq!(operations(&transport, "IssueList").len(), 3);
+    assert!(!drawn("issue-detail-error", cx));
+}
+
+// ---------------------------------------------------------------------------------------
+// The sidebar: notifications, assigning oneself
+
+/// Issue #12 that nobody is assigned to, its notifications as `state` says.
+fn detail_12_unassigned(state: &str, assigned: bool) -> String {
+    edited(&detail_12(None, false), |data| {
+        let issue = &mut data["repository"]["issue"];
+        issue["viewerCanSubscribe"] = json!(true);
+        issue["viewerSubscription"] = json!(state);
+        if !assigned {
+            issue["assignees"] = json!({ "nodes": [] });
+        }
+    })
+}
+
+#[gpui::test]
+fn the_sidebar_subscribes_to_an_issue_and_unsubscribes(cx: &mut TestAppContext) {
+    let answer: Value = serde_json::from_str(&detail_12(None, false)).unwrap();
+    let id = answer["response"]["body"]["data"]["repository"]["issue"]["id"].clone();
+    let write = |state: &str| {
+        graphql(
+            "UpdateSubscription",
+            json!({ "id": id, "state": state }),
+            json!({ "updateSubscription": { "subscribable": { "viewerSubscription": state } } }),
+        )
+    };
+    let (_app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", true),
+            write("UNSUBSCRIBED"),
+            detail_probe(12),
+            detail_12_unassigned("UNSUBSCRIBED", true),
+            write("SUBSCRIBED"),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("meta-subscribe", cx);
+    click("meta-subscribe", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    let states: Vec<Value> = operations(&transport, "UpdateSubscription")
+        .into_iter()
+        .map(|request| request["variables"]["state"].clone())
+        .collect();
+    assert_eq!(states, ["UNSUBSCRIBED", "SUBSCRIBED"]);
+}
+
+#[gpui::test]
+fn assign_yourself_is_offered_while_nobody_is_assigned(cx: &mut TestAppContext) {
+    let (_app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", false),
+            exchange(
+                json!({
+                    "method": "POST",
+                    "url": "https://api.github.com/repos/ada/widgets/issues/12/assignees",
+                    "body": { "assignees": ["ada"] }
+                }),
+                201,
+                json!({ "number": 12, "assignees": [{ "login": "ada" }] }),
+            ),
+            detail_probe(12),
+            detail_12_unassigned("SUBSCRIBED", true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("meta-assign-self", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    assert!(!drawn("meta-assign-self", cx), "somebody is assigned now");
     assert!(!drawn("issue-detail-error", cx));
 }
 

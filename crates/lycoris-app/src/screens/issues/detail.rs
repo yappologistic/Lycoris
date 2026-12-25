@@ -566,6 +566,8 @@ impl IssueDetailView {
             composer.set_locked(lock, window, cx);
             composer.set_participants(participants(detail), cx);
         });
+        let viewer = crate::screens::pull_requests::detail::viewer_account(&self.repo, cx);
+        let myself = viewer.map(|(_, viewer)| viewer);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_metadata(
                 Metadata {
@@ -573,7 +575,9 @@ impl IssueDetailView {
                     labels: detail.labels.clone(),
                     milestone: detail.milestone.clone(),
                     linked: detail.linked_pulls.clone(),
+                    subscription: detail.subscription,
                     can_edit: detail.viewer.can_label || detail.viewer.can_assign,
+                    self_assignable: myself.filter(|_| detail.viewer.can_assign),
                     author: detail
                         .summary
                         .author
@@ -1097,7 +1101,22 @@ impl IssueDetailView {
                 },
                 cx,
             ),
-            // The issue's sidebar has no subscription, reviewers or draft state.
+            MetaSidebarEvent::Subscribe(state) => {
+                let Some(id) = self.detail(cx).map(|detail| detail.id.clone()) else {
+                    return;
+                };
+                let label = match state {
+                    lycoris_github::Subscription::Subscribed => format!("Subscribe to #{number}"),
+                    _ => format!("Unsubscribe from #{number}"),
+                };
+                self.send(
+                    label,
+                    WriteRequest::set_subscription(&id, state),
+                    move |detail| detail.subscription = Some(state),
+                    cx,
+                )
+            }
+            // The issue's sidebar has no reviewers or draft state.
             _ => None,
         };
         if let Some(task) = task {
