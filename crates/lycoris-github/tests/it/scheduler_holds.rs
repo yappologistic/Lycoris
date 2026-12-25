@@ -483,6 +483,33 @@ fn a_refused_download_waits_for_the_reset_on_a_clock_ahead_of_github() {
     );
 }
 
+/// A proxy may repeat a `retry-after` whose date has passed, or say "0", with every refusal.
+/// Taken at its word nothing would be held, and a screen would ask again every second.
+#[test]
+fn a_retry_after_of_no_time_holds_the_host_like_one_not_given() {
+    for past in ["Fri, 04 Dec 2026 05:30:00 GMT", "0"] {
+        let (client, scheduler, scripted, clock) = scripted();
+        let headers = [
+            ("date", "Fri, 04 Dec 2026 06:30:00 GMT".to_owned()),
+            ("retry-after", past.to_owned()),
+        ];
+        let minute_later = start() + TimeDelta::minutes(1);
+        let refused = refused_with(&client, &scripted, &headers);
+        assert!(
+            matches!(refused, ApiError::RateLimited { reset_at } if reset_at == minute_later),
+            "{past}: {refused:?}"
+        );
+        assert_eq!(scheduler.held_until(HOST), Some(minute_later), "{past}");
+        clock.advance(Duration::from_mins(1));
+        refused_with(&client, &scripted, &headers);
+        assert_eq!(
+            scheduler.held_until(HOST),
+            Some(minute_later + TimeDelta::minutes(2)),
+            "{past}: longer while refusals continue"
+        );
+    }
+}
+
 /// A GraphQL answer refused by a rate limit comes with status 200 (docs.github.com, "Rate
 /// limits and query limits for the GraphQL API": a secondary limit answers 200 or 403 with an
 /// error message that names it, and maybe `retry-after`).
