@@ -1,9 +1,11 @@
 //! `Repository`: an open repository, its layout, and how reads reach gix and git.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bstr::{BStr, ByteSlice as _};
 
+use crate::history::CommitCache;
 use crate::process::GixConfigFiles;
 use crate::{GitCommand, GitEnv, GitError, Interrupt, OpenError};
 
@@ -23,6 +25,8 @@ pub struct Repository {
     layout: RepoLayout,
     env: GitEnv,
     hidden_refs: HiddenRefs,
+    /// The commits the history walks read, shared with the handles made from this one.
+    commits: Arc<CommitCache>,
 }
 
 /// Where a repository's files live. Paths are absolute.
@@ -166,6 +170,7 @@ impl Repository {
             layout,
             env: options.env,
             hidden_refs: options.hidden_refs,
+            commits: Arc::default(),
         };
         repository.check_ownership()?;
         tracing::debug!(work_dir = %repository.layout.work_dir.display(), "opened repository");
@@ -195,6 +200,7 @@ impl Repository {
             layout: self.layout.clone(),
             env: self.env.clone(),
             hidden_refs: self.hidden_refs.clone(),
+            commits: Arc::clone(&self.commits),
         })
     }
 
@@ -210,6 +216,7 @@ impl Repository {
             layout: self.layout.clone(),
             env: self.env.clone(),
             hidden_refs,
+            commits: Arc::clone(&self.commits),
         }
     }
 
@@ -307,6 +314,11 @@ impl Repository {
             Some(1) => Ok(false),
             _ => Err(output.into_failure()),
         }
+    }
+
+    /// The commits kept for the history walks of a repository without a commit-graph.
+    pub(crate) fn commits(&self) -> &CommitCache {
+        &self.commits
     }
 
     /// A gix handle for the current thread.

@@ -657,6 +657,148 @@ fn a_large_history_without_a_commit_graph_asks_for_one() {
     assert!(!first_page(&small).needs_commit_graph(), "a small history");
 }
 
+/// Without a commit-graph the first walk reads the whole history, and nothing reads it twice:
+/// with the old commits' objects gone, later walks of the same repository (another scope, a
+/// new commit, a reopened handle) still list all of it.
+#[test]
+fn without_a_commit_graph_only_new_commits_are_read_again() {
+    let repo = fixture(400);
+    std::fs::remove_file(repo.path().join(".git/objects/info/commit-graph")).unwrap();
+    repo.git(&["repack", "-q", "-a", "-d"]);
+    let opened = open(&repo);
+    let count = |repository: &lycoris_git::Repository, scope: &LogScope, refs| {
+        let mut walk = repository.log_walk_with(scope, refs).unwrap();
+        assert!(!walk.uses_commit_graph());
+        walk.skip_to(usize::MAX, &Interrupt::new()).unwrap();
+        walk.position()
+    };
+    let before = opened.log_refs().unwrap();
+    let all = count(&opened, &LogScope::All, before.clone());
+    assert_eq!(all, git_log(&repo, &["--all"]).len());
+    let head = git_log(&repo, &["HEAD"]).len();
+
+    repo.write("new.txt", "new\n");
+    repo.git(&["add", "new.txt"]);
+    repo.git(&["commit", "-q", "-m", "new"]);
+    let after = opened.log_refs().unwrap();
+    // A handle opened from here on finds only the new commit's loose objects.
+    let reopened = opened.reopen().unwrap();
+    std::fs::rename(
+        repo.path().join(".git/objects/pack"),
+        repo.path().join(".git/objects/pack-away"),
+    )
+    .unwrap();
+
+    let fresh = open(&repo).log_walk_with(&LogScope::Head, before.clone());
+    assert!(fresh.is_err(), "the old commits can no longer be read");
+    assert_eq!(count(&reopened, &LogScope::Head, before), head);
+    assert_eq!(count(&reopened, &LogScope::All, after.clone()), all + 1);
+    assert_eq!(count(&reopened, &LogScope::Head, after), head + 1);
+}
+
+/// One open repository without a commit-graph while its history grows at random (commits on
+/// branches made anywhere, merges of up to four, branches moved back, dates that tie and run
+/// backwards): after every step each scope lists what git lists.
+#[test]
+fn a_history_that_grows_under_an_open_repository_is_listed_like_git() {
+    let repo = fixture(30);
+    std::fs::remove_file(repo.path().join(".git/objects/info/commit-graph")).unwrap();
+    let opened = open(&repo);
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = move |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % below as u64).unwrap()
+    };
+    let mut commits: Vec<String> = repo
+        .git(&["rev-list", "--all"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let mut merges = 0;
+    for step in 0..60 {
+        let mut parents: Vec<&String> = Vec::new();
+        for _ in 0..[1, 1, 2, 2, 3, 4][random(6)] {
+            let parent = &commits[commits.len() - 1 - random(commits.len().min(12))];
+            if !parents.contains(&parent) {
+                parents.push(parent);
+            }
+        }
+        merges += usize::from(parents.len() > 1);
+        let time = [1_700_000_000_u64, 1_700_000_060, 1_600_000_000, 0][random(4)];
+        let branch = format!("refs/heads/grown-{}", random(5));
+        let tree = repo.rev_parse("HEAD^{tree}");
+        let mut object = format!("tree {tree}\n");
+        for parent in &parents {
+            writeln!(object, "parent {parent}").unwrap();
+        }
+        writeln!(object, "author Ann <ann@example.com> {time} +0000").unwrap();
+        writeln!(object, "committer Ann <ann@example.com> {time} +0000").unwrap();
+        writeln!(object, "\ngrown {step}").unwrap();
+        let id = repo.git_with_stdin(
+            &["hash-object", "-t", "commit", "-w", "--stdin"],
+            object.as_bytes(),
+        );
+        let id = id.trim().to_owned();
+        repo.git(&["update-ref", &branch, &id]);
+        commits.push(id);
+
+        for (scope, revs) in [
+            (LogScope::All, vec!["--all"]),
+            (LogScope::LocalBranches, vec!["HEAD", "--branches"]),
+            (LogScope::Head, vec!["HEAD"]),
+        ] {
+            let mut walk = opened.log_walk(&scope).unwrap();
+            let page = walk.next_page(10_000, &Interrupt::new()).unwrap();
+            let ours: Vec<(String, String)> = page
+                .commits
+                .iter()
+                .map(|commit| {
+                    let parents: Vec<String> =
+                        commit.parents.iter().map(ToString::to_string).collect();
+                    (commit.oid.to_string(), parents.join(" "))
+                })
+                .collect();
+            let git: Vec<(String, String)> = git_log(&repo, &revs)
+                .into_iter()
+                .map(|(oid, parents, _)| (oid, parents))
+                .collect();
+            assert_eq!(ours, git, "step {step}, {scope:?}");
+        }
+    }
+    assert!(merges > 10, "{merges} merges");
+}
+
+/// Fetching more history into a shallow clone moves the boundary: commits read as roots
+/// before have parents now, also for a repository that was open all along.
+#[test]
+fn a_shallow_clone_deepened_while_open_is_listed_like_git() {
+    let origin = fixture(60);
+    let clone = TestRepo::new();
+    let url = format!("file://{}", origin.path().display());
+    clone.git(&["remote", "add", "origin", &url]);
+    clone.git(&["fetch", "-q", "--depth=5", "origin", "main"]);
+    clone.git(&["reset", "-q", "--hard", "FETCH_HEAD"]);
+    let opened = open(&clone);
+    let mut lengths = Vec::new();
+    for deepen in ["", "--deepen=8", "--deepen=3", "--unshallow"] {
+        if !deepen.is_empty() {
+            clone.git(&["fetch", "-q", deepen, "origin", "main"]);
+        }
+        let mut walk = opened.log_walk(&LogScope::Head).unwrap();
+        let page = walk.next_page(10_000, &Interrupt::new()).unwrap();
+        let ours: Vec<String> = page.commits.iter().map(|c| c.oid.to_string()).collect();
+        let git: Vec<String> = git_log(&clone, &["HEAD"])
+            .into_iter()
+            .map(|(oid, _, _)| oid)
+            .collect();
+        assert_eq!(ours, git, "after fetch {deepen}");
+        lengths.push(ours.len());
+    }
+    assert!(lengths.is_sorted_by(|a, b| a < b), "{lengths:?}");
+}
+
 /// A commit-graph file that was cut short or garbled (a full disk, a crash) is ignored, as
 /// git ignores it: History still lists everything.
 #[test]

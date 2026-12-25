@@ -32,8 +32,8 @@
 //!   match the commits, and the matches reach the sink in walk order, batch after batch,
 //!   while the walk goes on. On a history of 80,000 commits this is faster than `git log
 //!   --grep`, and the first matches arrive after the first few hundred commits. Without a
-//!   commit-graph, the walk reads every commit once, matching as it reads, and the matches
-//!   follow when the whole history has been read.
+//!   commit-graph the walk needs the whole history first; it is read once per repository and
+//!   kept, so a search after the first page of History streams as well.
 //! - **`path:`** without `content:` is answered in process when the commit-graph has
 //!   changed-path Bloom filters and the path is a plain relative path: a walk over the graph
 //!   (and the commits above it) that simplifies history for the path as `git log --
@@ -916,18 +916,7 @@ impl Repository {
             }
             return self.search_through_git(query, scope, refs, dates, &mut sink, interrupt);
         }
-        // Without a commit-graph, avoid double-inflating every commit (once in gix's Topo
-        // walk and a second time in reader threads) by inflating and matching in one pass.
-        let has_graph = self
-            .gix()
-            .commit_graph_if_enabled()
-            .ok()
-            .flatten()
-            .is_some();
-        if !has_graph {
-            return self.search_graphless(query, scope, refs, dates, &mut sink, interrupt);
-        }
-        let (ids, reader) = self.log_walk_with(scope, refs)?.split();
+        let (ids, reader) = self.log_walk_interruptible(scope, refs, interrupt)?.split();
         search_walk(ids, &reader, query, dates, &mut sink, interrupt)
     }
 
@@ -1423,234 +1412,6 @@ impl Repository {
         }
         Ok(Some((out, hybrid)))
     }
-
-    /// Single-inflation graphless search: inflates each reachable commit once (in parallel
-    /// across BFS frontiers when wide enough), matches immediately on the inflated bytes,
-    /// and emits matches in exact `git log --topo-order` order.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "dense node indices 0..nodes.len() come from index_of and stay in bounds"
-    )]
-    fn search_graphless(
-        &self,
-        query: &CommitQuery,
-        scope: &LogScope,
-        refs: LogRefs,
-        dates: SearchDates,
-        sink: &mut dyn FnMut(SearchBatch<'_>) -> ControlFlow<()>,
-        interrupt: &Interrupt,
-    ) -> Result<SearchEnd, GitError> {
-        struct Node {
-            commit_time: i64,
-            parents: Vec<u32>,
-            matched: Option<CommitSummary>,
-        }
-        type EvaluatedCommit = (u32, i64, Vec<gix::ObjectId>, Option<CommitSummary>);
-
-        if interrupt.is_interrupted() {
-            return Err(GitError::Cancelled {
-                what: "history search".to_owned(),
-            });
-        }
-        let tips: Vec<gix::ObjectId> = refs.tips(scope).into_iter().map(Into::into).collect();
-        if tips.is_empty() {
-            return Ok(SearchEnd::Done { scanned: 0 });
-        }
-        let repo = self.gix();
-        let shallow: Option<Vec<gix::ObjectId>> = repo
-            .shallow_commits()
-            .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?
-            .map(|commits| {
-                let mut commits: Vec<gix::ObjectId> = commits.iter().copied().collect();
-                commits.sort_unstable();
-                commits
-            });
-        let reader = CommitReader::new(self, refs);
-        let needs = query.needs();
-        let prefilter = query.ascii_prefilter();
-        let readers = std::thread::available_parallelism()
-            .map_or(1, |cores| cores.get().saturating_sub(1))
-            .clamp(1, MAX_READERS);
-
-        let mut index_of: HashMap<gix::ObjectId, u32> = HashMap::new();
-        let mut tip_indices: Vec<u32> = Vec::with_capacity(tips.len());
-        let mut frontier: Vec<(u32, gix::ObjectId)> = Vec::new();
-        let mut nodes: Vec<Node> = Vec::new();
-
-        for tip in tips {
-            if let Some(&idx) = index_of.get(&tip) {
-                if !tip_indices.contains(&idx) {
-                    tip_indices.push(idx);
-                }
-            } else {
-                let idx = u32::try_from(nodes.len()).unwrap_or(u32::MAX);
-                index_of.insert(tip, idx);
-                nodes.push(Node {
-                    commit_time: 0,
-                    parents: Vec::new(),
-                    matched: None,
-                });
-                tip_indices.push(idx);
-                frontier.push((idx, tip));
-            }
-        }
-
-        let eval_batch = |reader: &CommitReader,
-                          batch: &[(u32, gix::ObjectId)]|
-         -> Result<Vec<EvaluatedCommit>, GitError> {
-            let mut buffer = Vec::new();
-            let mut scratch = Scratch::default();
-            let mut out = Vec::with_capacity(batch.len());
-            for &(idx, id) in batch {
-                if interrupt.is_interrupted() {
-                    return Err(GitError::Cancelled {
-                        what: "history search".to_owned(),
-                    });
-                }
-                let raw = reader.read_raw(&id, &mut buffer)?;
-                let at_boundary = shallow
-                    .as_ref()
-                    .is_some_and(|s| s.binary_search(&id).is_ok());
-                let (commit_time, parents) = parse_raw_header(raw, at_boundary);
-                let matched = if query.can_match_metadata(&id, Some(commit_time), dates)
-                    && passes_raw_ascii_prefilter(raw, &prefilter)
-                {
-                    let commit = reader.decode(&id, raw)?;
-                    if query.matches(&id, &commit, reader, dates, needs, &mut scratch) {
-                        Some(reader.summary(
-                            Oid::from(id),
-                            parents.iter().copied().map(Oid::from).collect(),
-                            &commit,
-                        )?)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                out.push((idx, commit_time, parents, matched));
-            }
-            Ok(out)
-        };
-
-        while !frontier.is_empty() {
-            if interrupt.is_interrupted() {
-                return Err(GitError::Cancelled {
-                    what: "history search".to_owned(),
-                });
-            }
-            let current = std::mem::take(&mut frontier);
-            let evaluated = if current.len() >= 16 && readers > 1 {
-                let chunk_len = current.len().div_ceil(readers);
-                let parts: Vec<_> = std::thread::scope(|scope| {
-                    let handles: Vec<_> = current
-                        .chunks(chunk_len)
-                        .map(|chunk| {
-                            let r = reader.another();
-                            scope.spawn(move || eval_batch(&r, chunk))
-                        })
-                        .collect();
-                    handles
-                        .into_iter()
-                        .map(|h| {
-                            h.join().unwrap_or_else(|_| {
-                                Err(GitError::Parse {
-                                    command: "history search".to_owned(),
-                                    detail: "a reader thread stopped".to_owned(),
-                                })
-                            })
-                        })
-                        .collect()
-                });
-                let mut combined = Vec::with_capacity(current.len());
-                for part in parts {
-                    combined.extend(part?);
-                }
-                combined
-            } else {
-                eval_batch(&reader, &current)?
-            };
-
-            for (idx, commit_time, raw_parents, matched) in evaluated {
-                let mut parent_indices = Vec::with_capacity(raw_parents.len());
-                for pid in raw_parents {
-                    let p_idx = if let Some(&existing) = index_of.get(&pid) {
-                        existing
-                    } else {
-                        let new_idx = u32::try_from(nodes.len()).unwrap_or(u32::MAX);
-                        index_of.insert(pid, new_idx);
-                        nodes.push(Node {
-                            commit_time: 0,
-                            parents: Vec::new(),
-                            matched: None,
-                        });
-                        frontier.push((new_idx, pid));
-                        new_idx
-                    };
-                    parent_indices.push(p_idx);
-                }
-                nodes[idx as usize] = Node {
-                    commit_time,
-                    parents: parent_indices,
-                    matched,
-                };
-            }
-        }
-
-        // Exact Kahn's LIFO `--topo-order` (matching git and GraphTopo).
-        let total = nodes.len();
-        let mut indegree = vec![0_u32; total];
-        for node in &nodes {
-            for &p in &node.parents {
-                indegree[p as usize] += 1;
-            }
-        }
-        tip_indices.sort_by_key(|&idx| Reverse(nodes[idx as usize].commit_time));
-        let mut ready: Vec<u32> = tip_indices
-            .into_iter()
-            .rev()
-            .filter(|&idx| indegree[idx as usize] == 0)
-            .collect();
-        let mut matches = Vec::new();
-        let mut scanned = 0_usize;
-        let mut batches_sent = 0_usize;
-        while let Some(idx) = ready.pop() {
-            if interrupt.is_interrupted() {
-                return Err(GitError::Cancelled {
-                    what: "history search".to_owned(),
-                });
-            }
-            scanned += 1;
-            if let Some(summary) = nodes[idx as usize].matched.take() {
-                matches.push(summary);
-            }
-            for &p in &nodes[idx as usize].parents {
-                indegree[p as usize] -= 1;
-                if indegree[p as usize] == 0 {
-                    ready.push(p);
-                }
-            }
-            let threshold = if batches_sent < 4 { FIRST_BATCH } else { BATCH };
-            if scanned.is_multiple_of(threshold) || scanned == total {
-                batches_sent += 1;
-                let batch = SearchBatch {
-                    matches: &matches,
-                    scanned,
-                    total: Some(total),
-                };
-                if sink(batch).is_break() {
-                    return Ok(SearchEnd::Stopped);
-                }
-                matches.clear();
-            }
-        }
-        if interrupt.is_interrupted() {
-            return Err(GitError::Cancelled {
-                what: "history search".to_owned(),
-            });
-        }
-        Ok(SearchEnd::Done { scanned })
-    }
 }
 
 /// Fast raw-byte scan of a commit's message slice (`after "\n\n"`) for safe ASCII prefilter
@@ -1702,41 +1463,6 @@ fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
         pos = candidate + 1;
     }
     false
-}
-
-/// Parses `(committer_time, parents)` directly from raw commit bytes without decoding author
-/// or message headers. Respects `at_shallow_boundary` by dropping parents.
-fn parse_raw_header(raw: &[u8], at_shallow_boundary: bool) -> (i64, Vec<gix::ObjectId>) {
-    let mut parents = Vec::new();
-    let mut time = 0_i64;
-    let mut pos = 0;
-    while pos < raw.len() {
-        let rest = raw.get(pos..).unwrap_or_default();
-        let nl = rest.find_byte(b'\n').map_or(raw.len(), |off| pos + off);
-        let line = raw.get(pos..nl).unwrap_or_default();
-        if line.is_empty() {
-            break;
-        }
-        if !at_shallow_boundary
-            && let Some(hex) = line.strip_prefix(b"parent ")
-            && let Ok(parent) = gix::ObjectId::from_hex(hex)
-        {
-            parents.push(parent);
-        } else if line.starts_with(b"committer ")
-            && let Some(gt) = line.rfind_byte(b'>')
-            && let Some(after_gt) = line.get(gt + 1..)
-        {
-            let trimmed = after_gt.trim_ascii_start();
-            if let Some(sp) = trimmed.find_byte(b' ')
-                && let Some(ts) = trimmed.get(..sp).and_then(|b| b.to_str().ok())
-                && let Ok(parsed) = ts.parse::<i64>()
-            {
-                time = parsed;
-            }
-        }
-        pos = nl + 1;
-    }
-    (time, parents)
 }
 
 /// A commit id as `git log --format=%H` prints it.
@@ -1841,7 +1567,10 @@ fn search_walk(
             });
         }
         drop(done);
-        let mut order = InOrder::default();
+        let mut order = InOrder {
+            total: ids.total(),
+            ..InOrder::default()
+        };
         let end = feed_and_collect(
             &mut ids, query, dates, &work, &results, &mut order, sink, interrupt,
         );
@@ -1853,7 +1582,7 @@ fn search_walk(
     })
 }
 
-/// Walks, filters by the commit id (`sha:`) before any object is read, hands out
+/// Walks, filters by the commit id (`sha:`) and a known date before any object is read, hands out
 /// non-empty candidate units, and passes results on in order.
 fn feed_and_collect(
     ids: &mut IdWalk,
@@ -1886,7 +1615,7 @@ fn feed_and_collect(
                     break;
                 };
                 unit_scanned += 1;
-                if query.can_match_metadata(&commit.id, None, dates) {
+                if query.can_match_metadata(&commit.id, commit.commit_time, dates) {
                     commits.push(commit);
                 }
             }
@@ -1963,7 +1692,7 @@ struct InOrder {
     passed: usize,
     /// How many commits those units held.
     scanned: usize,
-    /// The walk's length, once it has ended.
+    /// The walk's length, once it has ended or when it is known before.
     total: Option<usize>,
 }
 

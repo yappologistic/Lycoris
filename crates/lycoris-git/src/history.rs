@@ -2,15 +2,16 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bstr::{BString, ByteSlice as _};
 
 use crate::ref_scan::{RefTargets, present};
 use crate::{Branch, BranchKind, GitError, Head, Interrupt, Oid, Repository, Tag};
 
+mod commits;
 mod topo;
 
+pub(crate) use commits::{CommitCache, Commits};
 use topo::GraphTopo;
 
 /// Which commits a history page walks from.
@@ -79,6 +80,8 @@ enum Order {
 pub(crate) struct Walked {
     pub(crate) id: gix::ObjectId,
     pub(crate) parents: Vec<Oid>,
+    /// The committer time in the object, when the walk knows it ([`GraphTopo::next`]).
+    pub(crate) commit_time: Option<i64>,
 }
 
 /// How many commits a walk without a commit-graph may read before
@@ -109,15 +112,18 @@ impl LogWalk {
     }
 
     /// Whether writing a commit-graph would make this history noticeably faster: the walk
-    /// reads objects, has read more than [`LARGE_HISTORY_COMMITS`] commits so far (without a
-    /// graph that is the whole history, before the first page), and the repository is not a
-    /// shallow clone (git ignores the graph there). A walk that reads objects only because a
-    /// few tips are newer than the graph reads the rest from the graph and stays below the
-    /// threshold.
+    /// needed more than [`LARGE_HISTORY_COMMITS`] commits from objects (without a graph that is
+    /// the whole history, before the first page; read once and kept, so only the first walk
+    /// after opening the repository is slow), and the repository is not a shallow clone (git
+    /// ignores the graph there). A walk that reads objects only because a few tips are newer
+    /// than the graph reads the rest from the graph and stays below the threshold.
     pub fn needs_commit_graph(&self) -> bool {
-        !self.uses_commit_graph()
-            && self.objects.shallow.is_none()
-            && self.objects.commits_read() > LARGE_HISTORY_COMMITS
+        match &self.order {
+            Order::Graph(_) => false,
+            Order::Objects(walk) => {
+                self.objects.shallow.is_none() && walk.commits_above() > LARGE_HISTORY_COMMITS
+            }
+        }
     }
 
     /// Moves forward to `offset` without reading the commits in between (a walk never moves
@@ -219,9 +225,7 @@ impl Order {
     /// The next commit in the walk's order.
     fn next(&mut self) -> Result<Option<Walked>, GitError> {
         match self {
-            Order::Graph(walk) | Order::Objects(walk) => {
-                Ok(walk.next()?.map(|(id, parents)| Walked { id, parents }))
-            }
+            Order::Graph(walk) | Order::Objects(walk) => walk.next(),
         }
     }
 }
@@ -234,6 +238,14 @@ pub(crate) struct IdWalk {
 }
 
 impl IdWalk {
+    /// How many commits the whole walk lists, when that is known before its end (without a
+    /// commit-graph, where the history is in memory).
+    pub(crate) fn total(&self) -> Option<usize> {
+        match &self.order {
+            Order::Graph(walk) | Order::Objects(walk) => walk.total(),
+        }
+    }
+
     /// The next commit of the walk.
     pub(crate) fn next(&mut self) -> Result<Option<Walked>, GitError> {
         if let Some(commit) = self.peeked.take() {
@@ -382,8 +394,6 @@ struct WalkObjects {
     odb: gix::OdbHandle,
     /// The shallow boundary, sorted; `None` outside shallow clones.
     shallow: Option<Vec<gix::ObjectId>>,
-    /// How many objects the walk has read through this handle, shared by its clones.
-    reads: Arc<AtomicUsize>,
 }
 
 impl WalkObjects {
@@ -399,13 +409,7 @@ impl WalkObjects {
         Ok(WalkObjects {
             odb: repo.objects.clone(),
             shallow,
-            reads: Arc::default(),
         })
-    }
-
-    /// How many objects the walk has read (commits: the walk reads nothing else).
-    fn commits_read(&self) -> usize {
-        self.reads.load(Ordering::Relaxed)
     }
 }
 
@@ -415,7 +419,6 @@ impl gix::objs::Find for WalkObjects {
         id: &gix::hash::oid,
         buffer: &'a mut Vec<u8>,
     ) -> gix::Result<Option<gix::objs::Data<'a>>> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
         let at_boundary = self
             .shallow
             .as_ref()
@@ -553,9 +556,21 @@ impl Repository {
     /// When the repository's commit-graph holds every tip, the walk runs git's own
     /// topological algorithm over the graph and reads objects only for the rows it returns;
     /// otherwise the whole history is read before the first page, from the graph where it can
-    /// ([`LogWalk::needs_commit_graph`]). Both give `git log --topo-order`'s order, ties
+    /// ([`LogWalk::needs_commit_graph`]); without a graph the commits stay in memory, so the
+    /// next walk of this repository reads only those that are new. Both give `git log --topo-order`'s order, ties
     /// included.
     pub fn log_walk_with(&self, scope: &LogScope, refs: LogRefs) -> Result<LogWalk, GitError> {
+        self.log_walk_interruptible(scope, refs, &Interrupt::new())
+    }
+
+    /// [`Repository::log_walk_with`], stopped by `interrupt` with [`GitError::Cancelled`]
+    /// while it reads the history a repository without a commit-graph needs first.
+    pub(crate) fn log_walk_interruptible(
+        &self,
+        scope: &LogScope,
+        refs: LogRefs,
+        interrupt: &Interrupt,
+    ) -> Result<LogWalk, GitError> {
         let repo = self.gix();
         let tips: Vec<gix::ObjectId> = refs.tips(scope).into_iter().map(Into::into).collect();
         let objects = WalkObjects::new(&repo)?;
@@ -565,16 +580,21 @@ impl Repository {
             tracing::debug!(%error, "cannot read the commit-graph; walking without it");
             None
         });
-        let order = match commit_graph {
-            Some(graph) if GraphTopo::covers(&graph, &tips) => {
-                Order::Graph(Box::new(GraphTopo::new(Some(graph), &objects, &tips)?))
-            }
+        let covered = commit_graph
+            .as_ref()
+            .is_some_and(|graph| GraphTopo::covers(graph, &tips));
+        let walk = Box::new(GraphTopo::new(
             // git ignores the commit-graph in a shallow clone.
-            commit_graph => Order::Objects(Box::new(GraphTopo::new(
-                commit_graph.filter(|_| objects.shallow.is_none()),
-                &objects,
-                &tips,
-            )?)),
+            commit_graph.filter(|_| covered || objects.shallow.is_none()),
+            self.commits(),
+            &objects,
+            &tips,
+            interrupt,
+        )?);
+        let order = if covered {
+            Order::Graph(walk)
+        } else {
+            Order::Objects(walk)
         };
         Ok(LogWalk {
             order,
