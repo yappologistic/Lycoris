@@ -209,6 +209,8 @@ impl Repository {
         let asked = CONTAINED_LIMIT + 1 + self.hidden_refs().prefixes().len() + 8;
         let output = self
             .git()
+            // Where git would use a commit-graph, `HybridGraph` found it unusable.
+            .config("core.commitGraph", "false")
             .args(["for-each-ref", "--format=%(refname)%00%(symref)"])
             .arg(format!("--count={asked}"))
             .arg("--contains")

@@ -115,16 +115,46 @@ fn git_merge_bases(repo: &TestRepo, a: &str, b: &str) -> Vec<String> {
     }
 }
 
-/// Every in-process answer for the pair `(a, b)` against git's: `merge_bases` (set and order),
-/// `merge_base`, and both sides plus the merge base of `compare_ids`.
+/// Whether the installed git orders merge bases of one date as `merge_bases` does. git 2.56
+/// changed how its walk finds them (by generation, then date, whatever the commit-graph holds,
+/// each commit queued once); the versions before it give the same bases in another order,
+/// which is all that git promises.
+fn git_orders_ties_alike() -> bool {
+    static ALIKE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let version = TestRepo::new().git(&["version"]);
+        let mut numbers = version
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .split('.')
+            .map(|number| number.trim().parse::<u32>().unwrap());
+        (numbers.next().unwrap(), numbers.next().unwrap()) >= (2, 56)
+    });
+    *ALIKE
+}
+
+/// Whether `base` is git's `merge-base`, given all of git's bases.
+fn is_git_base(base: Option<&String>, git_bases: &[String]) -> bool {
+    if git_orders_ties_alike() {
+        base == git_bases.first()
+    } else {
+        base.map_or(git_bases.is_empty(), |base| git_bases.contains(base))
+    }
+}
+
+/// Every in-process answer for the pair `(a, b)` against git's: `merge_bases` (the set, and the
+/// order where git's versions agree on it), `merge_base`, and both sides plus the merge base of
+/// `compare_ids`.
 fn check_pair(repo: &TestRepo, opened: &Repository, a: &str, b: &str) -> Result<(), String> {
     let (a_oid, b_oid): (Oid, Oid) = (a.parse().unwrap(), b.parse().unwrap());
-    let git_bases = git_merge_bases(repo, a, b);
-    let bases = texts(
+    let mut git_bases = git_merge_bases(repo, a, b);
+    let mut bases = texts(
         &opened
             .merge_bases(a_oid, b_oid)
             .map_err(|e| e.to_string())?,
     );
+    if !git_orders_ties_alike() {
+        bases.sort();
+        git_bases.sort();
+    }
     if bases != git_bases {
         return Err(format!(
             "merge-base --all {a} {b}: got {bases:?}, git {git_bases:?}"
@@ -134,7 +164,7 @@ fn check_pair(repo: &TestRepo, opened: &Repository, a: &str, b: &str) -> Result<
         .merge_base(a_oid, b_oid)
         .map_err(|e| e.to_string())?
         .map(|o| o.to_string());
-    if base.as_ref() != git_bases.first() {
+    if !is_git_base(base.as_ref(), &git_bases) {
         return Err(format!(
             "merge-base {a} {b}: got {base:?}, git {git_bases:?}"
         ));
@@ -161,7 +191,7 @@ fn check_pair(repo: &TestRepo, opened: &Repository, a: &str, b: &str) -> Result<
         }
     }
     let compared_base = compared.merge_base.map(|o| o.to_string());
-    if compared_base.as_ref() != git_bases.first() {
+    if !is_git_base(compared_base.as_ref(), &git_bases) {
         return Err(format!(
             "compare merge base {a} {b}: got {compared_base:?}, git {git_bases:?}"
         ));
@@ -361,8 +391,8 @@ fn raw_commit(repo: &TestRepo, tree: &str, parents: &[&str], time: i64, msg: &st
     .to_owned()
 }
 
-#[test]
-fn pre_1970_and_zero_dates_match_git_with_and_without_the_graph() {
+/// Seven commits, three of them roots, with a branch each and dates on both sides of 1970.
+fn pre_1970() -> (TestRepo, Vec<String>) {
     let repo = TestRepo::new();
     let tree = repo.git_with_stdin(&["mktree"], b"").trim().to_owned();
     let r0 = raw_commit(&repo, &tree, &[], -864_000, "r0");
@@ -377,6 +407,12 @@ fn pre_1970_and_zero_dates_match_git_with_and_without_the_graph() {
         repo.git(&["update-ref", &format!("refs/heads/n{i}"), oid]);
     }
     let oids: Vec<String> = all.iter().map(|s| (*s).clone()).collect();
+    (repo, oids)
+}
+
+#[test]
+fn pre_1970_and_zero_dates_match_git_with_and_without_the_graph() {
+    let (repo, oids) = pre_1970();
     for mode in [
         GraphMode::Missing,
         GraphMode::V2(7),
@@ -394,6 +430,111 @@ fn pre_1970_and_zero_dates_match_git_with_and_without_the_graph() {
                 }
             }
         }
+    }
+}
+
+/// Before 2.54, git cut a corrected commit date off at 32 bits when a parent dated before 1970
+/// raised it, so in such a commit-graph a child can order below its parents. Rewrites the
+/// graph of [`pre_1970_and_zero_dates_match_git_with_and_without_the_graph`]'s commits to the
+/// values git 2.43 stores: every offset 0, but for the root dated 0 and `child`.
+fn as_older_git_wrote_it(graph: &mut [u8], root: &str, child: &str) {
+    let number = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .fold(0_u64, |n, &byte| n << 8 | u64::from(byte))
+    };
+    let chunk = |graph: &[u8], id: &[u8]| {
+        let entry = graph[8..]
+            .chunks(12)
+            .find(|entry| entry.starts_with(id))
+            .unwrap();
+        usize::try_from(number(&entry[4..12])).unwrap()
+    };
+    let (ids, offsets, large) = (
+        chunk(graph, b"OIDL"),
+        chunk(graph, b"GDA2"),
+        chunk(graph, b"GDO2"),
+    );
+    for position in 0..7 {
+        let mut id = String::new();
+        for byte in &graph[ids + 20 * position..][..20] {
+            write!(id, "{byte:02x}").unwrap();
+        }
+        let offset = if id == root {
+            1_u32
+        } else if id == child {
+            1 << 31
+        } else {
+            0
+        };
+        graph[offsets + 4 * position..][..4].copy_from_slice(&offset.to_be_bytes());
+    }
+    graph[large..][..8].copy_from_slice(&4_294_166_297_u64.to_be_bytes());
+}
+
+/// The walks trusted that a child orders above its parents and stopped before they saw the
+/// commit that does not: no merge base for a commit and its own ancestor, every commit of the
+/// other side listed, and a branch missing from those that contain a commit. git from 2.56
+/// answers such a graph wrongly too, so it is asked without it.
+#[test]
+fn a_graph_older_git_wrote_for_dates_before_1970_is_not_trusted() {
+    let (repo, oids) = pre_1970();
+    write_graph(&repo, &oids, GraphMode::V2(7));
+    let path = repo.path().join(".git/objects/info/commit-graph");
+    let mut graph = std::fs::read(&path).unwrap();
+    as_older_git_wrote_it(&mut graph, &oids[1], &oids[6]);
+    rewrite(&path, &graph);
+    let opened = open(&repo);
+    let objects = |args: &[&str]| {
+        let mut all = vec!["-c", "core.commitGraph=false"];
+        all.extend(args);
+        let mut found = lines(&String::from_utf8_lossy(&repo.git_output(&all).stdout));
+        found.sort();
+        found
+    };
+    let sorted = |oids: &[Oid]| {
+        let mut texts = texts(oids);
+        texts.sort();
+        texts
+    };
+    for a in &oids {
+        let a_oid: Oid = a.parse().unwrap();
+        for b in &oids {
+            let b_oid: Oid = b.parse().unwrap();
+            let bases = objects(&["merge-base", "--all", a, b]);
+            assert_eq!(
+                sorted(&opened.merge_bases(a_oid, b_oid).unwrap()),
+                bases,
+                "{a} {b}"
+            );
+            let compared = opened.compare_ids(a_oid, b_oid, &Interrupt::new()).unwrap();
+            let base = compared.merge_base.map(|base| base.to_string());
+            assert!(
+                base.map_or(bases.is_empty(), |base| bases.contains(&base)),
+                "{a} {b}"
+            );
+            for (side, range) in [
+                (&compared.ahead, format!("{b}..{a}")),
+                (&compared.behind, format!("{a}..{b}")),
+            ] {
+                assert_eq!(
+                    sorted(&side.oids),
+                    objects(&["rev-list", &range]),
+                    "{range}"
+                );
+            }
+        }
+        let mut branches: Vec<String> = opened
+            .contains(a_oid, &Interrupt::new())
+            .unwrap()
+            .branches
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        branches.sort();
+        let format = "--format=%(refname:lstrip=2)";
+        let expected = objects(&["for-each-ref", format, "--contains", a, "refs/heads/"]);
+        assert_eq!(branches, expected, "contains {a}");
     }
 }
 

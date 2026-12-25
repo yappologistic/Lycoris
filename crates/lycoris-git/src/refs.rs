@@ -180,6 +180,8 @@ impl Repository {
         }
         let output = self
             .git()
+            // Where git would use a commit-graph, `HybridGraph` found it unusable.
+            .config("core.commitGraph", "false")
             .args(["for-each-ref", "--count=1", "--format=%(refname)"])
             .args(
                 commits
