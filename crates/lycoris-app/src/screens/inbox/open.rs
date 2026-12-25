@@ -3,12 +3,16 @@
 //! GitHub.
 //!
 //! A workflow-run notification names the workflow, the outcome and the branch but not the
-//! run, so its run is looked up: the newest run of that workflow on that branch. When none
+//! run, so its run is looked up: of that workflow's runs on that branch, the one that ended as
+//! the notification says by the time it was sent ([`notified_run`]). When none
 //! matches (or the lookup fails) the repository's Actions page opens on GitHub instead.
 
+use chrono::{DateTime, TimeDelta, Utc};
 use gpui::{Action as _, App, Window};
 use lycoris_git::RemoteRepo;
-use lycoris_github::{Host, RunFilter, SubjectTarget};
+use lycoris_github::{
+    Host, RunFilter, RunOutcome, RunState, SubjectTarget, WorkflowRun, WorkflowRunSubject,
+};
 use lycoris_state::InboxThread;
 
 use crate::AppState;
@@ -24,12 +28,12 @@ pub(crate) enum OpenPlan {
     PullRequest(OpenPullRequest),
     /// Show the issue in the Issues screen.
     Issue(OpenIssue),
-    /// Find the newest run of `workflow` on `branch`, then show it in the Actions screen;
+    /// Find the run `subject` is about, notified at `at`, then show it in the Actions screen;
     /// `fallback` opens if there is none.
     Run {
         repo: RemoteRepo,
-        workflow: String,
-        branch: String,
+        subject: WorkflowRunSubject,
+        at: DateTime<Utc>,
         fallback: String,
     },
     /// Open this page on GitHub.
@@ -62,8 +66,8 @@ pub(crate) fn plan(thread: &InboxThread) -> Option<OpenPlan> {
         SubjectTarget::Issue { number } => OpenPlan::Issue(OpenIssue { repo, number }),
         SubjectTarget::WorkflowRun(run) => OpenPlan::Run {
             repo,
-            workflow: run.workflow,
-            branch: run.branch,
+            subject: run,
+            at: thread.thread.updated_at,
             fallback: web_url(thread)?,
         },
         _ => OpenPlan::Browser(web_url(thread)?),
@@ -78,31 +82,65 @@ pub(crate) fn open(plan: OpenPlan, window: &mut Window, cx: &mut App) {
         OpenPlan::Browser(url) => crate::github_status::open_web(&url, cx),
         OpenPlan::Run {
             repo,
-            workflow,
-            branch,
+            subject,
+            at,
             fallback,
-        } => find_run(repo, workflow, branch, fallback, cx),
+        } => find_run(repo, subject, at, fallback, cx),
     }
 }
 
-/// Looks up the newest run of `workflow` on `branch` and shows it, or opens `fallback`.
-fn find_run(repo: RemoteRepo, workflow: String, branch: String, fallback: String, cx: &mut App) {
+/// How long after a run ended its notification may be dated and still be about it, and the
+/// other way round: the two times come from different services of GitHub.
+const NOTIFIED_WITHIN: TimeDelta = TimeDelta::minutes(5);
+
+/// The run of `runs` (newest first, all of one branch) that a notification sent at `at` about
+/// `subject` means: the newest that ended as it says and had ended by then. A later push may have
+/// started other runs since, so without such a run the newest with that outcome, then the newest
+/// of the workflow, is the best guess.
+fn notified_run<'a>(
+    runs: &'a [WorkflowRun],
+    subject: &WorkflowRunSubject,
+    at: DateTime<Utc>,
+) -> Option<&'a WorkflowRun> {
+    let ended_so = |run: &&WorkflowRun| match subject.outcome {
+        RunOutcome::Succeeded => run.state == RunState::Success,
+        RunOutcome::Failed => run.state == RunState::Failure,
+        RunOutcome::Cancelled => run.state == RunState::Cancelled,
+        RunOutcome::Other => run.state.is_terminal(),
+    };
+    let of_workflow = || {
+        runs.iter()
+            .filter(|run| run.workflow_name == subject.workflow)
+    };
+    of_workflow()
+        .filter(ended_so)
+        .find(|run| run.updated_at <= at + NOTIFIED_WITHIN)
+        .or_else(|| of_workflow().find(ended_so))
+        .or_else(|| of_workflow().next())
+}
+
+/// Looks up the run `subject` is about and shows it, or opens `fallback`.
+fn find_run(
+    repo: RemoteRepo,
+    subject: WorkflowRunSubject,
+    at: DateTime<Utc>,
+    fallback: String,
+    cx: &mut App,
+) {
     let Some(client) = AppState::global(cx).session.read(cx).client_for_repo(&repo) else {
         crate::github_status::open_web(&fallback, cx);
         return;
     };
     let repo_ref = lycoris_github::RepoRef::new(repo.owner.clone(), repo.name.clone());
     let filter = RunFilter {
-        branch: Some(branch),
+        branch: Some(subject.branch.clone()),
         ..RunFilter::default()
     };
     cx.spawn(async move |cx| {
         let found = match client.workflow_runs(&repo_ref, &filter, 1, None).await {
-            Ok(lycoris_github::Fetched::Fresh { value, .. }) => value
-                .runs
-                .into_iter()
-                .find(|run| run.workflow_name == workflow)
-                .map(|run| run.id),
+            Ok(lycoris_github::Fetched::Fresh { value, .. }) => {
+                notified_run(&value.runs, &subject, at).map(|run| run.id)
+            }
             Ok(lycoris_github::Fetched::NotModified) => None,
             Err(error) => {
                 tracing::warn!(%error, "could not look up the notification's workflow run");
@@ -189,11 +227,63 @@ mod tests {
             plan(&run),
             Some(OpenPlan::Run {
                 repo: repo(),
-                workflow: "Docs site".to_owned(),
-                branch: "main".to_owned(),
+                subject: WorkflowRunSubject {
+                    workflow: "Docs site".to_owned(),
+                    outcome: RunOutcome::Failed,
+                    branch: "main".to_owned(),
+                },
+                at: "2026-12-04T15:20:00Z".parse().unwrap(),
                 fallback: "https://github.com/octo-org/scheduler/actions".to_owned(),
             })
         );
+    }
+
+    /// The notification of a failed run opens that run, not the green one a later push made.
+    #[test]
+    fn a_run_notification_finds_the_run_that_ended_as_it_says() {
+        let run = |id: u64, workflow: &str, state, ended: &str| WorkflowRun {
+            id,
+            workflow_id: 1,
+            workflow_name: workflow.to_owned(),
+            workflow_path: String::new(),
+            title: "Fix it".to_owned(),
+            run_number: id,
+            attempt: 1,
+            event: "push".to_owned(),
+            state,
+            branch: Some("main".to_owned()),
+            head_sha: String::new(),
+            actor: None,
+            created_at: "2026-12-04T10:00:00Z".parse().unwrap(),
+            started_at: None,
+            updated_at: format!("2026-12-04T{ended}:00Z").parse().unwrap(),
+            html_url: String::new(),
+            pull_requests: Vec::new(),
+            head_repository: None,
+        };
+        let runs = [
+            run(9, "CI", RunState::InProgress, "18:00"),
+            run(8, "CI", RunState::Failure, "17:00"),
+            run(7, "CI", RunState::Success, "16:00"),
+            run(6, "Docs", RunState::Failure, "15:20"),
+            run(5, "CI", RunState::Failure, "15:19"),
+            run(4, "CI", RunState::Failure, "14:00"),
+        ];
+        let found = |outcome, at: &str| {
+            let subject = WorkflowRunSubject {
+                workflow: "CI".to_owned(),
+                outcome,
+                branch: "main".to_owned(),
+            };
+            let at = format!("2026-12-04T{at}:00Z").parse().unwrap();
+            notified_run(&runs, &subject, at).map(|run| run.id)
+        };
+        assert_eq!(found(RunOutcome::Failed, "15:20"), Some(5));
+        assert_eq!(found(RunOutcome::Succeeded, "16:01"), Some(7));
+        // Run again since: the time says nothing, the outcome still does.
+        assert_eq!(found(RunOutcome::Failed, "12:00"), Some(8));
+        // No such run on the first page: the newest of the workflow, as good as any.
+        assert_eq!(found(RunOutcome::Cancelled, "15:20"), Some(9));
     }
 
     #[test]
