@@ -2122,3 +2122,60 @@ fn the_page_does_not_stay_while_many_commits_are_passed_over(cx: &mut TestAppCon
     while step(cx) {}
     assert!(gave_way, "two waits long, the first commit was still shown");
 }
+
+/// A file's menu asked for on one commit never opens over the next: it can restore the file,
+/// which writes to the working tree.
+#[gpui::test]
+fn a_file_menu_asked_for_never_opens_over_the_next_commit(cx: &mut TestAppContext) {
+    let (app, cx) =
+        TestApp::with_repo("write a.txt one\ncommit c0\nwrite a.txt two\ncommit c1", cx);
+    let history = open(&app, cx);
+    let (head, next) = (oid(&app, "HEAD"), oid(&app, "HEAD~1"));
+    // Asked for later and later while the next commit is read.
+    for steps in 0.. {
+        select(&app, &history, "HEAD", cx);
+        next_frame(cx);
+        let file = drawn(cx, "commit-file-selected").center();
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(next, window, cx));
+        });
+        for _ in 0..steps {
+            cx.executor().tick();
+        }
+        if history.read_with(cx, HistoryScreen::detail_commit) != Some(head) {
+            assert!(steps > 0);
+            return;
+        }
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Right,
+                    position: file,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Right,
+                    position: file,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            history.read_with(cx, HistoryScreen::detail_commit),
+            Some(next)
+        );
+        press("down", cx);
+        assert_eq!(
+            history.read_with(cx, HistoryScreen::detail_file_menu_highlight),
+            None,
+            "asked for after {steps} steps, it opened over the next commit"
+        );
+    }
+}

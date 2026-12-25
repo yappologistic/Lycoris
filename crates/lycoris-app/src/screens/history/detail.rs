@@ -618,6 +618,8 @@ impl DetailPane {
         self.lines_after_diff = None;
         self.files_scroll = UniformListScrollHandle::new();
         self.signature_task = None;
+        // A menu still on its way was asked for on the page that goes.
+        self.file_menu_task = None;
         self.page.reset(oid);
     }
 
