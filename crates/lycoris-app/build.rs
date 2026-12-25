@@ -4,7 +4,8 @@
 //! Not every linker knows the option (gold refuses it), and glibc loads the result only from
 //! 2.36 on. So a small program is linked the same way first and started: if either fails, the
 //! binary is linked as usual. The binary then needs glibc 2.36, or a newer one if its own
-//! symbols do.
+//! symbols do. The trial is about this machine: a build here for an older system's libraries is
+//! not noticed.
 
 use std::{ffi::OsString, path::Path, process::Stdio};
 
@@ -46,7 +47,9 @@ fn a_program_linked_this_way_starts() -> bool {
     }
     compile.arg(format!("-Clink-arg={LINK_ARG}"));
     compile.arg("-o").arg(&probe).arg(&source);
-    succeeds(&mut compile) && succeeds(&mut std::process::Command::new(&probe))
+    // Both run in OUT_DIR: with coverage flags the program leaves a profile where it runs.
+    succeeds(compile.current_dir(&out))
+        && succeeds(std::process::Command::new(&probe).current_dir(&out))
 }
 
 /// Runs the command without showing its output, which is no error of this build.
