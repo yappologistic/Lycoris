@@ -243,7 +243,10 @@ impl Signing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProblemAction {
     /// A hook rejected the commit: commit again without hooks.
-    CommitWithoutHooks,
+    CommitWithoutHooks {
+        /// Push after committing (Ctrl+Shift+Enter started it).
+        push: bool,
+    },
     /// The filter hides staged files: commit them too.
     CommitAll {
         /// Push after committing (Ctrl+Shift+Enter started it).
@@ -1941,7 +1944,7 @@ impl Composer {
                     None => "A hook rejected the commit".to_owned(),
                 };
                 Some(Problem {
-                    action: Some(ProblemAction::CommitWithoutHooks),
+                    action: Some(ProblemAction::CommitWithoutHooks { push }),
                     ..Problem::failed(title, output)
                 })
             }
@@ -2197,8 +2200,11 @@ impl Composer {
         };
         let action = problem.action.map(|action| {
             let (id, label) = match action {
-                ProblemAction::CommitWithoutHooks => {
+                ProblemAction::CommitWithoutHooks { push: false } => {
                     ("commit-without-hooks", "Commit without hooks")
+                }
+                ProblemAction::CommitWithoutHooks { push: true } => {
+                    ("commit-without-hooks", "Commit without hooks, then push")
                 }
                 ProblemAction::CommitAll { .. } => ("commit-all", "Commit all"),
             };
@@ -2207,9 +2213,9 @@ impl Composer {
                 .size(ButtonSize::Sm)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
-                        ProblemAction::CommitWithoutHooks => {
+                        ProblemAction::CommitWithoutHooks { push } => {
                             this.options.no_verify = true;
-                            this.commit(false, window, cx);
+                            this.commit(push, window, cx);
                         }
                         ProblemAction::CommitAll { push } => this.commit(push, window, cx),
                     }),

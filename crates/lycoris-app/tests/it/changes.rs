@@ -785,6 +785,36 @@ fn commit_and_push_pushes_after_committing(cx: &mut TestAppContext) {
     assert_eq!(origin.rev_parse(branch.trim()), head);
 }
 
+/// "Commit and push" stopped by a hook still means to push: committing without hooks pushes.
+#[gpui::test]
+fn commit_and_push_past_a_failing_hook_pushes_too(cx: &mut TestAppContext) {
+    let origin = TestRepo::new_bare();
+    let seed = TestRepo::clone_of(&origin);
+    seed.run("write a.txt one\ncommit initial\ngit push -q origin HEAD");
+    let repo = TestRepo::clone_of(&origin);
+    repo.run(
+        "write .git/hooks/pre-commit #!/bin/sh\\nexit 1\\n
+         chmod +x .git/hooks/pre-commit
+         write a.txt two",
+    );
+    let (app, cx) = TestApp::with(repo, cx);
+    cx.run_until_parked();
+    let before = app.repo().rev_parse("HEAD");
+    keys(cx, "space");
+    write_message(cx, "Past the hook", "");
+    keys(cx, "ctrl-shift-enter");
+    assert_eq!(app.repo().rev_parse("HEAD"), before, "the hook refused it");
+    let button = cx
+        .debug_bounds("commit-without-hooks")
+        .expect("the way past the hook is offered");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    let head = app.repo().rev_parse("HEAD");
+    assert_ne!(head, before);
+    let branch = app.repo().git(&["branch", "--show-current"]);
+    assert_eq!(origin.rev_parse(branch.trim()), head);
+}
+
 #[gpui::test]
 fn a_clean_repository_shows_the_empty_state_and_keeps_keys_working(cx: &mut TestAppContext) {
     let (app, cx) = open("write a.txt one\ncommit initial", cx);
