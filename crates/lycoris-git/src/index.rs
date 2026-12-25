@@ -60,11 +60,20 @@ impl Repository {
                 all.push(from.clone());
             }
         }
+        // Before the first commit git refuses to drop a file edited after it was staged, unless
+        // forced to; `--cached` leaves the file itself alone.
         let command = if self.head()?.oid().is_some() {
             self.with_pathspecs(["restore", "--staged"], &all)
         } else {
             self.with_pathspecs(
-                ["rm", "--cached", "--quiet", "-r", "--ignore-unmatch"],
+                [
+                    "rm",
+                    "--cached",
+                    "--force",
+                    "--quiet",
+                    "-r",
+                    "--ignore-unmatch",
+                ],
                 &all,
             )
         };

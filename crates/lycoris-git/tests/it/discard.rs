@@ -245,3 +245,21 @@ fn discarding_the_unstaged_changes_of_an_intent_to_add_file_removes_it() {
     engine.run_undo(&plan).unwrap();
     assert_eq!(repo.read("new.txt"), b"work in progress\n");
 }
+
+/// A new file that was staged and then edited again holds something else in the index than on
+/// disk, which `git rm --cached` refuses to drop unless told to.
+#[test]
+fn a_new_file_edited_after_staging_is_discarded_and_can_be_undone() {
+    let repo = TestRepo::script(
+        "write a.txt one\ncommit first\nwrite new.txt staged\nadd new.txt\nwrite new.txt edited",
+    );
+    let discard = Discard::Paths(paths(&["new.txt"]));
+    crate::oplog::round_trip(
+        &repo,
+        lycoris_git::OpKind::Discard,
+        &lycoris_git::CaptureScope::discard(&discard),
+        |engine| drop(engine.discard(&discard).unwrap()),
+    );
+    open(&repo).discard(&Discard::All).unwrap();
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}

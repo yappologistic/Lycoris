@@ -387,3 +387,15 @@ fn excluding_locally_ignores_without_touching_the_gitignore() {
     );
     std::fs::remove_dir_all(&linked).unwrap();
 }
+
+/// Before the first commit, a file edited after staging can be unstaged too.
+#[test]
+fn an_edited_file_is_unstaged_before_the_first_commit() {
+    let repo = TestRepo::new();
+    repo.write("a.txt", "staged\n");
+    repo.git(&["add", "a.txt"]);
+    repo.write("a.txt", "edited\n");
+    open(&repo).unstage(&[BString::from("a.txt")]).unwrap();
+    assert_eq!(repo.git(&["status", "--porcelain"]), "?? a.txt\n");
+    assert_eq!(repo.read("a.txt"), b"edited\n");
+}
