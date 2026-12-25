@@ -301,6 +301,36 @@ fn amending_a_pushed_commit_asks_first(cx: &mut TestAppContext) {
     undoes_and_redoes_as_one_entry(&app, &before, entries_before, cx);
 }
 
+/// Asked before the refusal, "Rewrite pushed history?" could only be answered in vain.
+#[gpui::test]
+fn amending_the_commit_a_shallow_clone_is_cut_at_is_refused_without_a_question(
+    cx: &mut TestAppContext,
+) {
+    let origin = TestRepo::script(FOUR);
+    let clone = TestRepo::new();
+    let url = format!("file://{}", origin.path().display());
+    clone.git(&["remote", "add", "origin", &url]);
+    clone.git(&["fetch", "-q", "--depth=2", "origin"]);
+    clone.git(&["checkout", "-q", "-B", "main", "--track", "origin/main"]);
+    clone.write("c.txt", "two, amended\n");
+    clone.git(&["add", "c.txt"]);
+    let (app, cx) = TestApp::with(clone, cx);
+    let history = open(&app, cx);
+    select(&app, &history, "HEAD~1", "HEAD~1", cx);
+    let before = state(&app);
+
+    cx.dispatch_action(AmendWithStaged);
+    cx.run_until_parked();
+
+    assert!(app.shell.read_with(cx, |shell, _| shell.dialog().is_none()));
+    let title = toast_title(cx);
+    assert!(
+        title.starts_with("This clone has only part of the history"),
+        "{title}"
+    );
+    assert_eq!(state(&app), before);
+}
+
 // ---- Move commits to a new branch ----
 
 fn set_text(field: &Entity<lycoris_ui::TextInput>, text: &str, cx: &mut VisualTestContext) {

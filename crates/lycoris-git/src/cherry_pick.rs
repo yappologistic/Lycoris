@@ -15,7 +15,8 @@ impl Repository {
     /// when local changes are in the way; `Empty` when every commit was already applied.
     /// Commits whose changes are already in HEAD are left out, as rebase does. An empty
     /// `commits` is `Empty`. A merge commit cannot be picked this way: with one among
-    /// `commits` nothing is picked, and [`GitError::Refused`] says what to pick instead.
+    /// `commits` nothing is picked, and [`GitError::Refused`] says what to pick instead. So it is
+    /// with the commit a shallow clone's history is cut at, whose change is not known.
     ///
     /// Destructive: the write queue records an oplog entry (`OpKind::CherryPick`) before it
     /// runs.
@@ -27,6 +28,7 @@ impl Repository {
         if commits.is_empty() {
             return Ok(IntegrationOutcome::Empty);
         }
+        self.refuse_change_at_cut(commits)?;
         let ordered = self.history_order(commits)?;
         // git would pick the commits before the merge, then stop with "no -m option was given".
         for oid in &ordered {

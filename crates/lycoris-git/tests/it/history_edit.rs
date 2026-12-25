@@ -281,14 +281,14 @@ fn assert_cut_off<T: std::fmt::Debug>(refused: &Result<T, PlanError>) {
     assert_refused_at_cut(error);
 }
 
-/// Expects `error` to be the refusal to write the commit a shallow clone is cut at anew.
+/// Expects `error` to be the refusal to use the commit a shallow clone is cut at.
 #[track_caller]
 pub(crate) fn assert_refused_at_cut(error: &GitError) {
     let GitError::Refused { reason } = error else {
         panic!("{error:?}");
     };
     assert!(
-        reason.ends_with("Fetch the rest of the history first."),
+        reason.contains("Fetch the rest of the history first"),
         "{reason}"
     );
 }

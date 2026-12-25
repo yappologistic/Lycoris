@@ -1,8 +1,9 @@
 //! `revert`, checked against git reverting the same commit.
 
-use lycoris_git::{IntegrationOutcome, Operation};
+use lycoris_git::{GitError, IntegrationOutcome, Operation};
 use lycoris_testkit::TestRepo;
 
+use crate::history_edit::{assert_refused_at_cut, shallow_of};
 use crate::sequencer::{fixture, history, message, oid};
 use crate::support::open;
 
@@ -70,7 +71,7 @@ fn a_merge_without_a_mainline_is_a_failure() {
     let repo = fixture(MERGED);
     assert!(matches!(
         open(&repo).revert(oid(&repo, "HEAD"), None),
-        Err(lycoris_git::GitError::Failed { .. })
+        Err(GitError::Failed { .. })
     ));
 }
 
@@ -125,4 +126,67 @@ fn local_changes_in_the_way_are_named() {
         }
     );
     assert_eq!(open(&repo).operation().unwrap(), Operation::None);
+}
+
+/// A clone of depth 1 of a repository whose branch `side` still has a file that `main` dropped.
+fn depth_one() -> TestRepo {
+    let origin = TestRepo::script(
+        "write a.txt a\nwrite dropped.txt d\ncommit first\nswitch -c side\nwrite s.txt s\n\
+         commit side\nswitch main\ngit rm -q dropped.txt\ncommit drop",
+    );
+    let clone = shallow_of(&origin, 1);
+    let url = format!("file://{}", origin.path().display());
+    clone.git(&["fetch", "-q", "--depth=1", &url, "side:side"]);
+    clone
+}
+
+/// Expects a refusal, with no commit made and the one file still there.
+#[track_caller]
+fn assert_untouched<T: std::fmt::Debug>(
+    clone: &TestRepo,
+    before: &str,
+    outcome: Result<T, GitError>,
+) {
+    let files = clone.git(&["ls-files"]);
+    assert_eq!(files, "a.txt\n", "the files after {outcome:?}");
+    assert_eq!(clone.rev_parse("HEAD"), before);
+    assert_refused_at_cut(&outcome.unwrap_err());
+}
+
+/// git takes the commit for a root, whose change is every file: the revert deleted them all.
+#[test]
+fn reverting_the_commit_a_shallow_clone_is_cut_at_deletes_no_files() {
+    let clone = depth_one();
+    let (repo, head) = (open(&clone), clone.rev_parse("HEAD"));
+    let cut = oid(&clone, "HEAD");
+    assert_untouched(&clone, &head, repo.revert(cut, None));
+    assert_untouched(&clone, &head, repo.revert_many(&[cut]));
+}
+
+/// Picked as a root, the commit brings every file of its branch: the dropped one came back.
+#[test]
+fn picking_the_commit_a_shallow_clone_is_cut_at_brings_no_other_files() {
+    let clone = depth_one();
+    let (repo, head) = (open(&clone), clone.rev_parse("HEAD"));
+    let cut = oid(&clone, "side");
+    assert_untouched(&clone, &head, repo.cherry_pick(&[cut], false));
+    clone.git(&["branch", "other"]);
+    assert_untouched(&clone, &head, repo.pick_onto(&[cut], "other".into(), false));
+    assert_eq!(clone.rev_parse("other"), head);
+}
+
+#[test]
+fn commits_above_the_cut_and_a_real_root_are_reverted_and_picked() {
+    let clone = depth_one();
+    clone
+        .run("write m.txt m\ncommit more\nswitch -c next\nwrite n.txt n\ncommit next\nswitch main");
+    let repo = open(&clone);
+    repo.revert(oid(&clone, "HEAD"), None).unwrap();
+    assert_eq!(clone.git(&["ls-files"]), "a.txt\n");
+    repo.cherry_pick(&[oid(&clone, "next")], false).unwrap();
+    assert_eq!(clone.git(&["ls-files"]), "a.txt\nn.txt\n");
+    // Listed with the cut-off commits, but it has no parent that is missing.
+    let root = shallow_of(&TestRepo::script("write a.txt a\ncommit only"), 1);
+    open(&root).revert(oid(&root, "HEAD"), None).unwrap();
+    assert_eq!(root.git(&["ls-files"]), "");
 }
