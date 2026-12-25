@@ -269,7 +269,8 @@ The current branch's pull request and its checks sit in the title bar.
 **Issues** (`Ctrl+4`) lists, filters and opens the repository's issues.
 
 - Create an issue (`Ctrl+I`), with templates.
-  A title and text you leave unsent are there when you open it again; the answers in an issue form are not kept, so `Esc` leaves a form with answers open.
+  A title and text you leave unsent are there when you open it again, also after a restart.
+  The answers in an issue form stay while you look at another repository or issue, but not after a restart; `Esc` leaves a form with answers open.
 - Comment, close with a reason, reopen and lock.
 - Rename an issue in place: click its title or press `F2`.
 - Create a branch for an issue, linked on GitHub when you may.

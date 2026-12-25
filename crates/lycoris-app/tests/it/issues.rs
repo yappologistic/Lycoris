@@ -2067,6 +2067,77 @@ fn escape_keeps_an_issue_form_with_answers_open(cx: &mut TestAppContext) {
     assert!(!open(cx), "Cancel discards them");
 }
 
+/// The title in the new-issue sheet shown and whether its form has answers.
+fn sheet(app: &TestApp, cx: &mut VisualTestContext) -> Option<(String, bool)> {
+    let sheet = screen(app, cx).read_with(cx, |screen, _| screen.create_sheet().cloned())?;
+    Some(sheet.read_with(cx, |sheet, cx| {
+        let title = sheet.title_field().read(cx).text().to_owned();
+        (title, sheet.holds_answers(cx))
+    }))
+}
+
+/// The answers of an issue form are in no draft: the sheet itself waits while another
+/// repository is on screen, and is gone for good once cancelled.
+#[gpui::test]
+fn the_answers_of_an_issue_form_wait_for_a_switch_back(cx: &mut TestAppContext) {
+    let mut exchanges = vec![probe(), open_page(&rows(), true)];
+    exchanges.extend(templates());
+    exchanges.extend(gadgets_list());
+    let (app, transport, cx) = signed_in(widgets(), exchanges, cx);
+    transport.allow_unmatched("how often a list is read again is not what this checks");
+    transport.allow_unused("how often a list is read again is not what this checks");
+    let here = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let other = gadgets();
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let there = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let workspace = app_state(cx, |state, _| state.workspace.clone());
+    let activate = |id, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.activate(id, cx)));
+        cx.run_until_parked();
+        redraw(cx);
+    };
+    activate(here, cx);
+    press("ctrl-4", cx);
+    press("ctrl-i", cx);
+    cx.simulate_input("Crash on start");
+    press("enter", cx);
+    cx.simulate_input("It crashes");
+    redraw(cx);
+    let answered = sheet(&app, cx);
+    let (title, answers) = answered.clone().expect("the sheet is open");
+    assert!(title.starts_with("Crash on start") && answers, "{title}");
+
+    activate(there, cx);
+    assert_eq!(sheet(&app, cx), None, "no sheet of another repository");
+    activate(here, cx);
+    assert_eq!(sheet(&app, cx), answered, "the sheet is back");
+    // Another issue opened over it keeps it as well.
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(lycoris_app::issues::OpenIssue {
+                repo: lycoris_git::RemoteRepo {
+                    host: "github.com".to_owned(),
+                    owner: "ada".to_owned(),
+                    name: "widgets".to_owned(),
+                },
+                number: 12,
+            }),
+            cx,
+        );
+    });
+    redraw(cx);
+    assert_eq!(shown_issue(&app, cx).map(|(number, _)| number), Some(12));
+    press("ctrl-i", cx);
+    assert_eq!(sheet(&app, cx), answered, "and not a new one");
+
+    click("issue-create-cancel", cx);
+    assert_eq!(sheet(&app, cx), None);
+    activate(there, cx);
+    activate(here, cx);
+    assert_eq!(sheet(&app, cx), None, "cancelled for good");
+}
+
 /// An issue opened while another repository was active, as the Inbox does, and kept since:
 /// opened again from its own repository's list it offers what an issue there offers.
 #[gpui::test]

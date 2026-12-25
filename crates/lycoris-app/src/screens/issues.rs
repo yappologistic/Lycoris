@@ -237,6 +237,9 @@ pub struct IssuesScreen {
     /// The issue (repository, number) that was open when the screen left each GitHub
     /// repository, reopened (from `recent`, complete) when that repository is active again.
     left: HashMap<RemoteRepo, (RemoteRepo, u64)>,
+    /// The new-issue sheet left open in each GitHub repository with answers no draft keeps,
+    /// shown again when that repository is active again or a new issue is asked for there.
+    left_sheets: HashMap<RemoteRepo, Entity<IssueCreateView>>,
     /// The active repository's model, observed so the screen follows its remotes when they
     /// arrive after the switch (a repository just opened has none yet).
     active_model: Option<(EntityId, Subscription)>,
@@ -292,6 +295,7 @@ impl IssuesScreen {
             shown: false,
             origin: None,
             left: HashMap::new(),
+            left_sheets: HashMap::new(),
             active_model: None,
             list_events: Vec::new(),
             page_events: Vec::new(),
@@ -386,6 +390,7 @@ impl IssuesScreen {
                 .insert(old, (detail.repo().clone(), detail.number()));
         }
         let back_to = repo.as_ref().and_then(|repo| self.left.remove(repo));
+        self.put_sheet_aside(cx);
         self.put_detail_aside(cx);
         self.repo.clone_from(&repo);
         self.page = Page::List;
@@ -414,6 +419,11 @@ impl IssuesScreen {
         }
         if let Some((repo, number)) = back_to {
             self.open_issue(repo, number, Opening::Restored, window, cx);
+        }
+        if let Some(repo) = self.repo.clone()
+            && self.left_sheets.contains_key(&repo)
+        {
+            self.show_sheet(repo, None, window, cx);
         }
         cx.notify();
     }
@@ -471,6 +481,7 @@ impl IssuesScreen {
                 list.set_shown(false, cx);
             });
         }
+        self.put_sheet_aside(cx);
         self.put_detail_aside(cx);
         let shown = self.shown;
         let detail = match self.recent.take(&repo, number) {
@@ -538,18 +549,9 @@ impl IssuesScreen {
                 .focus(window, cx);
             return;
         }
-        let (Some(repo), Some(list)) = (self.repo.clone(), self.list.clone()) else {
+        let Some(repo) = self.repo.clone() else {
             return;
         };
-        let can_write = list.read(cx).permission(cx).can_write();
-        let loaded = list.read(cx).has_loaded(cx);
-        list.update(cx, |list, cx| {
-            list.set_shown(false, cx);
-            // Opened before the list was read: read it anyway, for the permission.
-            if !loaded {
-                list.refresh(cx);
-            }
-        });
         // Esc on the sheet reopens the issue it covers (kept aside, so instantly).
         let under = match &self.page {
             Page::Detail(detail) => {
@@ -558,32 +560,66 @@ impl IssuesScreen {
             }
             Page::List | Page::Create(_) => None,
         };
+        self.show_sheet(repo, under, window, cx);
+    }
+
+    /// Shows the new-issue sheet for `repo`, the listed one: the sheet left there with its
+    /// answers, else a new one. `under` is the issue it covers.
+    fn show_sheet(
+        &mut self,
+        repo: RemoteRepo,
+        under: Option<(RemoteRepo, u64)>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(list) = self.list.clone() else {
+            return;
+        };
+        let can_write = list.read(cx).permission(cx).can_write();
+        let kept = self.left_sheets.remove(&repo);
+        // Opened before the list was read: read it anyway, for the permission. A sheet that
+        // comes back knows it.
+        let read = kept.is_none() && !list.read(cx).has_loaded(cx);
+        list.update(cx, |list, cx| {
+            list.set_shown(false, cx);
+            if read {
+                list.refresh(cx);
+            }
+        });
         self.put_detail_aside(cx);
-        let sheet = cx.new(|cx| IssueCreateView::new(repo.clone(), can_write, window, cx));
+        let sheet = kept.unwrap_or_else(|| {
+            cx.new(|cx| IssueCreateView::new(repo.clone(), can_write, window, cx))
+        });
         self.page_events.clear();
         self.page_events.push(cx.subscribe_in(
             &sheet,
             window,
-            move |this, _, event, window, cx| match event {
-                CreateEvent::Created(number) => {
-                    if let Some(list) = &this.list {
-                        list.update(cx, IssueListView::refresh);
+            move |this, _, event, window, cx| {
+                // Sent or discarded: not a sheet to come back to.
+                this.page = Page::List;
+                match event {
+                    CreateEvent::Created(number) => {
+                        if let Some(list) = &this.list {
+                            list.update(cx, IssueListView::refresh);
+                        }
+                        this.open_issue(repo.clone(), *number, Opening::ByUser, window, cx);
                     }
-                    this.open_issue(repo.clone(), *number, Opening::ByUser, window, cx);
+                    CreateEvent::Cancelled => match under.clone() {
+                        Some((repo, number)) => {
+                            // The issue keeps where it was opened from.
+                            let origin = this.origin;
+                            this.open_issue(repo, number, Opening::Restored, window, cx);
+                            this.origin = origin;
+                        }
+                        None => this.back(window, cx),
+                    },
                 }
-                CreateEvent::Cancelled => match under.clone() {
-                    Some((repo, number)) => {
-                        // The issue keeps where it was opened from.
-                        let origin = this.origin;
-                        this.open_issue(repo, number, Opening::Restored, window, cx);
-                        this.origin = origin;
-                    }
-                    None => this.back(window, cx),
-                },
             },
         ));
         self.page_events.push(cx.observe(&list, |this, list, cx| {
-            if let Page::Create(sheet) = &this.page {
+            if let Page::Create(sheet) = &this.page
+                && list.read(cx).has_loaded(cx)
+            {
                 let can_write = list.read(cx).permission(cx).can_write();
                 sheet.update(cx, |sheet, cx| sheet.set_can_write(can_write, cx));
             }
@@ -646,6 +682,18 @@ impl IssuesScreen {
         }
         self.list_focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Keeps the new-issue sheet shown, if any, when it holds answers no draft keeps; the
+    /// page becomes the list until the caller sets another.
+    fn put_sheet_aside(&mut self, cx: &mut Context<'_, Self>) {
+        let (Page::Create(sheet), Some(repo)) = (&self.page, &self.repo) else {
+            return;
+        };
+        if sheet.read(cx).holds_answers(cx) {
+            self.left_sheets.insert(repo.clone(), sheet.clone());
+        }
+        self.page = Page::List;
     }
 
     /// Hides the issue shown, if any, and keeps it with the recent ones for an instant

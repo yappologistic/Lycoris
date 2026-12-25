@@ -21,8 +21,10 @@
 //!   [`DraftStore`](lycoris_state::DraftStore) and fill the sheet again when it reopens, also
 //!   after a restart, in its first frame. A template never replaces typed text: with a kept
 //!   body the sheet opens on the first choice that shows the body. A sheet still showing only
-//!   its template keeps nothing. A form's answers are not kept, so Esc leaves a form with
-//!   answers open and Cancel discards them. Creating the issue clears the draft, also
+//!   its template keeps nothing. A form's answers are not in the draft, so Esc leaves a form
+//!   with answers open and Cancel discards them; while another repository or issue is on
+//!   screen, the Issues screen keeps the whole sheet ([`IssueCreateView::holds_answers`]).
+//!   Creating the issue clears the draft, also
 //!   when the sheet was cancelled while the request was on its way: the write queue still
 //!   sends it.
 
@@ -527,6 +529,23 @@ impl IssueCreateView {
             self.error = Some("Press Cancel to close the form and discard your answers.".into());
             cx.notify();
         }
+    }
+
+    /// Whether the sheet holds choices only it knows, which the draft does not keep: a form's
+    /// answers, or labels and assignees other than the template's. Not once it is being sent:
+    /// it is the write queue's then.
+    pub fn holds_answers(&self, cx: &App) -> bool {
+        let template = self.template();
+        let labels = template.map_or(&[][..], |template| &template.labels);
+        let assignees = template.map_or(&[][..], |template| &template.assignees);
+        self.sending.is_none()
+            && (self.values(cx) != self.unanswered
+                || !self.labels.iter().map(|label| &label.name).eq(labels)
+                || !self
+                    .assignees
+                    .iter()
+                    .map(|actor| &actor.login)
+                    .eq(assignees))
     }
 
     fn focus_first_field(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
