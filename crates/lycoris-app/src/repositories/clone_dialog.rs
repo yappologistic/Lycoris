@@ -46,7 +46,7 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -64,7 +64,7 @@ use super::cloning::{self, CloneEvent, CloneRequest, CloneState, Clones};
 use super::folders;
 use super::repo_list_view;
 use crate::navigation::in_main_window;
-use crate::shell::close_dialog;
+use crate::shell::{close_dialog, close_if_shown};
 use crate::{AppState, Shell};
 
 /// The host whose repositories the GitHub tab lists.
@@ -151,6 +151,8 @@ pub struct CloneDialog {
     list: Option<Entity<RepoList>>,
     /// The chosen repository on the GitHub tab.
     selected: Option<RepoSummary>,
+    /// Keeps the selected repository in view.
+    scroll: ScrollHandle,
     /// The user typed a path: stop filling it from the selection.
     path_edited: bool,
     /// The folder "Browse…" chose to clone into, instead of the clone folder.
@@ -244,7 +246,7 @@ impl CloneDialog {
             cx.subscribe_in(&path, window, Self::on_path_event),
             cx.observe(&clones, |dialog, _, cx| dialog.clones_changed(cx)),
             cx.subscribe_in(&clones, window, |_, _, event, window, cx| match event {
-                CloneEvent::Finished => close_dialog(window, cx),
+                CloneEvent::Finished => close_if_shown(cx.entity_id(), window, cx),
             }),
         ];
         if let Some(list) = &list {
@@ -265,6 +267,7 @@ impl CloneDialog {
             submodules,
             list,
             selected: None,
+            scroll: ScrollHandle::new(),
             path_edited: running.is_some(),
             parent: None,
             path_error: None,
@@ -716,6 +719,7 @@ impl CloneDialog {
             None => 0,
             Some(row) => row.saturating_add_signed(delta).min(shown.len() - 1),
         };
+        self.scroll.scroll_to_item(row);
         self.select(shown.get(row).cloned(), cx);
     }
 
@@ -869,6 +873,7 @@ impl CloneDialog {
                 let is_selected = selected.as_ref() == Some(&repo.full_name);
                 let chosen = repo.clone();
                 repo_list_view::repo_row(("clone-repo", index), repo, is_selected, now, cx)
+                    .debug_selector(move || format!("clone-repo-{index}"))
                     .on_click(cx.listener(move |dialog, _, _, cx| {
                         dialog.select(Some(chosen.clone()), cx);
                     }))
@@ -904,6 +909,7 @@ impl CloneDialog {
                     .debug_selector(|| "clone-repos".into())
                     .h(metrics::CLONE_LIST_HEIGHT)
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .children(rows)
@@ -1020,7 +1026,7 @@ impl CloneDialog {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(ProgressBar::new(fraction).label(label))
+                    .child(ProgressBar::new("clone-progress-bar", fraction).label(label))
                     .child(
                         div()
                             .type_style(typography.sm())
@@ -1037,9 +1043,11 @@ impl CloneDialog {
                     })),
             )
             .footer(
-                Button::new("clone-cancel", "Cancel").on_click(move |_, _, cx| {
-                    cancel.update(cx, Clones::cancel);
-                }),
+                Button::new("clone-cancel", "Cancel")
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        cancel.update(cx, Clones::cancel);
+                    }),
             )
     }
 }
@@ -1219,9 +1227,11 @@ impl Render for CloneDialog {
             )
             .children(failure)
             .footer(
-                Button::new("clone-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("clone-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("clone-confirm", "Clone")

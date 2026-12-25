@@ -2,6 +2,8 @@
 //! default branch (`Ctrl+Shift+U`) in its merge and rebase forms, stashing only some files
 //! or only what is staged, and a stash compared with the working tree.
 
+use std::os::unix::fs::PermissionsExt as _;
+
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use lycoris_app::Screen;
 use lycoris_app::operations::{MergePicker, squash_message};
@@ -9,7 +11,7 @@ use lycoris_app::stashes::{CompareWithWorkingTree, StashesScreen};
 use lycoris_store::UpdateFromDefault;
 use lycoris_testkit::TestRepo;
 
-use crate::operations::{dialog, last_toast};
+use crate::operations::{all_notices, dialog, last_toast};
 use crate::support::{TestApp, app_state};
 
 fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
@@ -195,6 +197,51 @@ fn ctrl_shift_u_fetches_and_merges_the_default_branch(cx: &mut TestAppContext) {
     );
     press_keys(&app, "ctrl-shift-z", cx);
     assert_eq!(repo.rev_parse("HEAD"), merge);
+}
+
+/// The update is meant for the branch it was asked on: switching while the fetch runs (here
+/// from the fetch itself) leaves the branch switched to alone.
+#[gpui::test]
+fn a_branch_switched_to_while_the_default_branch_is_fetched_is_not_updated(
+    cx: &mut TestAppContext,
+) {
+    let (_origin, repo) = behind_default();
+    repo.git(&["branch", "elsewhere"]);
+    let before = repo.rev_parse("elsewhere");
+    let pack = repo.home().join("switching-upload-pack");
+    std::fs::write(
+        &pack,
+        format!(
+            "#!/bin/sh\nenv -u GIT_DIR git -C '{}' checkout -q elsewhere\nexec git-upload-pack \"$@\"\n",
+            repo.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&pack, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo.git(&[
+        "config",
+        "remote.origin.uploadpack",
+        &pack.to_string_lossy(),
+    ]);
+    let (app, cx) = TestApp::with(repo, cx);
+
+    keys(cx, "ctrl-shift-u");
+
+    assert_eq!(
+        app.repo().git(&["branch", "--show-current"]).trim(),
+        "elsewhere"
+    );
+    assert_eq!(app.repo().rev_parse("elsewhere"), before);
+    let said: Vec<String> = all_notices(cx)
+        .iter()
+        .flat_map(|notice| [Some(&notice.title), notice.detail.as_ref()])
+        .flatten()
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        said.iter().any(|text| text.contains("elsewhere is")),
+        "{said:?}"
+    );
 }
 
 /// A fork whose contributions go to the fork itself (`DataDb::contribution_target`)
@@ -505,4 +552,40 @@ fn the_update_setting_row_saves_each_choice(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(saved(&app), expected);
     }
+}
+
+/// The button says that the working tree is being read. Going back to the stash's own files
+/// draws neither an empty list nor an empty diff on the way.
+#[gpui::test]
+fn comparing_a_stash_gives_a_sign_and_going_back_is_there_at_once(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(STASH_THEN_EDIT, cx);
+    keys(cx, "ctrl-h");
+    let screen: Entity<StashesScreen> = app
+        .shell
+        .read_with(cx, |shell, _| shell.screen_view(Screen::Stashes))
+        .expect("the screen was built")
+        .downcast::<StashesScreen>()
+        .expect("a stashes screen");
+    let files = |cx: &mut VisualTestContext| {
+        let files = screen.read_with(cx, |screen, _| screen.selected_files())?;
+        Some(files.iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    let toggle = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| screen.update(cx, StashesScreen::toggle_compare));
+    };
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("stash-compare").unwrap().size.width;
+
+    let at_rest = width(cx);
+    toggle(cx);
+    let reading = width(cx);
+    cx.run_until_parked();
+    assert_eq!(files(cx), Some(vec!["a.txt".into(), "b.txt".into()]));
+
+    toggle(cx);
+    let shows_diff = screen.read_with(cx, |screen, cx| {
+        screen.diff_pane().read(cx).diff(cx).is_some()
+    });
+    assert_eq!(files(cx), Some(vec!["a.txt".into()]), "its own files");
+    assert!(shows_diff, "the diff went away");
+    assert!(reading > at_rest, "the button gave no sign");
 }

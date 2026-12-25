@@ -539,7 +539,9 @@ impl RepositoryModel {
                 .await
                 .map(Arc::new)?;
             this.update(cx, |model, _| {
-                model.range_files.insert((from, to), Arc::clone(&files));
+                if !model.parked {
+                    model.range_files.insert((from, to), Arc::clone(&files));
+                }
             })
             .ok();
             Ok(files)
@@ -571,9 +573,11 @@ impl RepositoryModel {
                 .await
                 .map(Arc::new)?;
             this.update(cx, |model, _| {
-                model
-                    .range_line_counts
-                    .insert((from, to), Arc::clone(&counts));
+                if !model.parked {
+                    model
+                        .range_line_counts
+                        .insert((from, to), Arc::clone(&counts));
+                }
             })
             .ok();
             Ok(counts)

@@ -14,7 +14,7 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, Colors, Density, metrics};
 
-use crate::{Icon, StyledExt as _, Surface};
+use crate::{HoverFill as _, Icon, StyledExt as _, Surface};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -334,9 +334,7 @@ impl RenderOnce for ListRow {
             .overflow_hidden()
             .type_style(theme.typography.md())
             .when_some(fill, gpui::Styled::bg)
-            .when(fill.is_none() && !self.disabled, |row| {
-                row.hover(move |style| style.bg(hover))
-            })
+            .hover_fill((fill.is_none() && !self.disabled).then_some(hover))
             .children(leading)
             .child(
                 div()

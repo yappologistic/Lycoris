@@ -62,7 +62,7 @@ use super::cached_repo_id;
 
 use crate::github::pull_list::{PULL_SEARCH_INTERVAL, SEARCH_FRESH_FOR};
 use crate::github::scope::{
-    FetchContext, GitHubScope, Partial, ProbeRequest, ScopeAnswer, ScopeSync,
+    FetchContext, GitHubScope, Partial, ProbeRequest, ScopeAnswer, ScopeSync, sync_key_of,
 };
 use crate::github::task_toggle::{TaskToggle, current_toggle};
 use crate::github::writes::{NewWrite, WriteError};
@@ -593,6 +593,12 @@ impl IssueListScope {
         }
     }
 
+    /// The sync key ([`ScopeSync::sync_key`](crate::ScopeSync::sync_key)) of the open issues of
+    /// `repo` on `host`, for a write that changes them or the pinned ones read with them.
+    pub fn open_issues_key(host: &str, repo: RepoRef) -> String {
+        sync_key_of(&IssueListScope::new(host, repo, IssueTab::Open, ""))
+    }
+
     /// Reads the page after `cursor` (a list's `next`) with `client`: the screen reads later
     /// pages itself as the list scrolls to its end; only the first page is cached.
     pub fn page(
@@ -623,6 +629,15 @@ struct CachedSearch {
     /// before counts were read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     counts: Option<StateCounts>,
+}
+
+/// The `state` words ([`state_words`]) of the cached rows a list shows.
+fn cached_states(states: IssueStates) -> &'static [&'static str] {
+    match states {
+        IssueStates::Open => &["open"],
+        IssueStates::Closed => &["closed"],
+        IssueStates::All => &["open", "closed"],
+    }
 }
 
 /// The cache's `state` and `state_reason` words for an issue state.
@@ -681,11 +696,6 @@ impl GitHubScope for IssueListScope {
                 else {
                     return Ok(None);
                 };
-                let state = match states {
-                    IssueStates::Open => Some("open"),
-                    IssueStates::Closed => Some("closed"),
-                    IssueStates::All => None,
-                };
                 if let Some(body) = cache.detail(&self.pinned_key())?
                     && let Ok(rows) = serde_json::from_slice::<Vec<String>>(&body.body)
                 {
@@ -695,9 +705,8 @@ impl GitHubScope for IssueListScope {
                         .collect();
                 }
                 cache
-                    .issues(repo, state)?
+                    .newest_issues(repo, cached_states(*states), CACHED_ROWS)?
                     .into_iter()
-                    .take(CACHED_ROWS)
                     .map(|issue| issue.list_json)
                     .collect()
             }
@@ -766,11 +775,7 @@ impl GitHubScope for IssueListScope {
                 // Rows this page no longer lists left the tab (closed or reopened): drop them,
                 // or the cache would draw them in the wrong tab after a restart, and the
                 // probe's 304 would keep them there.
-                let states: &[&str] = match states {
-                    IssueStates::Open => &["open"],
-                    IssueStates::Closed => &["closed"],
-                    IssueStates::All => &["open", "closed"],
-                };
+                let states = cached_states(*states);
                 let kept: Vec<u32> = rows.iter().map(|row| row.number).collect();
                 let oldest = rows.iter().map(|row| row.updated_at).min();
                 let since = match (&value.next, oldest) {
@@ -804,7 +809,9 @@ impl GitHubScope for IssueListScope {
                 cache.put_detail(&CachedDetail {
                     scope: self.key(),
                     host: self.host.clone(),
-                    closed: false,
+                    // One row for every search ever typed: it ages out once not searched for
+                    // long.
+                    closed: true,
                     updated_at: now,
                     synced_at: now,
                     body,
@@ -895,7 +902,14 @@ pub struct IssueDetailValue {
     pub detail: IssueDetail,
     /// The response `data` the detail was decoded from.
     body: Arc<[u8]>,
+    /// Whether it was read with every field asked for today. One kept by an older version may
+    /// lack some, and an unchanged issue does not bring them.
+    complete: bool,
 }
+
+/// The newest field both documents of the detail ask for: a kept body without it was read by
+/// an older version. Raise it when a field is added.
+const NEWEST_FIELD: &[u8] = b"\"viewerCanSubscribe\"";
 
 impl IssueDetailScope {
     /// The detail cache's scope key: `issue:<host>/<owner>/<name>#<number>`.
@@ -930,6 +944,10 @@ impl GitHubScope for IssueDetailScope {
             .ok()
             .map(|detail| IssueDetailValue {
                 detail,
+                complete: cached
+                    .body
+                    .windows(NEWEST_FIELD.len())
+                    .any(|bytes| bytes == NEWEST_FIELD),
                 body: cached.body.into(),
             }))
     }
@@ -959,6 +977,10 @@ impl GitHubScope for IssueDetailScope {
         ))
     }
 
+    fn probe_covers(&self, value: &IssueDetailValue) -> bool {
+        value.complete
+    }
+
     fn fetch(
         &self,
         client: Client,
@@ -981,6 +1003,7 @@ impl GitHubScope for IssueDetailScope {
                 partial.send(IssueDetailValue {
                     detail,
                     body: Arc::from(&[][..]),
+                    complete: true,
                 });
             };
             let (detail, raw) = client
@@ -990,6 +1013,7 @@ impl GitHubScope for IssueDetailScope {
             Ok(ScopeAnswer::fresh(IssueDetailValue {
                 detail,
                 body: body.into(),
+                complete: true,
             }))
         })
     }
@@ -1644,5 +1668,24 @@ mod tests {
             Vec::<u64>::new(),
             "the closed tab has no rows cached, so nothing reads"
         );
+    }
+
+    /// A search belongs to no issue: it ages out once it was not made for 90 days, where every
+    /// search ever typed used to stay in the cache.
+    #[test]
+    fn a_search_ages_out_of_the_cache() {
+        use crate::github::scope::GitHubScope as _;
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            lycoris_store::CacheDb::open(&lycoris_store::Paths::under(root.path())).unwrap();
+        let search = super::IssueListScope::new("github.com", repo(), IssueTab::Open, "label:bug");
+        let list = super::IssueList::from_page(issue_page(&[(2, 15)], false));
+        search.write_cache(&cache, &list).unwrap();
+        let days = |days| chrono::Utc::now() + chrono::TimeDelta::days(days);
+
+        cache.evict(days(89)).unwrap();
+        assert_eq!(cached_numbers(&search, &cache), [2]);
+        cache.evict(days(91)).unwrap();
+        assert_eq!(cached_numbers(&search, &cache), Vec::<u64>::new());
     }
 }

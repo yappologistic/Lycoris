@@ -17,18 +17,26 @@
 //! element around the field and stops it there; otherwise the key reaches the dialog. It
 //! never acts on the field's `Confirmed` or `Cancelled` event as well, which would run the
 //! dialog's handler a second time.
+//!
+//! # Motion
+//!
+//! The scrim belongs to the window, not to one dialog: it fades in with the first dialog, stays
+//! put while one [`Dialog`] replaces another, and fades out after the last one closed
+//! ([`closing_scrim`]). A view with a scrim of its own takes no part in this. The sheet fades in
+//! over the scrim. A closed sheet is gone at once: its view, and any work it owns, ends with it,
+//! and nothing of it can be clicked again.
 
-use std::{fmt, rc::Rc};
+use std::{fmt, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, ElementId, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, actions, deferred, div,
+    Animation, AnimationExt as _, AnyElement, App, ElementId, FocusHandle, Global,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, actions, deferred, div,
     prelude::FluentBuilder as _,
 };
 use lycoris_theme::{ActiveTheme as _, Elevation, metrics, motion};
 
-use crate::{ScrollbarOverlay, StyledExt as _, button, select};
+use crate::{Eased, ScrollbarOverlay, StyledExt as _, button, select};
 
 actions!(
     dialog,
@@ -176,8 +184,58 @@ impl fmt::Debug for Dialog {
     }
 }
 
+/// How much of the scrim shows (module docs).
+struct Scrim(Eased);
+
+impl Global for Scrim {}
+
+impl Scrim {
+    /// Heads for `target` and returns how much shows in this frame, asking for the next one
+    /// while it moves.
+    fn ease_to(target: f32, duration: Duration, window: &Window, cx: &mut App) -> f32 {
+        let now = cx.background_executor().now();
+        let still = cx.reduce_motion();
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self(Eased::at(0.0)));
+        }
+        let scrim = &mut cx.global_mut::<Self>().0;
+        if still {
+            scrim.jump(target);
+        } else {
+            scrim.retarget(target, now, duration, motion::ease_out);
+        }
+        if !scrim.is_settled(now) {
+            window.request_animation_frame();
+        }
+        scrim.value(now)
+    }
+}
+
+/// The rest of the scrim after the last dialog closed, fading out, or `None` once it is gone.
+///
+/// The window's root view draws it whenever no dialog is open, where the dialog would be. It
+/// takes no clicks: what lies under it works from the moment the dialog closed.
+pub fn closing_scrim(window: &Window, cx: &mut App) -> Option<AnyElement> {
+    if !cx.has_global::<Scrim>() {
+        return None;
+    }
+    let shown = Scrim::ease_to(0.0, motion::DIALOG_CLOSE, window, cx);
+    (shown > 0.0).then(|| {
+        let scrim = cx.theme().colors.scrim;
+        deferred(
+            div()
+                .debug_selector(|| "closing-scrim".into())
+                .absolute()
+                .inset_0()
+                .bg(scrim.opacity(shown)),
+        )
+        .into_any_element()
+    })
+}
+
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scrim = Scrim::ease_to(1.0, motion::DIALOG_OPEN, window, cx);
         // Never a Tab stop itself: it only tells whether focus is inside the dialog.
         let focus = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
@@ -284,7 +342,7 @@ impl RenderOnce for Dialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(colors.scrim)
+            .bg(colors.scrim.opacity(scrim))
             .occlude()
             .when_some(on_confirm, |overlay, handler| {
                 overlay.on_action(move |_: &Confirm, window, cx| handler(window, cx))
@@ -297,14 +355,14 @@ impl RenderOnce for Dialog {
                     handler(window, cx);
                 })
             })
-            .child(sheet);
+            // Under reduced motion GPUI draws the end state at once.
+            .child(sheet.with_animation(
+                (self.id, "open"),
+                Animation::new(motion::DIALOG_OPEN).with_easing(motion::ease_out),
+                gpui::Styled::opacity,
+            ));
 
-        // Under reduced motion GPUI draws the end state at once.
-        deferred(overlay.with_animation(
-            (self.id, "open"),
-            Animation::new(motion::DIALOG_OPEN).with_easing(motion::ease_out),
-            gpui::Styled::opacity,
-        ))
+        deferred(overlay)
     }
 }
 

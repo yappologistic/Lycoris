@@ -32,8 +32,8 @@ use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::{CiDot, CiState};
 use lycoris_ui::menu_actions::{Confirm, SelectNext, SelectPrevious};
 use lycoris_ui::{
-    Avatar, AvatarSize, DiffStat, IconButton, IconButtonSize, Menu, MenuEntry, ScrollbarOverlay,
-    StyledExt as _, Tooltip, popover_at,
+    Avatar, AvatarSize, DiffStat, HoverFill as _, IconButton, IconButtonSize, Menu, MenuEntry,
+    ScrollbarOverlay, StyledExt as _, Tooltip, popover_at,
 };
 
 use crate::clock::Age;
@@ -300,7 +300,7 @@ impl CommitsTab {
             .h(cx.theme().two_line_row_height())
             .px(cx.theme().row_padding())
             .rounded(metrics::RADIUS_MD)
-            .hover(|row| row.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .when(picked, |row| row.bg(colors.accent_subtle))
             .when(highlighted, |row| row.bg(colors.sel_panel))
             .tooltip(Tooltip::builder("Show changes", None))
@@ -433,7 +433,32 @@ impl CommitsTab {
             entries.push(Entry::Commit(index));
         }
         entries.push(Entry::End);
-        self.list.reset(entries.len());
+        // A new answer (a check that finished, a pushed commit) replaces the rows from the
+        // first one that differs, so what is on the screen stays there.
+        let old = self.commits.take().map(|(_, commits)| commits);
+        let same = |old_entry: &Entry, new_entry: &Entry| match (old_entry, new_entry) {
+            (Entry::Day(old), Entry::Day(new)) => old == new,
+            (Entry::Commit(before), Entry::Commit(now)) => {
+                let before = old.as_ref().and_then(|commits| commits.get(*before));
+                before.is_some_and(|before| {
+                    commits.get(*now).is_some_and(|now| before.oid == now.oid)
+                })
+            }
+            (Entry::End, Entry::End) => true,
+            _ => false,
+        };
+        let common = self
+            .entries
+            .iter()
+            .zip(&entries)
+            .take_while(|(old, new)| same(old, new))
+            .count();
+        if common == 0 {
+            self.list.reset(entries.len());
+        } else {
+            self.list
+                .splice(common..self.entries.len(), entries.len() - common);
+        }
         self.entries = entries;
         self.commits = Some((generation, commits));
     }

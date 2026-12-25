@@ -554,6 +554,13 @@ fn a_run_keeps_its_title_and_its_log_room_at_the_smallest_window() {
             log.size.width >= metrics::RUN_LOG_MIN_WIDTH - px(0.5),
             "at {window:?} the log keeps its room: {log:?}"
         );
+        for button in ["actions-rerun-job", "actions-copy-log", "actions-save-log"] {
+            let button_box = bounds(button, cx);
+            assert!(
+                button_box.right() <= log.right() + px(0.5),
+                "at {window:?} `{button}` stands whole in the log: {button_box:?} in {log:?}"
+            );
+        }
     }
 }
 

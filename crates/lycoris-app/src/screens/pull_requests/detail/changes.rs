@@ -11,8 +11,8 @@ use lycoris_state::PullChange;
 
 use crate::conversation::{ComposerAction, MetaSidebarEvent, Metadata, TimelineEvent};
 
-/// The sidebar's content for `pull`.
-pub(super) fn metadata(pull: &PullDetail) -> Metadata {
+/// The sidebar's content for `pull`, seen by `viewer`.
+pub(super) fn metadata(pull: &PullDetail, viewer: Option<Actor>) -> Metadata {
     let open = pull.state == PullState::Open;
     Metadata {
         reviewers: Some(pull.reviewers.clone()),
@@ -25,6 +25,7 @@ pub(super) fn metadata(pull: &PullDetail) -> Metadata {
         subscription: pull.subscription.filter(|_| pull.viewer.subscribe),
         draft: open.then_some(pull.draft),
         can_edit: pull.viewer.update,
+        self_assignable: viewer.filter(|_| pull.viewer.assign),
         maintainer_edits: (open && pull.cross_repository && pull.viewer.is_author)
             .then_some(pull.maintainer_can_modify),
         author: pull.author.as_ref().map(|author| author.login.clone()),
@@ -424,7 +425,7 @@ mod tests {
         pull.viewer.subscribe = true;
         pull.subscription = Some(Subscription::Subscribed);
         pull.state = PullState::Open;
-        let shown = metadata(&pull);
+        let shown = metadata(&pull, None);
         assert!(shown.can_edit);
         assert_eq!(shown.subscription, Some(Subscription::Subscribed));
         assert_eq!(shown.draft, Some(pull.draft));
@@ -436,7 +437,7 @@ mod tests {
         pull.viewer.update = false;
         pull.viewer.subscribe = false;
         pull.state = PullState::Merged;
-        let shown = metadata(&pull);
+        let shown = metadata(&pull, None);
         assert!(!shown.can_edit);
         assert_eq!(shown.subscription, None, "no notifications scope");
         assert_eq!(

@@ -369,6 +369,152 @@ fn a_branch_checked_out_elsewhere_is_refused_without_asking_git(cx: &mut TestApp
     assert_eq!(active_path(cx), expected);
 }
 
+/// The branch list of "New worktree" follows the highlight from the keyboard.
+#[gpui::test]
+fn the_branch_list_of_a_new_worktree_scrolls_to_the_highlighted_branch(cx: &mut TestAppContext) {
+    let branches = (1..=20)
+        .map(|n| format!("\nbranch b-{n:02}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let (app, cx) = TestApp::with_repo(&format!("write a.txt one\ncommit first{branches}"), cx);
+    cx.simulate_keystrokes("ctrl-shift-w");
+    let new = dialog::<NewWorktreeDialog>(&app, cx);
+    new.update(cx, |new, cx| new.set_mode(BranchMode::Existing, cx));
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("worktree-branches")
+            .expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("worktree-branch-20", cx));
+    // Up from the first row goes to the last.
+    cx.simulate_keystrokes("up");
+    assert!(in_view("worktree-branch-20", cx));
+    cx.simulate_keystrokes("down");
+    assert!(in_view("worktree-branch-0", cx));
+}
+
+/// The worktree switcher's list follows the highlight from the keyboard.
+#[gpui::test]
+fn the_worktree_switcher_scrolls_to_the_highlighted_worktree(cx: &mut TestAppContext) {
+    let worktrees = (1..=12)
+        .map(|n| format!("\nbranch b-{n:02}\ngit worktree add ../wt-{n:02} b-{n:02}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let (app, cx) = TestApp::with_repo(&format!("write a.txt one\ncommit first{worktrees}"), cx);
+    cx.simulate_keystrokes("ctrl-alt-w");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    assert_eq!(switcher.read_with(cx, WorktreeSwitcher::rows).len(), 13);
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("worktree-switcher-list")
+            .expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("worktree-row-12", cx));
+    // Up from the first row goes to the last.
+    cx.simulate_keystrokes("up");
+    assert!(in_view("worktree-row-12", cx));
+}
+
+/// Reads the active repository again, as after something changed it in a terminal.
+fn reread(cx: &mut VisualTestContext) {
+    let model = active_model(cx).unwrap();
+    model.update(cx, |model, cx| {
+        model.refresh(lycoris_state::RefreshScope::ALL, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// A worktree or branch made in a terminal while a dialog is open moves the rows. The
+/// highlight stays on what the user chose, so "Remove" and Enter act on that.
+#[gpui::test]
+fn the_worktree_dialogs_keep_the_chosen_row_when_the_list_changes(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-alt-w down down");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    let chosen = |cx: &mut VisualTestContext| {
+        switcher.read_with(cx, |switcher, cx| {
+            let at = switcher.highlighted(cx).map(|row| row.path);
+            let rows = switcher.rows(cx);
+            (
+                rows.iter().position(|row| Some(&row.path) == at.as_ref()),
+                at,
+            )
+        })
+    };
+    let topic = beside(&app, "wt-topic");
+    assert_eq!(chosen(cx), (Some(2), Some(topic.clone())));
+    app.repo()
+        .git(&["worktree", "add", "-b", "aaa", "../wt-aaa"]);
+    reread(cx);
+    assert_eq!(chosen(cx), (Some(3), Some(topic)));
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes("ctrl-shift-w");
+    let new = dialog::<NewWorktreeDialog>(&app, cx);
+    new.update(cx, |new, cx| new.set_mode(BranchMode::Existing, cx));
+    // The branches: aaa, free, main, other, topic.
+    cx.simulate_keystrokes("down");
+    app.repo().git(&["branch", "early"]);
+    reread(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!dialog_is_open(&app, cx), "{:?}", notice_titles(cx));
+    let made = beside(&app, "repo-worktrees").join("free");
+    assert!(git_worktrees(app.repo()).contains(&(made, Some("free".to_owned()))));
+}
+
+/// A chosen worktree or branch that is gone leaves nothing chosen: "Remove" and Enter must not
+/// act on the row that took its place.
+#[gpui::test]
+fn a_chosen_worktree_or_branch_that_is_gone_leaves_nothing_chosen(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-alt-w");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    cx.simulate_input("wt-");
+    cx.simulate_keystrokes("down");
+    let chosen = |cx: &mut VisualTestContext| {
+        switcher.read_with(cx, |switcher, cx| {
+            switcher.highlighted(cx).map(|row| row.path)
+        })
+    };
+    let gone = chosen(cx).expect("the second match is chosen");
+    app.repo()
+        .git(&["worktree", "remove", gone.to_str().unwrap()]);
+    reread(cx);
+    let rows = switcher.read_with(cx, WorktreeSwitcher::rows);
+    assert!(rows.iter().any(|row| row.path != gone), "a match is left");
+    assert_eq!(chosen(cx), None);
+    let left = git_worktrees(app.repo());
+    switcher.update_in(cx, WorktreeSwitcher::remove_highlighted);
+    cx.run_until_parked();
+    assert_eq!(git_worktrees(app.repo()), left, "no other one is removed");
+    cx.simulate_keystrokes("down");
+    assert!(chosen(cx).is_some(), "the arrows choose again");
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes("ctrl-shift-w");
+    let new = dialog::<NewWorktreeDialog>(&app, cx);
+    new.update(cx, |new, cx| new.set_mode(BranchMode::Existing, cx));
+    cx.simulate_input("free");
+    cx.run_until_parked();
+    app.repo().git(&["branch", "a-free-one"]);
+    app.repo().git(&["branch", "-D", "free"]);
+    reread(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(git_worktrees(app.repo()), left, "no other branch is taken");
+    assert_eq!(
+        new.read_with(cx, |new, _| new.error().cloned()).as_deref(),
+        Some("Choose a branch")
+    );
+}
+
 #[gpui::test]
 fn a_dirty_worktree_is_removed_only_after_force_and_its_changes_are_stashed(
     cx: &mut TestAppContext,
@@ -602,6 +748,73 @@ fn the_main_worktree_and_the_current_one_cannot_be_removed(cx: &mut TestAppConte
     assert_eq!(git_worktrees(app.repo()), before);
 }
 
+/// Closing a dialog while git works does not stop git, so what follows still happens: a new
+/// worktree is announced (and nothing switches), and a moved one keeps its list entry.
+#[gpui::test]
+fn closing_a_worktree_dialog_while_git_works_loses_nothing(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    let (main, topic) = (app.repo().path().to_owned(), beside(&app, "wt-topic"));
+
+    cx.simulate_keystrokes("ctrl-shift-w");
+    cx.simulate_input("feature/login");
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+    let added = beside(&app, "repo-worktrees").join("feature/login");
+    assert!(git_worktrees(app.repo()).contains(&(added, Some("feature/login".to_owned()))));
+    assert_eq!(active_path(cx), main, "nobody waited for it");
+    let titles = notice_titles(cx);
+    assert!(
+        titles.contains(&"Added worktree login".to_owned()),
+        "{titles:?}"
+    );
+
+    cx.update(|_, cx| worktrees::switch_to(&topic, cx));
+    cx.run_until_parked();
+    let topic_id = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    cx.update(|_, cx| worktrees::switch_to(&main, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-alt-w");
+    cx.simulate_input("topic");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    switcher.update(cx, WorktreeSwitcher::move_highlighted);
+    cx.run_until_parked();
+    let moving = dialog::<MoveWorktreeDialog>(&app, cx);
+    moving.update(cx, |moving, cx| {
+        moving
+            .field()
+            .update(cx, |field, cx| field.set_text("moved/topic", cx));
+    });
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+    let moved = beside(&app, "moved").join("topic");
+    assert!(moved.exists());
+    let listed_at = app_state(cx, |state, cx| {
+        let workspace = state.workspace.read(cx);
+        workspace
+            .repository(topic_id, cx)
+            .map(|model| model.read(cx).path().to_owned())
+    });
+    assert_eq!(listed_at, Some(moved), "the list entry followed the folder");
+}
+
+/// What git refused after the dialog was closed is said with its reason in the title, the only
+/// part of a notice a toast draws.
+#[gpui::test]
+fn a_worktree_refused_after_its_dialog_closed_says_why(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-shift-w");
+    cx.simulate_input("feature/login");
+    let taken = beside(&app, "repo-worktrees").join("feature/login");
+    std::fs::create_dir_all(&taken).unwrap();
+    std::fs::write(taken.join("mine.txt"), "mine").unwrap();
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+
+    let titles = notice_titles(cx);
+    let refused = "The worktree wasn't added: That folder already exists and isn't empty";
+    assert!(titles.contains(&refused.to_owned()), "{titles:?}");
+}
+
 #[gpui::test]
 fn moving_a_worktree_keeps_its_entry_and_pruning_forgets_missing_ones(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(WORKTREES, cx);
@@ -804,8 +1017,9 @@ fn a_repository_without_lfs_never_starts_git_lfs(cx: &mut TestAppContext) {
 /// The address my clone's `origin` names; fetches reach the bare remote through `insteadOf`.
 const ORIGIN: &str = "https://github.com/ada/widgets.git";
 
-/// A remote on which alice pushed `fix-login`, and my clone on `main` without it.
-fn alice_pushed_a_branch() -> (TestRepo, TestRepo) {
+/// A remote on which alice pushed `fix-login`, and my clone on `main` without it, whose
+/// `origin` is `address`.
+fn alice_pushed_a_branch(address: &str) -> (TestRepo, TestRepo) {
     let origin = TestRepo::new_bare();
     let alice = TestRepo::clone_of(&origin);
     alice.run(
@@ -818,20 +1032,15 @@ fn alice_pushed_a_branch() -> (TestRepo, TestRepo) {
          git push -q origin fix-login",
     );
     let repo = TestRepo::clone_of(&origin);
-    repo.git(&["remote", "set-url", "origin", ORIGIN]);
+    repo.git(&["remote", "set-url", "origin", address]);
     let rewrite = format!("url.{}.insteadOf", origin.path().display());
-    repo.git(&["config", "--global", &rewrite, ORIGIN]);
+    repo.git(&["config", "--global", &rewrite, address]);
     (origin, repo)
 }
 
-#[gpui::test]
-fn a_pull_request_checks_out_in_a_new_worktree_and_leaves_this_one_alone(cx: &mut TestAppContext) {
-    let (origin, repo) = alice_pushed_a_branch();
-    let head = origin.rev_parse("fix-login");
-    let (app, cx) = TestApp::with(repo, cx);
-    let main = app.repo().path().to_owned();
-    app.repo().write("notes.txt", "work in progress\n");
-    let pull = lycoris_github::PullSummary {
+/// Pull request #31 of ada/widgets from `fix-login`, whose head is `head`.
+fn pull_31(head: &str) -> lycoris_github::PullSummary {
+    lycoris_github::PullSummary {
         number: 31,
         title: "Fix the login redirect".to_owned(),
         state: lycoris_github::PullState::Open,
@@ -841,14 +1050,46 @@ fn a_pull_request_checks_out_in_a_new_worktree_and_leaves_this_one_alone(cx: &mu
         base: "main".to_owned(),
         head: lycoris_github::PullHead {
             branch: "fix-login".to_owned(),
-            sha: head.clone(),
+            sha: head.to_owned(),
             repo: Some(lycoris_github::RepoRef::new("ada", "widgets")),
         },
         updated_at: chrono::Utc::now(),
         maintainer_can_modify: None,
         review_decision: None,
         checks: None,
-    };
+    }
+}
+
+/// GitHub ignores the case of names and spells them its own way in its answers. A clone made
+/// with another spelling is still the pull request's repository, not a fork of it.
+#[gpui::test]
+fn a_clone_spelled_in_another_case_gets_no_second_remote(cx: &mut TestAppContext) {
+    let (origin, repo) = alice_pushed_a_branch("https://github.com/Ada/Widgets.git");
+    let head = origin.rev_parse("fix-login");
+    let (app, cx) = TestApp::with(repo, cx);
+    let model = active_model(cx).unwrap();
+    cx.update(|_, cx| worktrees::check_out_pull_request(&model, &pull_31(&head), cx))
+        .detach();
+    cx.run_until_parked();
+
+    assert_eq!(app.repo().git(&["remote"]).trim(), "origin");
+    assert_eq!(app.repo().rev_parse("fix-login"), head);
+    assert_eq!(
+        app.repo()
+            .git(&["rev-parse", "--abbrev-ref", "fix-login@{upstream}"])
+            .trim(),
+        "origin/fix-login"
+    );
+}
+
+#[gpui::test]
+fn a_pull_request_checks_out_in_a_new_worktree_and_leaves_this_one_alone(cx: &mut TestAppContext) {
+    let (origin, repo) = alice_pushed_a_branch(ORIGIN);
+    let head = origin.rev_parse("fix-login");
+    let (app, cx) = TestApp::with(repo, cx);
+    let main = app.repo().path().to_owned();
+    app.repo().write("notes.txt", "work in progress\n");
+    let pull = pull_31(&head);
 
     let model = active_model(cx).unwrap();
     cx.update(|_, cx| worktrees::check_out_pull_request(&model, &pull, cx))

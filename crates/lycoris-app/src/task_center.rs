@@ -397,7 +397,10 @@ impl TaskIndicator {
                         )
                     }),
             )
-            .children(fraction.map(|fraction| ProgressBar::new(fraction).label(status.clone())))
+            .children(fraction.map(|fraction| {
+                // The bar belongs to the task: the row above may leave before it.
+                ProgressBar::new(format!("task-progress-{id:?}"), fraction).label(status.clone())
+            }))
             .when(fraction.is_none(), |row| {
                 row.child(
                     div()

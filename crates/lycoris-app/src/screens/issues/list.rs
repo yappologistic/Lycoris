@@ -51,9 +51,9 @@ use lycoris_state::{
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::StateIcon;
 use lycoris_ui::{
-    Button, ButtonSize, Counter, Menu, MenuEntry, PopoverSurface, RowSelection, ScrollbarOverlay,
-    StyledExt as _, Surface, Tabs, TextInput, TextInputEvent, menu_actions, popover_at,
-    row_menu_anchor,
+    Button, ButtonSize, Counter, HoverFill as _, Menu, MenuEntry, PopoverSurface, RowSelection,
+    ScrollbarOverlay, StyledExt as _, Surface, Tabs, TextInput, TextInputEvent, menu_actions,
+    popover_at, row_menu_anchor,
 };
 
 use super::actions::{CopyLink, Create, CreateBranch, Filter, Open, OpenOnGitHub};
@@ -1295,9 +1295,7 @@ impl IssueListView {
                 .rounded(metrics::RADIUS_MD)
                 .cursor_pointer()
                 .when_some(fill, gpui::Styled::bg)
-                .when(fill.is_none(), |row| {
-                    row.hover(move |row| row.bg(colors.hover_panel))
-                })
+                .hover_fill(fill.is_none().then_some(colors.hover_panel))
                 .child(
                     div()
                         .flex_none()

@@ -31,14 +31,14 @@
 use std::path::PathBuf;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
+    AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use lycoris_git::Remote;
 use lycoris_state::{NewNotice, RefreshScope, RepoState, RepositoryModel};
 use lycoris_store::RepoId;
-use lycoris_theme::{ActiveTheme as _, motion};
-use lycoris_ui::{Button, EmptyState, Placeholder, Spinner, StyledExt as _};
+use lycoris_theme::ActiveTheme as _;
+use lycoris_ui::{Button, EmptyState, Placeholder, Spinner, StyledExt as _, loading_shows};
 
 use super::{add, remove};
 use crate::AppState;
@@ -137,13 +137,15 @@ fn clone_url(remotes: &[Remote]) -> Option<String> {
 }
 
 impl RenderOnce for RepositoryGate {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(model) = AppState::global(cx).workspace.read(cx).active(cx).cloned() else {
             // Without an active repository the shell shows the first-run screen instead.
             return self.content;
         };
         let gate = Gate::of(model.read(cx));
         let id = model.read(cx).id;
+        let opening_shows = matches!(gate, Gate::Opening { .. })
+            && loading_shows("repository-opening-delay", window, cx);
         let theme = cx.theme();
         let state = match gate {
             Gate::Content => return self.content,
@@ -161,11 +163,7 @@ impl RenderOnce for RepositoryGate {
                 )
                 // Invisible until the delay is over: a repository that opens in time shows
                 // nothing in between.
-                .with_animation(
-                    "repository-opening-delay",
-                    Animation::new(motion::LOADING_DELAY),
-                    |line, delta| line.opacity(if delta < 1.0 { 0.0 } else { 1.0 }),
-                )
+                .when(!opening_shows, |line| line.opacity(0.))
                 .into_any_element(),
             Gate::Missing {
                 name,

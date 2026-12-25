@@ -15,7 +15,7 @@ use bstr::{BStr, BString, ByteSlice as _};
 use gix::remote::Direction;
 
 use crate::graph::HybridGraph;
-use crate::ref_scan::RefTargets;
+use crate::ref_scan::{RefTargets, present};
 use crate::{GitError, Interrupt, Oid, Repository};
 
 /// What `HEAD` points at.
@@ -175,11 +175,13 @@ impl Repository {
         if commits.is_empty() {
             return Ok(false);
         }
-        if let Some(found) = self.any_on_remote_in_graph(commits)? {
+        if let Some(found) = self.list_refs(|| self.any_on_remote_in_graph(commits))? {
             return Ok(found);
         }
         let output = self
             .git()
+            // Where git would use a commit-graph, `HybridGraph` found it unusable.
+            .config("core.commitGraph", "false")
             .args(["for-each-ref", "--count=1", "--format=%(refname)"])
             .args(
                 commits
@@ -233,7 +235,7 @@ impl Repository {
             .remote_branches()
             .map_err(|error| GitError::gix("cannot list remote branches", error))?;
         let targets = RefTargets::new(self, &repo);
-        for reference in iter {
+        for reference in iter.filter_map(|listed| present(&repo, listed)) {
             let mut reference = match reference {
                 Ok(reference) => reference,
                 Err(error) if UnreadableRef::undecodable(&error).is_some() => continue,
@@ -333,6 +335,10 @@ impl Repository {
     /// no commit object is read for them.
     #[tracing::instrument(skip_all, fields(repo = %self.work_dir().display()))]
     pub fn list_branches(&self) -> Result<Listed<Branch>, GitError> {
+        self.list_refs(|| self.read_branches())
+    }
+
+    fn read_branches(&self) -> Result<Listed<Branch>, GitError> {
         let repo = self.gix();
         // `HEAD` on an unreadable branch still names it; no listed branch is then current.
         let head_ref = match repo.head_name() {
@@ -351,7 +357,7 @@ impl Repository {
         ];
         for (kind, iter) in iters {
             let iter = iter.map_err(|error| GitError::gix("cannot list branches", error))?;
-            for reference in iter {
+            for reference in iter.filter_map(|listed| present(&repo, listed)) {
                 let mut reference = match reference {
                     Ok(reference) => reference,
                     Err(error) => {

@@ -59,6 +59,69 @@ fn a_toast_shows_at_the_sheet_corner_and_expires(cx: &mut TestAppContext) {
     assert!(toast_bounds(cx).is_none(), "gone after TOAST_DURATION");
 }
 
+/// Delivers the next 60 Hz frame; whether anything had asked for it.
+fn next_frame(cx: &mut VisualTestContext) -> bool {
+    cx.executor().advance_clock(Duration::from_millis(16));
+    let asked = cx.update(Window::simulate_next_frame) > 0;
+    cx.run_until_parked();
+    asked
+}
+
+/// How opaque the topmost fill in the toast layer's corner is: what a toast looks like while
+/// it fades, whatever it is called.
+fn corner(cx: &mut VisualTestContext) -> Option<f32> {
+    let sheet = cx.debug_bounds("sheet").expect("the sheet is drawn");
+    let corner = sheet.bottom_left() + gpui::point(px(16.), px(-16.));
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .iter()
+            .rev()
+            .filter(|quad| quad.bounds.bottom_left() == corner.scale(scale))
+            .find_map(|quad| quad.background.as_solid())
+            .map(|fill| fill.a)
+    })
+}
+
+#[gpui::test]
+fn a_dismissed_toast_fades_out_and_then_asks_for_nothing(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::new(cx);
+    let notices = notice_center(cx);
+    post(&notices, NewNotice::info("Fetched origin"), cx);
+    while next_frame(cx) {}
+    let id = notices.read_with(cx, |notices, _| notices.current_toast().unwrap().id);
+    assert_eq!(corner(cx), Some(1.), "the toast, opaque");
+
+    notices.update(cx, |notices, cx| notices.dismiss(id, cx));
+    cx.run_until_parked();
+    let mut shown: Vec<f32> = corner(cx).into_iter().collect();
+    assert!(shown[0] > 0.99, "it leaves from where it was: {shown:?}");
+    while next_frame(cx) {
+        shown.extend(corner(cx));
+    }
+    assert!(shown.len() >= 5, "{shown:?}");
+    assert!(
+        shown.windows(2).all(|pair| pair[0] >= pair[1]),
+        "it only fades: {shown:?}"
+    );
+    assert_eq!(corner(cx), None, "nothing is left of it");
+    assert!(!next_frame(cx), "and nothing asks for frames");
+}
+
+#[gpui::test]
+fn under_reduced_motion_a_dismissed_toast_is_gone_at_once(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::new(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let notices = notice_center(cx);
+    post(&notices, NewNotice::info("Fetched origin"), cx);
+    assert_eq!(corner(cx), Some(1.), "whole in its first frame");
+    let id = notices.read_with(cx, |notices, _| notices.current_toast().unwrap().id);
+    notices.update(cx, |notices, cx| notices.dismiss(id, cx));
+    cx.run_until_parked();
+    assert_eq!(corner(cx), None);
+}
+
 #[gpui::test]
 fn hovering_a_toast_keeps_it(cx: &mut TestAppContext) {
     let (_app, cx) = TestApp::new(cx);

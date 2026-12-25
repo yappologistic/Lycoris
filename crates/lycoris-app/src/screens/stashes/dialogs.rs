@@ -12,7 +12,7 @@ use lycoris_theme::ActiveTheme as _;
 use lycoris_ui::{Button, Dialog, StyledExt as _, Surface, TextInput, TextInputEvent};
 
 use super::{entry, write};
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 
 /// "Stash with message…": an optional message, then every change is stashed.
 pub struct StashMessageDialog {
@@ -189,7 +189,7 @@ impl BranchFromStashDialog {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.task = None;
                 match result {
-                    Ok(()) => close_dialog(window, cx),
+                    Ok(()) => close_if_shown(cx.entity_id(), window, cx),
                     Err(error) => this.error = Some(error.into()),
                 }
                 cx.notify();
