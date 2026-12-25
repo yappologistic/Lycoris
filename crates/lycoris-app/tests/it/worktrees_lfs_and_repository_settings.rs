@@ -804,8 +804,9 @@ fn a_repository_without_lfs_never_starts_git_lfs(cx: &mut TestAppContext) {
 /// The address my clone's `origin` names; fetches reach the bare remote through `insteadOf`.
 const ORIGIN: &str = "https://github.com/ada/widgets.git";
 
-/// A remote on which alice pushed `fix-login`, and my clone on `main` without it.
-fn alice_pushed_a_branch() -> (TestRepo, TestRepo) {
+/// A remote on which alice pushed `fix-login`, and my clone on `main` without it, whose
+/// `origin` is `address`.
+fn alice_pushed_a_branch(address: &str) -> (TestRepo, TestRepo) {
     let origin = TestRepo::new_bare();
     let alice = TestRepo::clone_of(&origin);
     alice.run(
@@ -818,20 +819,15 @@ fn alice_pushed_a_branch() -> (TestRepo, TestRepo) {
          git push -q origin fix-login",
     );
     let repo = TestRepo::clone_of(&origin);
-    repo.git(&["remote", "set-url", "origin", ORIGIN]);
+    repo.git(&["remote", "set-url", "origin", address]);
     let rewrite = format!("url.{}.insteadOf", origin.path().display());
-    repo.git(&["config", "--global", &rewrite, ORIGIN]);
+    repo.git(&["config", "--global", &rewrite, address]);
     (origin, repo)
 }
 
-#[gpui::test]
-fn a_pull_request_checks_out_in_a_new_worktree_and_leaves_this_one_alone(cx: &mut TestAppContext) {
-    let (origin, repo) = alice_pushed_a_branch();
-    let head = origin.rev_parse("fix-login");
-    let (app, cx) = TestApp::with(repo, cx);
-    let main = app.repo().path().to_owned();
-    app.repo().write("notes.txt", "work in progress\n");
-    let pull = lycoris_github::PullSummary {
+/// Pull request #31 of ada/widgets from `fix-login`, whose head is `head`.
+fn pull_31(head: &str) -> lycoris_github::PullSummary {
+    lycoris_github::PullSummary {
         number: 31,
         title: "Fix the login redirect".to_owned(),
         state: lycoris_github::PullState::Open,
@@ -841,14 +837,46 @@ fn a_pull_request_checks_out_in_a_new_worktree_and_leaves_this_one_alone(cx: &mu
         base: "main".to_owned(),
         head: lycoris_github::PullHead {
             branch: "fix-login".to_owned(),
-            sha: head.clone(),
+            sha: head.to_owned(),
             repo: Some(lycoris_github::RepoRef::new("ada", "widgets")),
         },
         updated_at: chrono::Utc::now(),
         maintainer_can_modify: None,
         review_decision: None,
         checks: None,
-    };
+    }
+}
+
+/// GitHub ignores the case of names and spells them its own way in its answers. A clone made
+/// with another spelling is still the pull request's repository, not a fork of it.
+#[gpui::test]
+fn a_clone_spelled_in_another_case_gets_no_second_remote(cx: &mut TestAppContext) {
+    let (origin, repo) = alice_pushed_a_branch("https://github.com/Ada/Widgets.git");
+    let head = origin.rev_parse("fix-login");
+    let (app, cx) = TestApp::with(repo, cx);
+    let model = active_model(cx).unwrap();
+    cx.update(|_, cx| worktrees::check_out_pull_request(&model, &pull_31(&head), cx))
+        .detach();
+    cx.run_until_parked();
+
+    assert_eq!(app.repo().git(&["remote"]).trim(), "origin");
+    assert_eq!(app.repo().rev_parse("fix-login"), head);
+    assert_eq!(
+        app.repo()
+            .git(&["rev-parse", "--abbrev-ref", "fix-login@{upstream}"])
+            .trim(),
+        "origin/fix-login"
+    );
+}
+
+#[gpui::test]
+fn a_pull_request_checks_out_in_a_new_worktree_and_leaves_this_one_alone(cx: &mut TestAppContext) {
+    let (origin, repo) = alice_pushed_a_branch(ORIGIN);
+    let head = origin.rev_parse("fix-login");
+    let (app, cx) = TestApp::with(repo, cx);
+    let main = app.repo().path().to_owned();
+    app.repo().write("notes.txt", "work in progress\n");
+    let pull = pull_31(&head);
 
     let model = active_model(cx).unwrap();
     cx.update(|_, cx| worktrees::check_out_pull_request(&model, &pull, cx))
