@@ -121,12 +121,12 @@ impl Repository {
                 continue;
             }
             let path = entry.path(&index);
-            let covering = self_and_parents(path).find(|path| given.contains(path));
-            if let Some(covering) = covering
-                && self.is_gone(path)
-            {
+            let mut covering = self_and_parents(path)
+                .filter(|path| given.contains(path))
+                .peekable();
+            if covering.peek().is_some() && self.is_gone(path) {
                 gone.push(path);
-                within.insert(covering);
+                within.extend(covering);
             }
         }
         let rest: Vec<BString> = paths

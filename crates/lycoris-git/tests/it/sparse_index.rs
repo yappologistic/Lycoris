@@ -391,6 +391,16 @@ fn a_folder_outside_is_staged() {
     }
 }
 
+/// A folder and each file in it, all of them gone.
+#[test]
+fn a_folder_is_staged_along_with_its_files() {
+    let repo = sparse_with("--no-sparse-index");
+    repo.git(&["update-index", "--no-skip-worktree", "out/one.txt"]);
+    let engine = open(&repo);
+    engine.stage(&paths(&["out", "out/one.txt"])).unwrap();
+    assert_eq!(git_status(&repo), "D  out/one.txt\n");
+}
+
 #[test]
 fn a_staged_file_in_a_folded_folder_has_a_diff() {
     let repo = sparse();

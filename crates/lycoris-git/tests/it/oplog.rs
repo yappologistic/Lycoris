@@ -1013,10 +1013,10 @@ fn records_from_a_newer_build_or_damaged_bytes_fail_with_typed_errors() {
     let record = sample_record();
     let bytes = record.encode();
     let mut newer = bytes.clone();
-    newer[4] = 3;
+    newer[4] = 4;
     assert_eq!(
         OpRecord::decode(&newer),
-        Err(OplogDecodeError::NewerVersion { version: 3 })
+        Err(OplogDecodeError::NewerVersion { version: 4 })
     );
     assert_eq!(OpRecord::decode(b"nope"), Err(OplogDecodeError::NotARecord));
     for len in 0..bytes.len() {
@@ -1034,6 +1034,24 @@ fn records_from_a_newer_build_or_damaged_bytes_fail_with_typed_errors() {
         OpRecord::decode(&trailing),
         Err(OplogDecodeError::Invalid { .. })
     ));
+}
+
+/// A build that predates a version refuses the record, so an old version is kept where it will do.
+#[test]
+fn a_record_has_the_oldest_version_that_will_do() {
+    let mut record = sample_record();
+    assert_eq!((record.made_in.as_ref(), record.encode()[4]), (None, 1));
+    let Some(Snapshot::Path(path)) = record
+        .snapshots
+        .iter_mut()
+        .find(|snapshot| matches!(snapshot, Snapshot::Path(_)))
+    else {
+        panic!("a path in the sample");
+    };
+    path.before.worktree = WorktreeState::LeftOut;
+    let bytes = record.encode();
+    assert_eq!(bytes[4], 3);
+    assert_eq!(OpRecord::decode(&bytes).unwrap(), record);
 }
 
 fn sample_record() -> OpRecord {
