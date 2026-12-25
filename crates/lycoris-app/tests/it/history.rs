@@ -1259,7 +1259,7 @@ fn the_line_counts_start_after_the_first_diff(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         history.update(cx, |history, cx| history.select_commit(head, window, cx));
     });
-    while history.read_with(cx, |history, cx| history.detail_files(cx).is_none()) {
+    while history.read_with(cx, |history, cx| history.detail_commit(cx) != Some(head)) {
         assert!(cx.executor().tick(), "the file list arrives");
     }
     assert!(
@@ -1962,4 +1962,76 @@ fn a_refresh_with_new_commits_keeps_the_rows_on_the_screen(cx: &mut TestAppConte
     assert!(read > row_height * 510., "on the second page: {read:?}");
     commit(cx);
     assert_eq!(top(cx), read + row_height);
+}
+
+/// Going to another commit leaves the one shown, files and diff with it, until the next is
+/// read: no frame between them is empty.
+#[gpui::test]
+fn stepping_to_another_commit_draws_no_empty_page_between_them(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write a.txt one
+         commit c0
+         write a.txt two
+         write b.txt new
+         commit c1",
+        cx,
+    );
+    let history = open(&app, cx);
+    let next = oid(&app, "HEAD~1");
+    let diff = history.read_with(cx, HistoryScreen::diff_pane);
+    let lines = |cx: &mut VisualTestContext| {
+        diff.read_with(cx, |pane, cx| pane.view().read(cx).file().is_some())
+    };
+    assert!(lines(cx));
+    cx.update(|window, cx| {
+        history.update(cx, |history, cx| history.select_commit(next, window, cx));
+    });
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        [next]
+    );
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::chosen),
+        (Some(next), None),
+        "a command acts on the commit chosen, not on the one still shown"
+    );
+    let mut steps = 0;
+    loop {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.debug_bounds("files-summary").is_some() && lines(cx),
+            "after {steps} steps the page is whole"
+        );
+        if !cx.executor().tick() {
+            break;
+        }
+        steps += 1;
+    }
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::detail_commit),
+        Some(next)
+    );
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::detail_files),
+        Some(vec!["a.txt".to_owned()])
+    );
+}
+
+/// Back on the commit shown before the next one arrived: that one stays.
+#[gpui::test]
+fn stepping_back_before_the_next_commit_is_read_keeps_the_page(cx: &mut TestAppContext) {
+    let (app, cx) =
+        TestApp::with_repo("write a.txt one\ncommit c0\nwrite a.txt two\ncommit c1", cx);
+    let history = open(&app, cx);
+    let head = oid(&app, "HEAD");
+    for target in [oid(&app, "HEAD~1"), head] {
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(target, window, cx));
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::detail_commit),
+        Some(head)
+    );
 }

@@ -40,6 +40,11 @@
 //! that one path, never the whole commit's), and the line counts follow from a third,
 //! slower read (`RepositoryModel::commit_line_counts`) once that diff has loaded, so on a
 //! machine with few cores they never compete with it.
+//!
+//! Moving from one commit to the next leaves the commit on screen until the next one's
+//! details and file list have both been read ([`Incoming`]), so stepping through the history
+//! replaces one page with another and never flashes an empty one between them. A read that
+//! takes longer than [`motion::LOADING_DELAY`] gives way to the loading state.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -56,7 +61,7 @@ use lycoris_assets::IconName;
 use lycoris_diff::FileStatus;
 use lycoris_git::{ChangedFile, CommitDetail, FileLineCounts, LineCounts, Oid, Signature};
 use lycoris_state::RepositoryModel;
-use lycoris_theme::{ActiveTheme as _, metrics};
+use lycoris_theme::{ActiveTheme as _, metrics, motion};
 use lycoris_ui::{
     Avatar, AvatarSize, Button, ButtonSize, DiffStat, DiffStatSize, EmptyState, FileChange,
     IconButton, IconButtonSize, ListRow, PathLabel, Placeholder, RowSelection, ScrollbarOverlay,
@@ -223,6 +228,8 @@ pub(crate) struct DetailPane {
     extras_task: Option<Task<()>>,
     /// Counts what was shown: a read that lands for an earlier showing is dropped.
     showing: u64,
+    /// The commit being read while the last one is still shown.
+    incoming: Option<Incoming>,
     detail: Part<Arc<CommitDetail>>,
     files: Part<CommitFiles>,
     /// The index in `files` of the file whose diff is shown.
@@ -275,6 +282,17 @@ pub(crate) struct DetailPane {
     _diff_events: Subscription,
 }
 
+/// The next commit to show, while it is read (module docs).
+struct Incoming {
+    oid: Oid,
+    detail: Part<Arc<CommitDetail>>,
+    files: Part<CommitFiles>,
+    detail_task: Option<Task<()>>,
+    files_task: Option<Task<()>>,
+    /// Shows it as it is once the wait has been long enough to notice.
+    _patience: Task<()>,
+}
+
 impl EventEmitter<DetailEvent> for DetailPane {}
 
 impl std::fmt::Debug for DetailPane {
@@ -314,6 +332,7 @@ impl DetailPane {
             extras: None,
             extras_task: None,
             showing: 0,
+            incoming: None,
             lines_between_after_diff: false,
             detail: Part::Loading,
             files: Part::Loading,
@@ -345,6 +364,11 @@ impl DetailPane {
     /// The commit shown.
     pub(crate) fn oid(&self) -> Option<Oid> {
         self.oid
+    }
+
+    /// The commit chosen to be shown next, while it is read.
+    pub(crate) fn incoming(&self) -> Option<Oid> {
+        self.incoming.as_ref().map(|next| next.oid)
     }
 
     /// What the commit page's "Branches" row reads, once asked for and read.
@@ -409,15 +433,90 @@ impl DetailPane {
     ) {
         let same_model =
             self.model.as_ref().map(Entity::entity_id) == model.as_ref().map(Entity::entity_id);
-        if same_model && self.oid == oid && self.between.is_none() {
-            return;
+        if same_model && self.between.is_none() {
+            if self.oid == oid {
+                // Back on the commit still shown before the next one arrived.
+                self.incoming = None;
+                return;
+            }
+            if let (Some(model), Some(oid)) = (&model, oid) {
+                if self.incoming.as_ref().is_some_and(|next| next.oid == oid) {
+                    return;
+                }
+                if self.can_wait_for_the_next() {
+                    let model = model.clone();
+                    self.read_ahead(&model, oid, cx);
+                    return;
+                }
+            }
         }
         self.reset(model, oid, same_model, cx);
+        self.diff_pane.update(cx, DiffPane::clear);
         if let (Some(model), Some(oid)) = (self.model.clone(), oid) {
             self.read(&model, oid, cx);
             self.signature_task =
                 Some(model.update(cx, |model, cx| model.read_signatures(vec![oid], cx)));
             self.start_rest(cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether what is shown is whole, so it can stay while the next commit is read.
+    fn can_wait_for_the_next(&self) -> bool {
+        self.editor.is_none()
+            && matches!(self.detail, Part::Loaded(_))
+            && matches!(self.files, Part::Loaded(_))
+    }
+
+    /// Reads `oid` while the commit shown stays ([`Incoming`]).
+    fn read_ahead(
+        &mut self,
+        model: &Entity<RepositoryModel>,
+        oid: Oid,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let patience = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::LOADING_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.incoming.as_ref().is_some_and(|next| next.oid == oid) {
+                    this.show_incoming(cx);
+                }
+            });
+        });
+        // The previous one's reads stop with it.
+        self.incoming = Some(Incoming {
+            oid,
+            detail: Part::Loading,
+            files: Part::Loading,
+            detail_task: None,
+            files_task: None,
+            _patience: patience,
+        });
+        self.read(model, oid, cx);
+    }
+
+    /// Replaces the commit shown with the incoming one: with what has been read of it, and
+    /// its loading state for the rest.
+    fn show_incoming(&mut self, cx: &mut Context<'_, Self>) {
+        let (Some(next), Some(model)) = (self.incoming.take(), self.model.clone()) else {
+            return;
+        };
+        self.reset(Some(model.clone()), Some(next.oid), true, cx);
+        self.detail_task = next.detail_task;
+        self.files_task = next.files_task;
+        self.signature_task =
+            Some(model.update(cx, |model, cx| model.read_signatures(vec![next.oid], cx)));
+        self.start_rest(cx);
+        if !matches!(next.detail, Part::Loading) {
+            self.take_detail(next.detail, cx);
+        }
+        match next.files {
+            // The diff pane replaces the last commit's diff when the new one is read.
+            files @ Part::Loaded(_) => self.take_files(files, &model, next.oid, cx),
+            files => {
+                self.files = files;
+                self.diff_pane.update(cx, DiffPane::clear);
+            }
         }
         cx.notify();
     }
@@ -440,6 +539,7 @@ impl DetailPane {
             return;
         }
         self.reset(Some(model.clone()), cursor, same_model, cx);
+        self.diff_pane.update(cx, DiffPane::clear);
         self.between = Some(between.clone());
         self.read_between(model, between, cx);
         cx.notify();
@@ -476,7 +576,7 @@ impl DetailPane {
         Some(extras.listed.iter().map(|(oid, _)| *oid).collect())
     }
 
-    /// Forgets what is shown and takes `model` and `oid`.
+    /// Forgets what is shown and takes `model` and `oid`. The diff pane is left to the caller.
     fn reset(
         &mut self,
         model: Option<Entity<RepositoryModel>>,
@@ -493,6 +593,7 @@ impl DetailPane {
         }
         self.model = model;
         self.oid = oid;
+        self.incoming = None;
         self.showing += 1;
         self.between = None;
         self.between_from = None;
@@ -516,7 +617,6 @@ impl DetailPane {
         self.files_scroll = UniformListScrollHandle::new();
         self.signature_task = None;
         self.page.reset(oid);
-        self.diff_pane.update(cx, DiffPane::clear);
     }
 
     /// Reads the files of `between`, then (for a crooked selection) what else its diff holds.
@@ -681,6 +781,8 @@ impl DetailPane {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        // The editor is for the commit selected, not for the one it replaces.
+        self.show_incoming(cx);
         let area = cx.new(|cx| TextArea::new(cx).placeholder("Commit message").rows(4, 14));
         let events = cx.subscribe(&area, |this, area, event: &TextAreaEvent, cx| match event {
             TextAreaEvent::Confirmed => {
@@ -745,51 +847,92 @@ impl DetailPane {
     fn read(&mut self, model: &Entity<RepositoryModel>, oid: Oid, cx: &mut Context<'_, Self>) {
         if let Some(repository) = model.read(cx).repository().cloned() {
             let read = cx.background_spawn(async move { repository.commit(oid) });
-            self.detail_task = Some(cx.spawn(async move |this, cx| {
-                let detail = read.await;
+            let task = cx.spawn(async move |this, cx| {
+                let detail = match read.await {
+                    Ok(detail) => Part::Loaded(Arc::new(detail)),
+                    Err(error) => Part::Failed(error.to_string().into()),
+                };
                 let _ = this.update(cx, |this, cx| {
-                    if this.oid != Some(oid) {
-                        return;
+                    if let Some(next) = this.incoming.as_mut().filter(|next| next.oid == oid) {
+                        next.detail = detail;
+                        this.show_incoming_if_read(cx);
+                    } else if this.oid == Some(oid) {
+                        this.take_detail(detail, cx);
                     }
-                    this.detail = match detail {
-                        Ok(detail) => {
-                            this.co_authors = Arc::new(co_authors(&detail.message));
-                            Part::Loaded(Arc::new(detail))
-                        }
-                        Err(error) => Part::Failed(error.to_string().into()),
-                    };
-                    this.look_up_pulls(cx);
-                    cx.notify();
                 });
-            }));
+            });
+            match &mut self.incoming {
+                Some(next) => next.detail_task = Some(task),
+                None => self.detail_task = Some(task),
+            }
         } else {
-            self.detail = Part::Failed("The repository isn't open".into());
+            let failed = Part::Failed("The repository isn't open".into());
+            match &mut self.incoming {
+                Some(next) => next.detail = failed,
+                None => self.detail = failed,
+            }
         }
         let files = model.update(cx, |model, cx| model.commit_files(oid, cx));
         let model = model.clone();
-        self.files_task = Some(cx.spawn(async move |this, cx| {
-            let files = files.await;
+        let task = cx.spawn(async move |this, cx| {
+            let files = match files.await {
+                Ok(files) => Part::Loaded(CommitFiles { files, lines: None }),
+                Err(error) => Part::Failed(error.to_string().into()),
+            };
             let _ = this.update(cx, |this, cx| {
-                if this.oid != Some(oid) {
-                    return;
+                if let Some(next) = this.incoming.as_mut().filter(|next| next.oid == oid) {
+                    next.files = files;
+                    this.show_incoming_if_read(cx);
+                } else if this.oid == Some(oid) {
+                    this.take_files(files, &model, oid, cx);
                 }
-                match files {
-                    Ok(files) => {
-                        this.selected_file = (!files.is_empty()).then_some(0);
-                        let shows_a_diff = this.selected_file.is_some();
-                        this.files = Part::Loaded(CommitFiles { files, lines: None });
-                        this.show_file(cx);
-                        if shows_a_diff {
-                            this.lines_after_diff = Some((model.clone(), oid));
-                        } else {
-                            this.read_line_counts(&model, oid, cx);
-                        }
-                    }
-                    Err(error) => this.files = Part::Failed(error.to_string().into()),
-                }
-                cx.notify();
             });
-        }));
+        });
+        match &mut self.incoming {
+            Some(next) => next.files_task = Some(task),
+            None => self.files_task = Some(task),
+        }
+    }
+
+    /// Shows the incoming commit once both of its reads have ended.
+    fn show_incoming_if_read(&mut self, cx: &mut Context<'_, Self>) {
+        let read = self.incoming.as_ref().is_some_and(|next| {
+            !matches!(next.detail, Part::Loading) && !matches!(next.files, Part::Loading)
+        });
+        if read {
+            self.show_incoming(cx);
+        }
+    }
+
+    fn take_detail(&mut self, detail: Part<Arc<CommitDetail>>, cx: &mut Context<'_, Self>) {
+        if let Part::Loaded(detail) = &detail {
+            self.co_authors = Arc::new(co_authors(&detail.message));
+        }
+        self.detail = detail;
+        self.look_up_pulls(cx);
+        cx.notify();
+    }
+
+    /// Takes the file list and shows its first file's diff.
+    fn take_files(
+        &mut self,
+        files: Part<CommitFiles>,
+        model: &Entity<RepositoryModel>,
+        oid: Oid,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.files = files;
+        if let Part::Loaded(files) = &self.files {
+            self.selected_file = (!files.files.is_empty()).then_some(0);
+            let shows_a_diff = self.selected_file.is_some();
+            self.show_file(cx);
+            if shows_a_diff {
+                self.lines_after_diff = Some((model.clone(), oid));
+            } else {
+                self.read_line_counts(model, oid, cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Reads the commit's line counts after its file list is up and the first file's diff has

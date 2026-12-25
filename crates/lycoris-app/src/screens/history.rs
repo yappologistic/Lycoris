@@ -439,6 +439,16 @@ impl HistoryScreen {
         self.detail.read(cx).selected_file().map(ToOwned::to_owned)
     }
 
+    /// The commit chosen and the file whose diff shows, for a command to act on. While the
+    /// last commit is still on screen, this is already the next one, whose file is not known.
+    pub fn chosen(&self, cx: &App) -> (Option<Oid>, Option<BString>) {
+        let detail = self.detail.read(cx);
+        match detail.incoming() {
+            Some(next) => (Some(next), None),
+            None => (detail.oid(), self.detail_file(cx)),
+        }
+    }
+
     /// The commit the detail shows.
     pub fn detail_commit(&self, cx: &App) -> Option<Oid> {
         self.detail.read(cx).oid()
