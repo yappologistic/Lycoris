@@ -156,11 +156,26 @@ impl FilterMenuButton {
         if self.choices == choices {
             return;
         }
+        // The highlighted row, by what it says: the choices around it may be others now.
+        let row = self
+            .highlighted
+            .and_then(|row| self.shown(cx).get(row).copied());
+        let kept = row.map(|row| row.and_then(|index| self.choices.get(index).cloned()));
         self.choices = choices;
         if matches!(self.value, FilterValue::Choice(index) if index >= self.choices.len()) {
             self.value = FilterValue::Any;
         }
-        self.set_highlight(self.default_highlight(cx));
+        let highlight = match kept {
+            // One that is gone leaves nothing highlighted, so Enter takes no other one.
+            Some(kept) => self.shown(cx).iter().position(|row| {
+                let text = row.and_then(|index| self.choices.get(index));
+                text == kept.as_ref()
+            }),
+            None => self.default_highlight(cx),
+        };
+        if highlight != self.highlighted {
+            self.set_highlight(highlight);
+        }
         cx.notify();
     }
 

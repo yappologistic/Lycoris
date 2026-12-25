@@ -151,6 +151,12 @@ impl CodeView {
     /// Shows `source`, the contents of the file at `path` (which picks the language, or else
     /// the source's `#!` line). The view scrolls to the top; a find query stays and runs again.
     pub fn set_source(&mut self, path: &Path, source: Arc<[u8]>, cx: &mut Context<'_, Self>) {
+        self.replace_source(path, source, cx);
+        self.run_find(true, cx);
+    }
+
+    /// Everything of [`CodeView::set_source`] but the find.
+    fn replace_source(&mut self, path: &Path, source: Arc<[u8]>, cx: &mut Context<'_, Self>) {
         self.language = Language::detect(path, &source);
         self.lines = line_ranges(&source);
         self.source = source;
@@ -166,7 +172,6 @@ impl CodeView {
         self.list
             .reset_with_uniform_height(self.lines.len(), line_height);
         self.start_highlighting(cx);
-        self.run_find(cx);
         cx.notify();
     }
 
@@ -179,13 +184,19 @@ impl CodeView {
         }
         let top = self.list.logical_scroll_top();
         let cursor = self.cursor;
-        self.set_source(path, source, cx);
+        let scroll_x = self.scroll_x;
+        // A search that has not shown its first match yet still does.
+        let searching = self.find_task.is_some();
+        self.replace_source(path, source, cx);
+        self.scroll_x = scroll_x;
+        self.clamp_scroll_x();
         let last = self.lines.len().saturating_sub(1);
         self.cursor = cursor.map(|line| line.min(last));
         self.list.scroll_to(ListOffset {
             item_ix: top.item_ix.min(last),
             offset_in_item: top.offset_in_item,
         });
+        self.run_find(searching, cx);
     }
 
     /// The number of lines.
@@ -223,7 +234,7 @@ impl CodeView {
     /// [`CodeViewEvent::FindChanged`] follows and the first match scrolls into view.
     pub fn find(&mut self, query: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
         self.query = query.into();
-        self.run_find(cx);
+        self.run_find(true, cx);
     }
 
     /// The current match and the number of matches, or `None` without a query.
@@ -293,7 +304,9 @@ impl CodeView {
         }));
     }
 
-    fn run_find(&mut self, cx: &mut Context<'_, Self>) {
+    /// Finds the query's matches in the background, then scrolls to the first one below the
+    /// top row when `reveal` is set.
+    fn run_find(&mut self, reveal: bool, cx: &mut Context<'_, Self>) {
         self.find_task = None;
         self.matches.clear();
         self.matches_by_line.clear();
@@ -335,7 +348,9 @@ impl CodeView {
                 this.matches = matches;
                 this.matches_by_line = by_line;
                 this.find_task = None;
-                this.reveal_current_match();
+                if reveal {
+                    this.reveal_current_match();
+                }
                 cx.emit(CodeViewEvent::FindChanged);
                 cx.notify();
             })

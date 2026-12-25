@@ -268,6 +268,39 @@ fn in_a_narrow_row_only_a_set_filter_gives_up_width(cx: &mut TestAppContext) {
     );
 }
 
+/// Choices read again while the menu is open leave the highlight on the choice it was on.
+#[gpui::test]
+fn the_highlight_stays_on_its_choice_when_the_choices_change(cx: &mut TestAppContext) {
+    let names = |names: &[&'static str]| -> Vec<SharedString> {
+        names.iter().map(|name| SharedString::from(*name)).collect()
+    };
+    let (host, cx) = setup(cx, |filter| filter, names(&["build", "docs", "test"]));
+    let filter = open(&host, cx);
+    cx.simulate_keystrokes("down down");
+    filter.update(cx, |filter, cx| {
+        filter.set_choices(names(&["audit", "build", "docs", "test"]), cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    filter.read_with(cx, |filter, _| {
+        assert_eq!(filter.value_text().as_deref(), Some("docs"));
+    });
+
+    // Gone: Enter takes no other one.
+    open(&host, cx);
+    cx.simulate_keystrokes("down");
+    filter.update(cx, |filter, cx| {
+        filter.set_choices(names(&["audit", "build", "docs"]), cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    filter.read_with(cx, |filter, _| {
+        assert_eq!(filter.value_text().as_deref(), Some("docs"));
+    });
+}
+
 #[gpui::test]
 fn the_list_scrolls_to_the_highlighted_choice(cx: &mut TestAppContext) {
     let choices = (1..=30).map(|n| format!("branch-{n}").into()).collect();
