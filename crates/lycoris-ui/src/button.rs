@@ -25,7 +25,7 @@ use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, Colors, metrics};
 
 use crate::{
-    Icon, Interaction, Spinner, StyledExt as _, Surface, Tooltip,
+    HoverFill as _, Icon, Interaction, Spinner, StyledExt as _, Surface, Tooltip,
     interaction::{component_focus, focus_ring, is_focus_visible, keep_focus_on_press},
 };
 
@@ -78,7 +78,7 @@ impl Look {
         Self { fill, border, text }
     }
 
-    /// Applies this look to a hover or active style refinement.
+    /// Applies this look to an active style refinement.
     fn apply(self, style: StyleRefinement) -> StyleRefinement {
         let style = style.text_color(self.text);
         let style = match self.fill {
@@ -377,8 +377,10 @@ impl RenderOnce for Button {
             .when(!inert, |button| {
                 keep_focus_on_press(button)
                     .track_focus(&focus)
-                    .hover(move |style| hover.apply(style))
                     .active(move |style| pressed.apply(style))
+            })
+            .hover_fill_with(hover.fill.filter(|_| !inert), move |style| {
+                style.text_color(hover.text)
             })
             .when_some(self.icon, |button, icon| {
                 button.child(Icon::new(icon).size(metrics::ICON_SM).color(look.text))
@@ -572,9 +574,9 @@ impl RenderOnce for IconButton {
             .when(!self.disabled, |button| {
                 keep_focus_on_press(button)
                     .track_focus(&focus)
-                    .hover(move |style| style.bg(hover))
                     .active(move |style| style.bg(colors.pressed))
             })
+            .hover_fill((!self.disabled).then_some(hover))
             .child(
                 svg()
                     .path(self.icon.path())
@@ -709,7 +711,7 @@ impl RenderOnce for ToolbarButton {
             .whitespace_nowrap()
             .when_some(fill, gpui::Styled::bg)
             .track_focus(&focus)
-            .hover(move |style| style.bg(colors.hover_app))
+            .hover_fill(colors.hover_app)
             .active(move |style| style.bg(colors.pressed))
             .when_some(self.icon, |button, icon| button.child(Icon::new(icon)))
             .child(self.label)

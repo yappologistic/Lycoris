@@ -62,9 +62,9 @@ use lycoris_state::{
 use lycoris_store::RepoId;
 use lycoris_theme::{ActiveTheme as _, Elevation, metrics};
 use lycoris_ui::{
-    Banner, Button, EmptyState, IconButton, Menu, MenuEntry, Placeholder, PopoverAnchor,
-    RowSelection, ScrollbarOverlay, Spinner, StyledExt as _, TextInput, TextInputEvent, Tone,
-    ToolbarButton, popover_at, row_menu_anchor,
+    Banner, Button, EmptyState, HoverFill as _, IconButton, Menu, MenuEntry, Placeholder,
+    PopoverAnchor, RowSelection, ScrollbarOverlay, Spinner, StyledExt as _, TextInput,
+    TextInputEvent, Tone, ToolbarButton, popover_at, row_menu_anchor,
 };
 
 use super::abilities::{Abilities, DropVerdict, RepoFacts, drop_verdict};
@@ -2183,7 +2183,7 @@ impl CommitList {
             .whitespace_nowrap()
             .type_style(theme.typography.md())
             .cursor_pointer()
-            .hover(move |style| style.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .children(gutter)
             .child(
                 div()

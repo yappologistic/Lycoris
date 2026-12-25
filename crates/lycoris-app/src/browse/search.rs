@@ -35,8 +35,8 @@ use gpui::{
 use lycoris_git::{GitError, GrepMatch, GrepOutcome, GrepQuery, Oid, Repository};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, CheckState, Checkbox, ScrollbarOverlay, StyledExt as _, TextInput,
-    TextInputEvent, count,
+    Button, ButtonSize, CheckState, Checkbox, HoverFill as _, ScrollbarOverlay, StyledExt as _,
+    TextInput, TextInputEvent, count,
 };
 
 use super::actions::{NextResult, PreviousResult, ToggleCase, ToggleRegex};
@@ -521,9 +521,7 @@ impl CodeSearch {
                         .font_features(code_features.clone())
                         .type_style(typography.code_sm())
                         .when(selected, |row| row.bg(colors.accent_subtle))
-                        .when(!selected, |row| {
-                            row.hover(move |style| style.bg(colors.hover_panel))
-                        })
+                        .hover_fill((!selected).then_some(colors.hover_panel))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected = Some(position);
                             this.open(index, cx);

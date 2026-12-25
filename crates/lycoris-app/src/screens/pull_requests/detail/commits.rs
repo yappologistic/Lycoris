@@ -32,8 +32,8 @@ use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::{CiDot, CiState};
 use lycoris_ui::menu_actions::{Confirm, SelectNext, SelectPrevious};
 use lycoris_ui::{
-    Avatar, AvatarSize, DiffStat, IconButton, IconButtonSize, Menu, MenuEntry, ScrollbarOverlay,
-    StyledExt as _, Tooltip, popover_at,
+    Avatar, AvatarSize, DiffStat, HoverFill as _, IconButton, IconButtonSize, Menu, MenuEntry,
+    ScrollbarOverlay, StyledExt as _, Tooltip, popover_at,
 };
 
 use crate::clock::Age;
@@ -300,7 +300,7 @@ impl CommitsTab {
             .h(cx.theme().two_line_row_height())
             .px(cx.theme().row_padding())
             .rounded(metrics::RADIUS_MD)
-            .hover(|row| row.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .when(picked, |row| row.bg(colors.accent_subtle))
             .when(highlighted, |row| row.bg(colors.sel_panel))
             .tooltip(Tooltip::builder("Show changes", None))

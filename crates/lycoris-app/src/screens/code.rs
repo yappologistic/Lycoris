@@ -55,7 +55,7 @@ use lycoris_state::{NewNotice, RefreshScope, github_remote};
 use lycoris_store::RepoId;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, EmptyState, Icon, IconButton, IconButtonSize, Placeholder,
+    Button, ButtonSize, EmptyState, HoverFill as _, Icon, IconButton, IconButtonSize, Placeholder,
     ScrollbarOverlay, Splitter, StyledExt as _,
 };
 
@@ -1112,7 +1112,7 @@ impl CodeScreen {
                     .h(metrics::CHIP_HEIGHT)
                     .rounded(metrics::RADIUS_SM)
                     .bg(colors.chip_fill)
-                    .hover(move |style| style.bg(colors.hover_panel))
+                    .hover_fill(colors.hover_panel)
                     .font_family(typography.code_family.clone())
                     .type_style(typography.code_sm())
                     .text_color(colors.text_secondary)
@@ -1229,9 +1229,7 @@ impl CodeScreen {
                     .pr(padding)
                     .rounded(metrics::RADIUS_MD)
                     .when_some(fill, gpui::Styled::bg)
-                    .when(fill.is_none(), |row| {
-                        row.hover(move |style| style.bg(colors.hover_panel))
-                    })
+                    .hover_fill(fill.is_none().then_some(colors.hover_panel))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus_handle.focus(window, cx);
                         this.activate(path.clone(), kind, window, cx);

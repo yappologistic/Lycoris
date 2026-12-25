@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, Rgba, Styled as _, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
-use lycoris_ui::HoverFill as _;
+use lycoris_ui::{Button, HoverFill as _};
 
 use crate::support::init;
 
@@ -184,4 +184,30 @@ fn under_reduced_motion_the_hover_fill_is_there_in_the_first_frame(cx: &mut Test
     point_at(row, cx);
     assert_eq!(fill_of("row-0", cx).unwrap().a, 1.);
     assert!(!frame_after(FRAME, cx));
+}
+
+/// A button whose fill at rest is not transparent.
+fn button((): (), _: &mut Window, _: &mut Context<'_, Scene<()>>) -> gpui::AnyElement {
+    div()
+        .flex()
+        .child(Button::new("save", "Save").on_click(|_, _, _| {}))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_filled_button_moves_from_its_fill_to_its_hover_fill(cx: &mut TestAppContext) {
+    let (_, cx) = open((), button, cx);
+    let rest = Rgba::from(fill_of("save", cx).unwrap());
+    let button = center("save", cx);
+    point_at(button, cx);
+    let first = Rgba::from(fill_of("save", cx).unwrap());
+    frames_until_settled(cx);
+    let hover = Rgba::from(fill_of("save", cx).unwrap());
+    assert_ne!(rest, hover);
+    // Opaque all the way: what lies behind never shines through.
+    assert_eq!((rest.a, first.a, hover.a), (1., 1., 1.));
+    let between = |low: f32, value: f32, high: f32| {
+        value >= low.min(high) - 1e-3 && value <= low.max(high) + 1e-3
+    };
+    assert!(between(rest.r, first.r, hover.r) && first != hover);
 }

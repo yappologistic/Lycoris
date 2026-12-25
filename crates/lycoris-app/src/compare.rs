@@ -53,8 +53,8 @@ use lycoris_git::{BranchKind, ChangedFile, ComparedSide, Comparison, GitError, M
 use lycoris_state::{NewNotice, ReadError, RepoSnapshot, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Elevation, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, IconButton, IconButtonSize, Placeholder, ScrollbarOverlay, StyledExt as _,
-    Tabs, Tooltip,
+    Button, ButtonSize, HoverFill as _, IconButton, IconButtonSize, Placeholder, ScrollbarOverlay,
+    StyledExt as _, Tabs, Tooltip,
 };
 
 pub use actions::{
@@ -876,9 +876,7 @@ impl CompareSheet {
                         .h(height)
                         .px(padding)
                         .when(is_selected, |row| row.bg(colors.accent_subtle))
-                        .when(!is_selected, |row| {
-                            row.hover(|row| row.bg(colors.hover_panel))
-                        })
+                        .hover_fill((!is_selected).then_some(colors.hover_panel))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.list_focus.focus(window, cx);
                             this.select(index, cx);

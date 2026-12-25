@@ -34,8 +34,8 @@ use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, metrics};
 
 use crate::{
-    Icon, PopoverAnchor, PopoverSurface, StyledExt as _, TextInput, TextInputEvent, Tooltip,
-    text_actions,
+    HoverFill as _, Icon, PopoverAnchor, PopoverSurface, StyledExt as _, TextInput, TextInputEvent,
+    Tooltip, text_actions,
 };
 
 /// What a filter is set to.
@@ -449,9 +449,7 @@ impl Render for FilterMenuButton {
             .pr_1p5()
             .rounded(metrics::RADIUS_MD)
             .bg(fill)
-            .when(!self.open, |trigger| {
-                trigger.hover(move |style| style.bg(hover))
-            })
+            .hover_fill((!self.open).then_some(hover))
             .cursor_pointer()
             .type_style(theme.typography.md())
             .text_color(colors.text_secondary)

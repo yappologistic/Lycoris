@@ -10,7 +10,7 @@ use gpui::{
 };
 use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Icon, IconButton, Menu, PopoverAnchor, StyledExt as _};
+use lycoris_ui::{HoverFill as _, Icon, IconButton, Menu, PopoverAnchor, StyledExt as _};
 
 use super::{Shell, TitlebarSlot, window_frame};
 use crate::{keymap, palette};
@@ -131,7 +131,7 @@ fn palette_trigger(window: &Window, cx: &mut Context<'_, Shell>) -> impl IntoEle
         .child(Icon::new(IconName::Search).size(metrics::ICON_SM))
         .child(div().flex_1().min_w_0().truncate().child("Search or run a command"))
         .children(keys)
-        .hover(move |style| style.bg(colors.field_hover_app))
+        .hover_fill(colors.field_hover_app)
         // The trigger sits on the drag area: its press must not start a window move.
         .on_mouse_down(MouseButton::Left, on_press)
 }
