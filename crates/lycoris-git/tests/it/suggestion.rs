@@ -461,11 +461,37 @@ fn local_lines_git_does_not_see_are_not_committed() {
         );
 
         let said = outcome.unwrap_err().to_string();
-        let advice = format!("git update-index --no-{flag} a.txt");
+        let advice = format!("Run `git update-index --no-{flag}` on it");
         assert!(said.contains(&advice), "{said}");
         assert_eq!(head(&repo), before);
         assert_eq!(repo.read("a.txt"), b"one\ntwo\nmine alone\n");
     }
+}
+
+/// A file outside a sparse checkout has the flag for good reason: without it, it would count as
+/// deleted. So the message does not say to take it away.
+#[test]
+fn a_file_outside_the_sparse_checkout_is_refused_with_its_own_advice() {
+    let repo = TestRepo::script("write out/b.txt one\ncommit first");
+    repo.git(&["update-index", "--skip-worktree", "out/b.txt"]);
+    let file = repo.path().join("out/b.txt");
+    std::fs::remove_file(&file).unwrap();
+    let before = head(&repo);
+
+    let outcome = open(&repo).apply_suggestion(
+        before,
+        &suggestion("out/b.txt", 1, 1, "ONE"),
+        &reviewer_commit(),
+        &Interrupt::new(),
+    );
+
+    assert_eq!(
+        outcome.unwrap_err().to_string(),
+        "out/b.txt is not checked out here, so the suggestion can't be committed. Add its \
+         folder to the sparse checkout, then try again."
+    );
+    assert_eq!(head(&repo), before);
+    assert!(!file.exists(), "nothing is written");
 }
 
 /// A hook that removes the file and refuses the commit: the file comes back, and what the hook

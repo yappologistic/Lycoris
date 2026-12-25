@@ -282,12 +282,21 @@ impl Repository {
         };
         if let Some(flag) = flag {
             let path = &suggestion.path;
-            return Err(GitError::Refused {
-                reason: format!(
+            let on_disk = std::fs::symlink_metadata(self.work_dir().join(path)).is_ok();
+            let reason = if flag == "skip-worktree" && !on_disk {
+                // Outside a sparse checkout. Taking the flag away would make the file count as
+                // deleted.
+                format!(
+                    "{path} is not checked out here, so the suggestion can't be committed. Add \
+                     its folder to the sparse checkout, then try again."
+                )
+            } else {
+                format!(
                     "Git was told to ignore changes to {path}, so your own could be committed \
-                     unseen. Run `git update-index --no-{flag} {path}`, then try again."
-                ),
-            });
+                     unseen. Run `git update-index --no-{flag}` on it, then try again."
+                )
+            };
+            return Err(GitError::Refused { reason });
         }
         let entry = entry.and_then(|entry| entry.get(2..));
         let regular = match (entry, entries.next()) {
