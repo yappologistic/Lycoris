@@ -487,7 +487,8 @@ fn a_chosen_worktree_or_branch_that_is_gone_leaves_nothing_chosen(cx: &mut TestA
     app.repo()
         .git(&["worktree", "remove", gone.to_str().unwrap()]);
     reread(cx);
-    assert!(!switcher.read_with(cx, WorktreeSwitcher::rows).is_empty());
+    let rows = switcher.read_with(cx, WorktreeSwitcher::rows);
+    assert!(rows.iter().any(|row| row.path != gone), "a match is left");
     assert_eq!(chosen(cx), None);
     let left = git_worktrees(app.repo());
     switcher.update_in(cx, WorktreeSwitcher::remove_highlighted);
