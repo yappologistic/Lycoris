@@ -835,8 +835,9 @@ impl CommitList {
         if let (Some(anchor), Some(cursor)) =
             (self.shown_position(anchor), self.shown_position(cursor))
         {
-            self.reveal = None;
-            self.select(Selection::single(anchor).extend_to(cursor), cx);
+            let selection = Selection::single(anchor).extend_to(cursor);
+            let restoring = self.restoring.take();
+            self.select_rows(selection, restoring, cx);
             return true;
         }
         let exhausted = if self.search.active() {
@@ -851,10 +852,10 @@ impl CommitList {
                 .is_some_and(|restoring| self.log.len() >= restoring.until);
         if exhausted || given_up {
             self.reveal = None;
-            if let Some(Restoring { before, .. }) = self.restoring.take() {
+            if let Some(restoring) = self.restoring.take() {
                 // Its commit is not in the walk any more: the rows selected before the
                 // reload are selected again, as far as the list has them.
-                self.select(before, cx);
+                self.select_rows(restoring.before, Some(restoring), cx);
             }
         }
         false
@@ -1640,16 +1641,29 @@ impl CommitList {
 
     // ---- Selection ----
 
+    /// Selects the rows the user asked for and brings them into view.
     fn select(&mut self, selection: Selection, cx: &mut Context<'_, Self>) {
+        self.select_rows(selection, None, cx);
+    }
+
+    /// Selects rows: the user's choice, or (`restored`) the ones a reload brings back, which
+    /// come into view only when they were there before.
+    fn select_rows(
+        &mut self,
+        selection: Selection,
+        restored: Option<Restoring>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(selection) = selection.clamp(self.shown_len()) else {
             return;
         };
-        self.pending_steps = 0;
-        // A selection made now replaces one still waiting for its rows to load. Made while the
-        // rows are read again, it moves the place to keep; the one a reload brings back does not.
+        // ↑/↓ typed while a reload looked for its rows go on from them.
+        let steps = std::mem::take(&mut self.pending_steps);
+        // A selection made now replaces one still waiting for its rows to load.
         self.reveal = None;
-        let restoring = self.restoring.take();
-        if restoring.is_none()
+        self.restoring = None;
+        // Made while the rows are read again, the user's choice moves the place to keep.
+        if restored.is_none()
             && let Some(place) = &mut self.place
         {
             place.scrolled = None;
@@ -1668,7 +1682,7 @@ impl CommitList {
         if self.restore.is_some() {
             self.restore = self.selected_run();
         }
-        if restoring.is_none_or(|restoring| restoring.into_view) {
+        if restored.is_none_or(|restored| restored.into_view) {
             self.scroll
                 .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
         }
@@ -1676,12 +1690,19 @@ impl CommitList {
         self.load_more_if_needed(cx);
         cx.emit(CommitListEvent::SelectionChanged);
         cx.notify();
+        if restored.is_some() {
+            self.pending_steps = steps;
+            self.apply_pending_steps(cx);
+        }
     }
 
     fn step(&mut self, down: bool, extend: bool, cx: &mut Context<'_, Self>) {
         let Some(selection) = self.selection else {
-            if self.load == Load::Loading {
-                // The first page is on its way: it selects the first row, then these apply.
+            let looked_for =
+                self.load == Load::Ready && self.restoring.is_some() && !self.search.active();
+            if self.load == Load::Loading || looked_for {
+                // The first page is on its way, or the rows selected before a reload are
+                // looked for: once they are selected, these apply.
                 self.pending_steps += if down { 1 } else { -1 };
                 return;
             }
