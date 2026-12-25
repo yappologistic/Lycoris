@@ -41,8 +41,8 @@ use std::collections::HashMap;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseUpEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
 use lycoris_git::RemoteRepo;
@@ -815,6 +815,8 @@ pub(crate) struct FilterBar {
     /// The highlighted entry of the open menu, once the pointer or ↑/↓ chose one; until
     /// then the first entry that is part of the filter, else the first ([`highlight`]).
     highlighted: Option<usize>,
+    /// Keeps the highlighted entry of the open menu in view.
+    scroll: ScrollHandle,
     /// What had focus before the menu opened.
     restore_focus: Option<FocusHandle>,
     buttons: Vec<(MenuId, FocusHandle)>,
@@ -869,6 +871,7 @@ impl FilterBar {
             just_closed: None,
             search,
             highlighted: None,
+            scroll: ScrollHandle::new(),
             restore_focus: None,
             buttons,
             _subscriptions: subscriptions,
@@ -1106,6 +1109,17 @@ impl FilterBar {
         };
         cx.stop_propagation();
         self.highlighted = Some(next);
+        // The headings are rows of the list too.
+        let mut heading = None;
+        let headings = shown
+            .iter()
+            .take(next + 1)
+            .filter(|item| {
+                item.heading.is_some()
+                    && item.heading != std::mem::replace(&mut heading, item.heading)
+            })
+            .count();
+        self.scroll.scroll_to_item(next + headings);
         cx.notify();
     }
 
@@ -1279,10 +1293,12 @@ impl FilterBar {
                         surface.child(
                             div()
                                 .id("filter-bar-choices")
+                                .debug_selector(|| "filter-bar-choices".into())
                                 .flex()
                                 .flex_col()
                                 .max_h(metrics::FILTER_MENU_LIST_HEIGHT)
                                 .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
                                 .children(rows),
                         )
                     }),

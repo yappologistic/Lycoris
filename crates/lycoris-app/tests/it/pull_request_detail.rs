@@ -899,6 +899,88 @@ fn the_label_picker_adds_a_label_with_the_documented_request(cx: &mut TestAppCon
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// The list of a picker follows the highlight: ↑ from the first of forty labels goes to the
+/// last, which is then in view.
+#[gpui::test]
+fn the_label_picker_scrolls_to_the_highlighted_label(cx: &mut TestAppContext) {
+    let labels: Vec<Value> = (1..=40)
+        .map(|label| json!({ "name": format!("area-{label:02}"), "color": "0e8a16", "description": null }))
+        .collect();
+    let mut rest = conversation();
+    rest.push(get(
+        "https://api.github.com/repos/octocat/Hello-World/labels?per_page=100",
+        json!(labels),
+    ));
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    click("meta-labels-edit", cx);
+    let in_view = |label: &'static str, cx: &mut VisualTestContext| {
+        redraw(cx);
+        let list = cx.debug_bounds("picker-rows").expect("the list is drawn");
+        let row = cx.debug_bounds(label).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(
+        !in_view("label-area-40", cx),
+        "the last label needs a scroll"
+    );
+    cx.simulate_keystrokes("up");
+    assert!(
+        in_view("label-area-40", cx),
+        "the highlighted label is seen"
+    );
+    cx.simulate_keystrokes("down");
+    assert!(!in_view("label-area-40", cx) && in_view("label-area-02", cx));
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// Typing in the milestone picker and pressing Enter picks the milestone typed: "No
+/// milestone" is a row like the others, not one that stays first whatever was typed.
+#[gpui::test]
+fn enter_in_the_milestone_picker_picks_what_was_typed(cx: &mut TestAppContext) {
+    let next = json!({
+        "number": 5, "title": "v1.3", "due_on": null, "state": "open", "description": null
+    });
+    let mut rest = conversation();
+    rest.push(get(
+        "https://api.github.com/repos/octocat/Hello-World/milestones?state=open&sort=due_on&direction=asc&per_page=100",
+        json!([
+            { "number": 4, "title": "v1.2", "due_on": "2026-12-20T08:00:00Z",
+              "state": "open", "description": null },
+            next
+        ]),
+    ));
+    rest.push(exchange(
+        json!({
+            "method": "PATCH",
+            "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347",
+            "body": { "milestone": 5 }
+        }),
+        200,
+        json!({ "number": 1347, "milestone": next }),
+    ));
+    rest.extend(conversation_with(|pull| {
+        pull["milestone"] = json!({ "number": 5, "title": "v1.3", "dueOn": null });
+    }));
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    click("meta-milestone-edit", cx);
+    assert!(drawn("milestone-none", cx) && drawn("milestone-5", cx));
+    cx.simulate_input("1.3");
+    redraw(cx);
+    assert!(!drawn("milestone-none", cx) && !drawn("milestone-4", cx));
+    cx.dispatch_action(lycoris_ui::text_actions::Confirm);
+    redraw(cx);
+    assert_eq!(
+        writes(&transport)
+            .into_iter()
+            .map(|(_, _, body)| body)
+            .collect::<Vec<_>>(),
+        [json!({ "milestone": 5 })]
+    );
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
 #[gpui::test]
 fn converting_to_a_draft_goes_through_graphql(cx: &mut TestAppContext) {
     let mut rest = conversation();

@@ -356,6 +356,9 @@ impl SwitcherPopover {
             (Some(at), false) => rows.get(at.saturating_sub(1)),
         };
         self.highlighted = next.copied();
+        if let Some(line) = self.highlighted {
+            self.scroll.scroll_to_item(line);
+        }
         cx.notify();
     }
 
@@ -385,14 +388,16 @@ impl SwitcherPopover {
         let Some(at) = self.highlighted.filter(|&at| self.can_arrange(at, cx)) else {
             return;
         };
-        let neighbour = if up { at.checked_sub(1) } else { Some(at + 1) };
-        let (Some(Line::Row(row)), Some(Line::Row(next))) = (
-            self.lines.get(at),
-            neighbour.and_then(|index| self.lines.get(index)),
-        ) else {
+        let Some(neighbour) = (if up { at.checked_sub(1) } else { Some(at + 1) }) else {
+            return;
+        };
+        let (Some(Line::Row(row)), Some(Line::Row(next))) =
+            (self.lines.get(at), self.lines.get(neighbour))
+        else {
             return;
         };
         let (id, next) = (row.id, next.id);
+        self.scroll.scroll_to_item(neighbour);
         move_next_to(id, next, cx);
     }
 

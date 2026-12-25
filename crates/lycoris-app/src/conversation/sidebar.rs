@@ -733,19 +733,25 @@ impl Render for MetaSidebar {
             .debug_selector(|| "meta-sidebar".into())
             .key_context("MetaSidebar Menu")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                this.move_cursor(this.cursor + 1, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
-                this.move_cursor(this.cursor.saturating_sub(1), cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(0, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(usize::MAX, cx)))
-            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
-                if let Some(section) = this.cursor_section() {
-                    this.toggle(section, window, cx);
-                }
-            }))
+            // Not while a picker is open: these keys are its own then (`pickers::move_highlight`).
+            .when(self.open.is_none(), |column| {
+                column
+                    .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                        this.move_cursor(this.cursor + 1, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                        this.move_cursor(this.cursor.saturating_sub(1), cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(0, cx)))
+                    .on_action(
+                        cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(usize::MAX, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                        if let Some(section) = this.cursor_section() {
+                            this.toggle(section, window, cx);
+                        }
+                    }))
+            })
             // The page sizes the column (`conversation::sidebar_column`).
             .w_full()
             .flex()

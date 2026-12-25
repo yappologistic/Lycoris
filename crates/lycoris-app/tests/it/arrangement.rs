@@ -597,3 +597,32 @@ fn the_window_title_is_the_apps_name_without_a_repository(cx: &mut TestAppContex
     let (_app, cx) = crate::support::TestApp::new(cx);
     assert_eq!(cx.window_title().as_deref(), Some("Lycoris"));
 }
+
+/// The switcher's list follows the highlight: past the last row that fits, ↓ scrolls.
+#[gpui::test]
+fn the_switcher_scrolls_to_the_highlighted_repository(cx: &mut TestAppContext) {
+    let repos: Vec<TestRepo> = (0..18)
+        .map(|_| TestRepo::script("write a.txt one\ncommit first"))
+        .collect();
+    let home = repos[0].home().to_owned();
+    let dirs = Dirs::new();
+    let listed_repos: Vec<&TestRepo> = repos.iter().collect();
+    let (_shell, cx) = open_app(&dirs.paths, &listed_repos, &home, cx);
+    let popover = open_switcher(cx);
+    let last = listed(&popover, cx).len() - 1;
+    let last: &'static str = Box::leak(format!("switcher-line-{last}").into_boxed_str());
+    let in_view = |line: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("repository-switcher-list")
+            .expect("the list is drawn");
+        let line = cx.debug_bounds(line).expect("the line is laid out");
+        line.top() >= list.top() && line.bottom() <= list.bottom()
+    };
+    assert!(!in_view(last, cx), "the list is longer than its popover");
+    for _ in 0..40 {
+        cx.simulate_keystrokes("down");
+    }
+    assert!(in_view(last, cx), "the highlighted repository is seen");
+}
