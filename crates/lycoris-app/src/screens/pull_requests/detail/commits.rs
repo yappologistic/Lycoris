@@ -433,7 +433,32 @@ impl CommitsTab {
             entries.push(Entry::Commit(index));
         }
         entries.push(Entry::End);
-        self.list.reset(entries.len());
+        // A new answer (a check that finished, a pushed commit) replaces the rows from the
+        // first one that differs, so what is on the screen stays there.
+        let old = self.commits.take().map(|(_, commits)| commits);
+        let same = |old_entry: &Entry, new_entry: &Entry| match (old_entry, new_entry) {
+            (Entry::Day(old), Entry::Day(new)) => old == new,
+            (Entry::Commit(before), Entry::Commit(now)) => {
+                let before = old.as_ref().and_then(|commits| commits.get(*before));
+                before.is_some_and(|before| {
+                    commits.get(*now).is_some_and(|now| before.oid == now.oid)
+                })
+            }
+            (Entry::End, Entry::End) => true,
+            _ => false,
+        };
+        let common = self
+            .entries
+            .iter()
+            .zip(&entries)
+            .take_while(|(old, new)| same(old, new))
+            .count();
+        if common == 0 {
+            self.list.reset(entries.len());
+        } else {
+            self.list
+                .splice(common..self.entries.len(), entries.len() - common);
+        }
         self.entries = entries;
         self.commits = Some((generation, commits));
     }
