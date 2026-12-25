@@ -346,6 +346,34 @@ fn removing_keeps_the_folder_and_undo_lists_it_again(cx: &mut TestAppContext) {
     assert_eq!(active_path(cx).as_deref(), Some(app.repo().path()));
 }
 
+/// A clone that ends in the background leaves the user in the repository they went on with;
+/// its toast opens the new one.
+#[gpui::test]
+fn a_clone_in_the_background_ends_without_switching_repository(cx: &mut TestAppContext) {
+    let source = TestRepo::script("write b.txt one\ncommit first");
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    let dest = app.dirs.home().join("demo");
+    let clones = cx.update(|_, cx| Clones::global(cx));
+    let request = CloneRequest {
+        name: "demo".into(),
+        url: source.path().display().to_string(),
+        dest: dest.clone(),
+        options: CloneOptions::default(),
+    };
+    clones.update(cx, |clones, cx| {
+        assert!(clones.start(request, cx));
+        clones.send_to_background(cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(active_path(cx).as_deref(), Some(app.repo().path()));
+    assert_eq!(listed(cx), vec![app.repo().path().to_owned(), dest.clone()]);
+    let toast = last_toast(cx).expect("the end is announced");
+    press(&toast, &toast.actions[0], cx);
+    assert_eq!(active_path(cx).as_deref(), Some(dest.as_path()));
+    assert!(last_toast(cx).is_none_or(|last| last.id != toast.id));
+}
+
 #[gpui::test]
 fn the_switcher_filters_and_switches(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);

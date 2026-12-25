@@ -315,6 +315,25 @@ impl Workspace {
         path: PathBuf,
         cx: &mut Context<'_, Self>,
     ) -> Task<Result<Added, AddError>> {
+        self.add_as(path, true, cx)
+    }
+
+    /// [`Workspace::add`] for work that ends behind the user's back (a clone in the
+    /// background): the active repository, if there is one, stays active.
+    pub fn add_behind(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<'_, Self>,
+    ) -> Task<Result<Added, AddError>> {
+        self.add_as(path, false, cx)
+    }
+
+    fn add_as(
+        &mut self,
+        path: PathBuf,
+        activate: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Task<Result<Added, AddError>> {
         let options = self.services.options.clone();
         let db = self.services.db.clone();
         cx.spawn(async move |this, cx| {
@@ -340,7 +359,9 @@ impl Workspace {
                         workspace.insert_model(id, work_dir, cx);
                         cx.emit(WorkspaceEvent::RepositoriesChanged);
                     }
-                    workspace.activate(id, cx);
+                    if activate || workspace.active(cx).is_none() {
+                        workspace.activate(id, cx);
+                    }
                     listed
                 })
                 .unwrap_or(false);
