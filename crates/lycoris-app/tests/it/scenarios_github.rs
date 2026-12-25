@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::operations::{dialog, last_toast};
 use crate::repositories::{open_app, sign_in, viewer};
-use crate::support::{Dirs, TestApp, app_state, test_services};
+use crate::support::{Dirs, TestApp, app_state, reads_after_writes, test_services};
 
 const NOTIFICATIONS: &str =
     "https://api.github.com/notifications?all=true&is_done=false&per_page=50";
@@ -365,7 +365,8 @@ fn a_maintainer_triages_the_inbox_in_the_morning(cx: &mut TestAppContext) {
         ),
         exchange("PUT", "https://api.github.com/notifications", 205),
     ];
-    // The listing asked again after the writes and on the poll: five times in this story.
+    // The listing asked again after the writes: five times in this story, or four when the two
+    // that mark a thread done share a read.
     exchanges.extend((0..5).map(|_| unchanged()));
     let (_app, transport, cx) = signed_in_app(&exchanges, cx);
 
@@ -490,6 +491,22 @@ fn a_maintainer_triages_the_inbox_in_the_morning(cx: &mut TestAppContext) {
         .filter(|line| line.contains("/notifications"))
         .collect();
     assert!(unexpected.is_empty(), "{unexpected:?}");
+
+    // The listing was read after every write that changes it, but for the first of the two that
+    // were confirmed close together (a muted thread stays as it is in the listing).
+    let writes = reads_after_writes(&transport, "/notifications");
+    let reads: Vec<usize> = writes.iter().map(|(_, reads)| *reads).collect();
+    assert!(
+        matches!(reads[..], [1, 0, 0, 1 | 2, 1, 1] | [1, 0, 1, 1, 1, 1]),
+        "{writes:?}"
+    );
+    let left = transport.unused();
+    assert!(
+        left.iter()
+            .all(|line| *line == format!("GET {NOTIFICATIONS}")),
+        "{left:?}"
+    );
+    transport.allow_unused("the two threads done may share one read, checked above");
 }
 
 // ---------------------------------------------------------------------------------------
