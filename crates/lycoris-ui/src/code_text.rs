@@ -263,6 +263,10 @@ pub(crate) fn columns_width(advance: Pixels, columns: usize) -> Pixels {
 
 /// The number of character cells `text` takes once tabs are expanded, capped like drawing.
 pub(crate) fn drawn_width(text: &[u8], tab_width: usize) -> usize {
+    // Most lines: one cell a byte. A view measures every line of a file it is given.
+    if text.is_ascii() && !text.contains(&b'\t') {
+        return text.len().min(MAX_DRAWN_CHARS);
+    }
     let tab_width = tab_width.max(1);
     let mut column = 0;
     for (index, ch) in text.chars().enumerate() {
@@ -676,6 +680,19 @@ mod tests {
         assert_eq!(drawn_width("héllo".as_bytes(), 4), 5);
         assert_eq!(drawn_width(b"a\tb", 4), 5);
         assert_eq!(drawn_width(b"a\tb", 2), 3);
+        assert_eq!(drawn_width(b"", 4), 0);
+        assert_eq!(
+            drawn_width(b"plain\r", 4),
+            6,
+            "a carriage return counts as before"
+        );
+        for text in ["fn main() {", "caf\u{e9}", "\u{7f}\u{1}", "x"] {
+            assert_eq!(
+                drawn_width(text.as_bytes(), 4),
+                text.chars().count(),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
