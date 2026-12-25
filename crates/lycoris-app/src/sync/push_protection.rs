@@ -418,7 +418,7 @@ impl BypassDialog {
                         this.error = Some(error.to_string().into());
                     } else {
                         // Only this dialog: a prompt sheet covering it stays.
-                        crate::file_history::close_if_shown(cx.entity_id(), window, cx);
+                        crate::shell::close_if_shown(cx.entity_id(), window, cx);
                         notices::post(
                             NewNotice::success(
                                 "GitHub will let the secret through for now. Push again.",

@@ -122,6 +122,18 @@ impl PromptSheet {
         }
     }
 
+    /// Forgets the covered dialog when it is `dialog`: its work ended while the sheet asked, so
+    /// it does not come back.
+    pub(crate) fn uncover(&mut self, dialog: EntityId) {
+        if self
+            .covered
+            .as_ref()
+            .is_some_and(|(view, _)| view.entity_id() == dialog)
+        {
+            self.covered = None;
+        }
+    }
+
     /// Shows the oldest waiting prompt, or closes when none is left (all answered, or
     /// cancelled because git exited). A closed sheet still on screen (made after its
     /// questions were withdrawn) asks a new one itself: the shell leaves new questions to the

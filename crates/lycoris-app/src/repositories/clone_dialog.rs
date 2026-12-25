@@ -64,7 +64,7 @@ use super::cloning::{self, CloneEvent, CloneRequest, CloneState, Clones};
 use super::folders;
 use super::repo_list_view;
 use crate::navigation::in_main_window;
-use crate::shell::close_dialog;
+use crate::shell::{close_dialog, close_if_shown};
 use crate::{AppState, Shell};
 
 /// The host whose repositories the GitHub tab lists.
@@ -244,7 +244,7 @@ impl CloneDialog {
             cx.subscribe_in(&path, window, Self::on_path_event),
             cx.observe(&clones, |dialog, _, cx| dialog.clones_changed(cx)),
             cx.subscribe_in(&clones, window, |_, _, event, window, cx| match event {
-                CloneEvent::Finished => close_dialog(window, cx),
+                CloneEvent::Finished => close_if_shown(cx.entity_id(), window, cx),
             }),
         ];
         if let Some(list) = &list {

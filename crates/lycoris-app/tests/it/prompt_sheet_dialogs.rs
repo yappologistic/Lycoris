@@ -4,6 +4,7 @@
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use lycoris_app::Shell;
 use lycoris_app::accounts::PromptSheet;
+use lycoris_app::branches::CreateBranchDialog;
 use lycoris_app::shortcuts::ShortcutSheet;
 use lycoris_git::credential::{Prompt, Reply};
 
@@ -112,5 +113,40 @@ fn a_sheet_with_nothing_to_ask_closes_on_escape_and_keeps_the_other_dialog(
     assert!(
         dialog::<ShortcutSheet>(&app.shell, cx).is_some(),
         "the dialog it covered comes back"
+    );
+}
+
+/// A branch is made while git asks a question for another repository. The dialog it was made
+/// in is done; the question, which git waits for, stays on screen.
+#[gpui::test]
+fn a_dialog_that_ends_behind_the_question_leaves_the_question(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.run_until_parked();
+    let create = dialog::<CreateBranchDialog>(&app.shell, cx).expect("Create branch is open");
+    cx.simulate_input("topic");
+    let access = app_state(cx, |state, cx| state.session.read(cx).git_access());
+    let reply = cx.executor().spawn(access.ask(Prompt::Passphrase {
+        key: "/home/user/.ssh/id_ed25519".to_owned(),
+    }));
+    create.update_in(cx, CreateBranchDialog::create);
+    cx.run_until_parked();
+    assert_eq!(app.repo().git(&["branch", "--show-current"]), "topic\n");
+
+    assert_eq!(waiting_prompts(cx), 1);
+    assert!(
+        dialog::<PromptSheet>(&app.shell, cx).is_some(),
+        "the question is still asked"
+    );
+    cx.simulate_input("hunter2");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(matches!(
+        cx.foreground_executor().block_test(reply),
+        Reply::Text(_)
+    ));
+    assert!(
+        app.shell.read_with(cx, |shell, _| shell.dialog().is_none()),
+        "the dialog that is done does not come back"
     );
 }

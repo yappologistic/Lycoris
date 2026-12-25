@@ -66,10 +66,10 @@ pub use picker::ComparePicker;
 use crate::clock::{self, Age};
 use crate::commands::{Availability, Category, Command, CommandRegistry};
 use crate::diff_pane::shortcut_text;
-use crate::file_history::close_if_shown;
 use crate::history::{Between, DetailPane};
 use crate::navigation::in_main_window;
 use crate::operations::{MergePicker, PreviewState, active_model, current_name};
+use crate::shell::close_if_shown;
 use crate::{AppState, Shell, notices};
 
 /// The sheet's key context.

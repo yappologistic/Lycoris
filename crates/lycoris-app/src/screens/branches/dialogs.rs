@@ -22,7 +22,7 @@ use super::delete_current::{self, SwitchFirst};
 use super::ops;
 use super::sections::sanitize_branch_name;
 use super::switch;
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 use crate::sync::verb::{current_branch, name_on_remote, remote_of};
 
 /// A checkbox handler that sets a `bool` field of the dialog `V`.
@@ -173,7 +173,7 @@ impl CreateBranchDialog {
                     this.task = None;
                     match result {
                         Ok(()) => {
-                            close_dialog(window, cx);
+                            close_if_shown(cx.entity_id(), window, cx);
                             let target = CheckoutTarget::Branch(name.into());
                             if switch_after && carry {
                                 switch::run(&model, target, lycoris_git::CarryChanges::Carry, cx);
@@ -327,7 +327,7 @@ impl RenameBranchDialog {
                     this.task = None;
                     match result {
                         Ok(()) => {
-                            close_dialog(window, cx);
+                            close_if_shown(cx.entity_id(), window, cx);
                             if let Some((remote, old, new)) = remote {
                                 ops::rename_on_remote(&model, &remote, old, &new, cx).detach();
                             }
@@ -503,7 +503,7 @@ impl DeleteBranchDialog {
                     this.task = None;
                     match result {
                         Ok(DeleteOutcome::Deleted { .. }) => {
-                            close_dialog(window, cx);
+                            close_if_shown(cx.entity_id(), window, cx);
                             if let Some((remote, there)) = remote {
                                 ops::delete_on_remote(&model, remote, there, cx).detach();
                             }
