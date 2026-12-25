@@ -42,6 +42,12 @@
 //! in the order they start, so a snapshot never goes back in time: a refresh racing a commit
 //! cannot publish the state from before the commit after the state from after it.
 //!
+//! Watcher events replace the running read only within [`LONGEST_REPLACED`] of the time it was
+//! asked for; later ones wait for its end and are read then. Reading the status of a large
+//! repository takes longer than the pause between two flushes of a program that keeps writing
+//! files, so without that limit no read would ever end: the screen would keep the state from
+//! before the program started, and a commit made meanwhile would wait for its own refresh.
+//!
 //! Watcher events are debounced (150 ms trailing, 1 s at most; [`WatchEvent`]) and held while a
 //! local job of this repository runs (the write queue's main lane): the job's own refresh
 //! covers them, so a job and the events it causes produce one refresh. A fetch running alone
@@ -71,7 +77,7 @@ pub use signatures::KnownSignature;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::oneshot;
@@ -96,6 +102,8 @@ use crate::{
 
 /// History pages kept per repository.
 const LOG_CACHE_PAGES: usize = 16;
+/// How long after a read was asked for watcher events may still replace it by a new one.
+const LONGEST_REPLACED: Duration = Duration::from_secs(1);
 /// History walks kept per repository, one per scope being paged (`history::read_page`).
 const LOG_WALKS: usize = 4;
 /// Diffs kept per repository; diffs can be large, so fewer.
@@ -189,6 +197,11 @@ pub struct RepositoryModel {
     refresh: Option<Task<()>>,
     /// The scope of the read in flight, taken over by a read that replaces it.
     refreshing: RefreshScope,
+    /// When the read in flight was first asked for: the start of the first of the reads that
+    /// replaced each other since the last one that ended.
+    refreshing_since: Option<Instant>,
+    /// What changed while a read that is not replaced any more ran; read when it ends.
+    refresh_next: RefreshScope,
     /// The number of the latest read started and of the latest read finished.
     refresh_started: u64,
     refresh_finished: u64,
@@ -267,6 +280,8 @@ impl RepositoryModel {
             open: None,
             refresh: None,
             refreshing: RefreshScope::EMPTY,
+            refreshing_since: None,
+            refresh_next: RefreshScope::EMPTY,
             refresh_started: 0,
             refresh_finished: 0,
             refresh_waiters: Vec::new(),
@@ -441,16 +456,28 @@ impl RepositoryModel {
                 let now = cx.background_executor().now();
                 match model.debounce.deadline() {
                     Some(deadline) if deadline > now => model.arm_flush(now, cx),
-                    Some(_) => {
-                        if let Some(scope) = model.debounce.take() {
-                            model.refresh(scope, cx);
-                        }
-                    }
+                    Some(_) => model.flush_watch_events(now, cx),
                     None => {}
                 }
             })
             .ok();
         }));
+    }
+
+    /// Reads what the pending watcher events changed: now, replacing the read in flight, or
+    /// after that one once it was asked for [`LONGEST_REPLACED`] ago (module docs).
+    fn flush_watch_events(&mut self, now: Instant, cx: &mut Context<'_, Self>) {
+        let Some(scope) = self.debounce.take() else {
+            return;
+        };
+        let overdue = self
+            .refreshing_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= LONGEST_REPLACED);
+        if overdue {
+            self.refresh_next = self.refresh_next | scope;
+        } else {
+            self.refresh(scope, cx);
+        }
     }
 
     /// Asks git to trust the folder (`git config --global --add safe.directory <path>`, run
@@ -642,7 +669,7 @@ impl RepositoryModel {
         let Some(repository) = self.repository.clone() else {
             return self.refresh_started;
         };
-        let mut scope = scope | self.refreshing;
+        let mut scope = scope | self.refreshing | std::mem::take(&mut self.refresh_next);
         if self.snapshot.is_none() {
             scope = RefreshScope::ALL;
         }
@@ -653,6 +680,7 @@ impl RepositoryModel {
         let number = self.refresh_started;
         self.refreshing = scope;
         let taken_at = cx.background_executor().now();
+        self.refreshing_since.get_or_insert(taken_at);
         let interrupt = Interrupt::new();
         let guard = interrupt.on_drop();
         self.refresh = Some(cx.spawn(async move |this, cx| {
@@ -695,8 +723,7 @@ impl RepositoryModel {
         if self.state == RepoState::Idle {
             self.set_state(RepoState::Opening, cx);
         }
-        self.refresh = None;
-        self.refreshing = RefreshScope::EMPTY;
+        self.no_read_running();
         let path = self.path.clone();
         let options = self.services.options.clone();
         let (db, repo, undo) = (Arc::clone(&self.services.db), self.id, self.undo.clone());
@@ -799,6 +826,7 @@ impl RepositoryModel {
         self.refresh_started += 1;
         let number = self.refresh_started;
         self.refreshing = RefreshScope::STATUS;
+        self.refreshing_since = Some(taken_at);
         self.refresh = Some(cx.spawn(async move |this, cx| {
             let _interrupt_on_drop = interrupt_on_drop;
             let Some(outcome) = working_tree.await else {
@@ -828,6 +856,7 @@ impl RepositoryModel {
         cx: &mut Context<'_, Self>,
     ) {
         self.refreshing = RefreshScope::EMPTY;
+        self.refreshing_since = None;
         self.refresh_finished = number;
         match outcome {
             ReadOutcome::Read(mut parts, reopened) => {
@@ -867,14 +896,25 @@ impl RepositoryModel {
         for (_, sender) in done {
             sender.send(()).ok();
         }
+        let next = std::mem::take(&mut self.refresh_next);
+        if !next.is_empty() {
+            self.refresh(next, cx);
+        }
     }
 
     fn go_missing(&mut self, cx: &mut Context<'_, Self>) {
         self.stop_watching();
         self.repository = None;
+        self.no_read_running();
+        self.set_state(RepoState::Missing, cx);
+    }
+
+    /// Stops the read in flight, if any, and forgets what it was reading.
+    fn no_read_running(&mut self) {
         self.refresh = None;
         self.refreshing = RefreshScope::EMPTY;
-        self.set_state(RepoState::Missing, cx);
+        self.refreshing_since = None;
+        self.refresh_next = RefreshScope::EMPTY;
     }
 
     fn fail(&mut self, message: SharedString, cx: &mut Context<'_, Self>) {
@@ -1200,7 +1240,6 @@ impl Future for YieldNow {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use lycoris_git::{GitEnv, LogScope, Status};
     use lycoris_testkit::TestRepo;
@@ -1383,5 +1422,71 @@ mod tests {
         ];
         counts.insert(oid, Arc::new(many));
         assert!(counts.get(&oid).is_none());
+    }
+
+    /// A model of `repo` over a temporary app database, open, with no file watcher.
+    fn opened_model(
+        repo: &TestRepo,
+        root: &Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> Entity<RepositoryModel> {
+        let db = Arc::new(DataDb::open(&lycoris_store::Paths::under(root)).unwrap());
+        let id = db.add_repo(repo.path(), chrono::Utc::now()).unwrap();
+        let services = Services {
+            db,
+            options: RepositoryOptions {
+                env: GitEnv::hermetic(repo.home()),
+                ..RepositoryOptions::default()
+            },
+            watcher: None,
+            tasks: cx.new(|_| TaskCenter::new()),
+            notices: cx.new(|_| NoticeCenter::new()),
+        };
+        let path = repo.path().to_owned();
+        let model = cx.new(|_| RepositoryModel::new(id, path, services));
+        model.update(cx, RepositoryModel::load);
+        cx.run_until_parked();
+        model
+    }
+
+    /// A program that keeps writing files while a status takes long: every flush of the
+    /// watcher's events used to replace the running read, so none ended until the program
+    /// stopped. The flushes below are 250 ms apart and nothing runs in between, so the first
+    /// read is still running at each of them.
+    #[gpui::test]
+    fn a_long_read_ends_although_files_keep_changing(cx: &mut gpui::TestAppContext) {
+        let repo = TestRepo::script("write a.txt one\ncommit first");
+        let root = tempfile::tempdir().unwrap();
+        let model = opened_model(&repo, root.path(), cx);
+        let started = model.read_with(cx, |model, _| model.refresh_started);
+
+        repo.write("a.txt", "two\n");
+        for flush in 0..40 {
+            model.update(cx, |model, cx| {
+                let now = cx.background_executor().now() + Duration::from_millis(250) * flush;
+                let change = (repo.path().join("a.txt"), lycoris_git::Invalidation::Status);
+                model
+                    .debounce
+                    .record(WatchEvent::Changed(vec![change]), now);
+                model.flush_watch_events(now, cx);
+            });
+        }
+
+        let replaced = model.read_with(cx, |model, _| model.refresh_started - started);
+        assert_eq!(
+            replaced, 4,
+            "after a second the running read is left to end"
+        );
+
+        cx.run_until_parked();
+        model.read_with(cx, |model, _| {
+            assert_eq!(
+                model.refresh_started - started,
+                5,
+                "then one more, for the rest"
+            );
+            assert_eq!(model.refresh_finished, model.refresh_started);
+            assert_eq!(model.snapshot().unwrap().status.entries.len(), 1);
+        });
     }
 }
