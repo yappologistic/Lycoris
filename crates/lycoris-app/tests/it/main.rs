@@ -188,6 +188,8 @@ mod conflicts_drafts_and_auto_staging;
 #[cfg(test)]
 mod media;
 #[cfg(test)]
+mod messages_set_aside;
+#[cfg(test)]
 mod perceived_speed;
 // Holds a test view outside `#[test]` functions, marked as test code like `screens`.
 #[cfg(test)]

@@ -157,6 +157,31 @@ pub struct CommitDraft {
     /// Co-authors as `Name <email>`.
     #[serde(default)]
     pub co_authors: Vec<String>,
+    /// Messages that made room for this one (Amend and "Undo last commit" load another); the
+    /// last one comes back first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_aside: Vec<CommitMessage>,
+}
+
+/// A commit message of [`CommitDraft::set_aside`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitMessage {
+    /// The first line.
+    pub summary: String,
+    /// The rest of the message.
+    pub description: String,
+    /// Co-authors as `Name <email>`.
+    #[serde(default)]
+    pub co_authors: Vec<String>,
+}
+
+impl CommitMessage {
+    /// Whether there is nothing worth keeping.
+    pub fn is_empty(&self) -> bool {
+        self.summary.trim().is_empty()
+            && self.description.trim().is_empty()
+            && self.co_authors.is_empty()
+    }
 }
 
 impl Draft {
@@ -165,8 +190,8 @@ impl Draft {
         Draft::Text { body: body.into() }
     }
 
-    /// Whether there is nothing worth keeping: blank text, and for a commit no Amend and no
-    /// co-authors.
+    /// Whether there is nothing worth keeping: blank text, and for a commit no Amend, no
+    /// co-authors and no message set aside.
     pub fn is_empty(&self) -> bool {
         match self {
             Draft::Text { body } => body.trim().is_empty(),
@@ -176,6 +201,7 @@ impl Draft {
                     && commit.description.trim().is_empty()
                     && !commit.amend
                     && commit.co_authors.is_empty()
+                    && commit.set_aside.iter().all(CommitMessage::is_empty)
             }
         }
     }

@@ -163,8 +163,8 @@ pub use branch_pins::BranchPins;
 pub use lycoris_store::BranchSort;
 mod drafts;
 pub use drafts::{
-    CommitDraft, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot, DraftStore,
-    DraftStoreEvent, GitHubDraftKey,
+    CommitDraft, CommitMessage, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot,
+    DraftStore, DraftStoreEvent, GitHubDraftKey,
 };
 pub use github::{
     PendingReview, PendingReviewEvent, PendingReviewScope, PendingReviewValue,

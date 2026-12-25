@@ -184,6 +184,14 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
                 amend: true,
                 amend_of: Some("0123456789012345678901234567890123456789".into()),
                 co_authors: vec!["Ada <ada@example.com>".into()],
+                set_aside: vec![
+                    CommitMessage::default(),
+                    CommitMessage {
+                        summary: "Skip tabs".into(),
+                        description: "As the docs say.".into(),
+                        co_authors: vec!["Grace <grace@example.com>".into()],
+                    },
+                ],
             }),
         ),
     ];

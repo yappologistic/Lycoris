@@ -73,6 +73,8 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - The message completes `#` issues and pull requests, `@` people and `:` emoji from what is already cached.
 - `Ctrl+Enter` commits; `Ctrl+Shift+Enter` commits and pushes.
 - You can start the next message while a commit runs: what you typed since stays in the fields.
+- A message you are writing is not lost when Amend, "Undo last commit" or a recalled message needs the fields.
+  It comes back when you turn Amend off, after the next commit, or at once with "Switch to it".
 
 Notes above the commit box say what GitHub will make of the commit:
 
