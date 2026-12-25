@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use lycoris_git::{LogRefs, Repository};
+use lycoris_git::{LogRefs, LogScope, Repository};
 use lycoris_testkit::TestRepo;
 
 use crate::support::open;
@@ -180,7 +180,15 @@ fn assert_matches_git(repo: &TestRepo, label: &str) -> Listings {
         LogRefs::new(&head, &branches.items, &tags.items),
         "{label}: decorations"
     );
-    Listings::read(&engine)
+    let listings = Listings::read(&engine);
+    // Without a graph the commits a history walk read answer in its place from then on.
+    engine.log_walk(&LogScope::All).unwrap();
+    assert_eq!(
+        Listings::read(&engine),
+        listings,
+        "{label}: after a history walk"
+    );
+    listings
 }
 
 /// Everything the three listings return, for comparing one repository read two ways.
@@ -288,6 +296,9 @@ fn a_ref_to_a_commit_the_graph_lists_but_the_objects_lost_is_unreadable() {
         switch -q main
         ",
     );
+    // A repository without a graph whose commits were all read before one was lost.
+    let walked = open(&repo);
+    walked.log_walk(&LogScope::All).unwrap();
     write_graph(&repo);
     let lost = repo.rev_parse("doomed");
     std::fs::remove_file(
@@ -301,13 +312,19 @@ fn a_ref_to_a_commit_the_graph_lists_but_the_objects_lost_is_unreadable() {
 
     // git skips the broken ref ("ignoring broken ref"); so does every listing.
     assert_matches_git(&repo, "pruned");
+    repo.git(&["config", "core.commitGraph", "false"]);
+    for engine in [open(&repo), walked.reopen().unwrap()] {
+        let branches = engine.list_branches().unwrap();
+        let unreadable: Vec<String> = branches
+            .unreadable
+            .iter()
+            .map(|broken| broken.name.to_string())
+            .collect();
+        assert_eq!(unreadable, ["refs/heads/doomed"]);
+    }
+    repo.git(&["config", "--unset", "core.commitGraph"]);
     let branches = open(&repo).list_branches().unwrap();
-    let unreadable: Vec<String> = branches
-        .unreadable
-        .iter()
-        .map(|broken| broken.name.to_string())
-        .collect();
-    assert_eq!(unreadable, ["refs/heads/doomed"]);
+    assert_eq!(branches.unreadable.len(), 1);
 }
 
 #[test]

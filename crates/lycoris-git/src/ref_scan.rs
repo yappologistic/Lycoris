@@ -13,8 +13,10 @@
 //!
 //! - **No graph, or one git would not use**: [`gix::Repository::commit_graph_if_enabled`]
 //!   returns `None` with `core.commitGraph=false`, in a shallow clone and when replace refs
-//!   are active, which is when git ignores the graph too. Every ref then takes the object
-//!   path, as before.
+//!   are active, which is when git ignores the graph too. The commits a history walk of this
+//!   repository read and kept ([`CommitCache`](crate::history::CommitCache)) then answer in
+//!   its place, with the times in the objects; before the first walk every ref takes the
+//!   object path.
 //! - **A stale graph** (commits made or fetched after it was written): a ref to a newer commit
 //!   is simply not in the graph and takes the object path.
 //! - **Annotated tags**: a tag object is never in the graph, so the tag is peeled as before;
@@ -41,10 +43,12 @@
 //! thread that lists.
 
 use std::io::ErrorKind;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use bstr::ByteSlice as _;
 
+use crate::history::Commits;
 use crate::{GitError, Repository};
 
 /// How often a listing starts again because the refs were packed under it.
@@ -55,6 +59,8 @@ pub(crate) struct RefTargets<'repo> {
     repo: &'repo gix::Repository,
     /// The commit-graph, when git would use one for this repository.
     graph: Option<gix::commitgraph::Graph>,
+    /// The commits a history walk of this repository read, when there is no graph.
+    commits: Option<Arc<Commits>>,
     /// The packed refs, read once for every peel of the listing.
     packed: Option<gix::refs::file::packed::SharedBufferSnapshot>,
 }
@@ -97,6 +103,10 @@ impl<'repo> RefTargets<'repo> {
         let packed = repo.refs.cached_packed_buffer().ok().flatten();
         RefTargets {
             repo,
+            commits: match graph {
+                Some(_) => None,
+                None => repository.commits().kept(repo),
+            },
             graph,
             packed,
         }
@@ -125,14 +135,15 @@ impl<'repo> RefTargets<'repo> {
         })
     }
 
-    /// The committer time of `id` if the commit-graph lists it and the object database has
-    /// it: then `id` is a commit, known without reading it.
+    /// The committer time of `id` if the commit-graph (or, without one, a walk of the history
+    /// before) lists it and the object database has it: then `id` is a commit, known without
+    /// reading it.
     fn graph_commit_time(&self, id: &gix::oid) -> Option<i64> {
-        let commit = self.graph.as_ref()?.commit_by_id(id)?;
-        if !self.repo.has_object(id) {
-            return None;
-        }
-        i64::try_from(commit.committer_timestamp()).ok()
+        let time = match &self.graph {
+            Some(graph) => i64::try_from(graph.commit_by_id(id)?.committer_timestamp()).ok()?,
+            None => self.commits.as_ref()?.commit_time(id)?,
+        };
+        self.repo.has_object(id).then_some(time)
     }
 }
 
