@@ -42,6 +42,10 @@ actions!(
         Reopen,
         /// Focuses the comment composer of the issue shown (`c`); Ctrl+Enter there posts.
         Comment,
+        /// Pins the issue shown above the repository's issue list.
+        Pin,
+        /// Unpins the issue shown.
+        Unpin,
         /// Edits the title of the issue shown (F2), when the viewer may edit it.
         EditTitle,
     ]

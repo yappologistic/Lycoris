@@ -10,24 +10,26 @@ use chrono::{DateTime, Utc};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
 use lycoris_github::{ApiError, Check, CheckOutcome, CheckRollup, RollupState};
-use lycoris_state::SyncService;
+use lycoris_state::{NewNotice, SyncService};
 use lycoris_theme::{ActiveTheme as _, Colors, metrics};
 use lycoris_ui::{
     Button, EmptyState, Icon, IconButton, IconButtonSize, PopoverPadding, PopoverSurface, Spinner,
     StyledExt as _, menu_actions,
 };
 
-use crate::{AppState, github_status};
+use crate::{AppState, github_status, notices};
 
 /// The popover listing the followed commit's checks. Emits [`DismissEvent`] when done.
 pub(crate) struct ChecksPopover {
     sync: Entity<SyncService>,
     focus: FocusHandle,
-    rerun: Option<Task<()>>,
+    rerunning: bool,
+    /// Dismissed: nobody reads `note` any more.
+    closed: bool,
     /// What the last re-run did.
     note: Option<SharedString>,
 }
@@ -52,10 +54,13 @@ impl ChecksPopover {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         cx.observe(&sync, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_self(|this, _: &DismissEvent, _| this.closed = true)
+            .detach();
         ChecksPopover {
             sync,
             focus,
-            rerun: None,
+            rerunning: false,
+            closed: false,
             note: None,
         }
     }
@@ -76,7 +81,11 @@ impl ChecksPopover {
             return;
         };
         self.note = None;
-        self.rerun = Some(cx.spawn(async move |this, cx| {
+        // Every run is asked for, also when the popover closes after the first one.
+        let popover = cx.entity().downgrade();
+        let sync = self.sync.clone();
+        self.rerunning = true;
+        cx.spawn(async move |_, cx| {
             let mut started = 0;
             let mut failure = None;
             for run in &runs {
@@ -85,14 +94,26 @@ impl ChecksPopover {
                     Err(error) => failure = Some(error),
                 }
             }
-            this.update(cx, |this, cx| {
-                this.rerun = None;
-                this.note = Some(rerun_note(started, failure.as_ref()).into());
-                this.sync.update(cx, SyncService::refresh_checks);
+            let note = rerun_note(started, failure.as_ref());
+            let shown = popover.update(cx, |this, cx| {
+                this.rerunning = false;
+                this.note = Some(note.clone().into());
                 cx.notify();
-            })
-            .ok();
-        }));
+                !this.closed
+            });
+            cx.update(|cx| {
+                if !shown.unwrap_or(false) {
+                    let notice = if failure.is_some() {
+                        NewNotice::warning(note)
+                    } else {
+                        NewNotice::success(note)
+                    };
+                    notices::post(notice, cx);
+                }
+                sync.update(cx, SyncService::refresh_checks);
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -209,7 +230,7 @@ impl Render for ChecksPopover {
                     div().debug_selector(|| "checks-rerun-failed".into()).child(
                         Button::new("checks-rerun-failed", "Re-run failed")
                             .icon(IconName::RefreshCw)
-                            .loading(self.rerun.is_some())
+                            .loading(self.rerunning)
                             .on_click(cx.listener(|this, _, _, cx| this.rerun_failed(cx))),
                     ),
                 )

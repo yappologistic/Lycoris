@@ -322,3 +322,34 @@ fn a_filter_is_saved_as_a_view_switched_to_and_removed(cx: &mut TestAppContext) 
     );
     assert_eq!(unmatched(&transport), Vec::<String>::new());
 }
+
+/// A menu's list follows the highlight from the keyboard.
+#[gpui::test]
+fn a_menu_scrolls_to_the_highlighted_label(cx: &mut TestAppContext) {
+    let mut options: Value = serde_json::from_str(&filter_options()).unwrap();
+    let labels: Vec<Value> = (1..=40)
+        .map(|label| json!({ "name": format!("area-{label:02}"), "color": "0e8a16", "description": null }))
+        .collect();
+    options["response"]["body"]["data"]["repository"]["labels"] =
+        json!({ "totalCount": 40, "nodes": labels });
+    let mut exchanges = first_show(two_rows(), Vec::new());
+    exchanges.push(options.to_string());
+    let (_app, transport, cx) = signed_in(Some(widgets()), exchanges, cx);
+    show_screen(cx);
+    click("pull-filter-label", cx);
+    // The entries: Unlabeled, then the labels.
+    let in_view = |entry: &'static str, cx: &mut VisualTestContext| {
+        redraw(cx);
+        let list = cx
+            .debug_bounds("filter-bar-choices")
+            .expect("the list is drawn");
+        let entry = cx.debug_bounds(entry).expect("the entry is laid out");
+        entry.top() >= list.top() && entry.bottom() <= list.bottom()
+    };
+    assert!(!in_view("pull-filter-label-item-40", cx));
+    for _ in 0..40 {
+        press("down", cx);
+    }
+    assert!(in_view("pull-filter-label-item-40", cx));
+    assert_eq!(unmatched(&transport), Vec::<String>::new());
+}

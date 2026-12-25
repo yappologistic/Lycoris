@@ -123,9 +123,9 @@ impl GitHubScope for ReviewThreadsScope {
         cache.put_detail(&CachedDetail {
             scope: self.detail_key(),
             host: self.repo.host.clone(),
-            // The threads do not know the pull request's state; the row ages out with the
-            // detail cache's general rule for rows unused for long.
-            closed: false,
+            // The threads do not know the pull request's state: kept as a closed item's are,
+            // they age out once they have not been fetched for long.
+            closed: true,
             updated_at: now,
             synced_at: now,
             body: value.body.to_vec(),

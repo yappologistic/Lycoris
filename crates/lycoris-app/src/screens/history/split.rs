@@ -46,7 +46,7 @@ use crate::operations::rewrite::{
     self, FIRST_HALF_EMPTY, MERGE_NOT_SPLIT, SECOND_HALF_EMPTY, Split,
 };
 use crate::operations::{PUSHED_HISTORY_WARNING, Refusal};
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 use crate::{Shell, notices};
 
 /// The command's name in the menu and the palette.
@@ -402,7 +402,7 @@ impl SplitCommitSheet {
                 this.running = None;
                 match split {
                     Split::Done(second) => {
-                        close_dialog(window, cx);
+                        close_if_shown(cx.entity_id(), window, cx);
                         // Not in this update: showing the commit goes through the shell.
                         window.defer(cx, move |window, cx| super::show_commit(second, window, cx));
                     }

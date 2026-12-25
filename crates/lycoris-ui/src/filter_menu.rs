@@ -27,15 +27,15 @@
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, metrics};
 
 use crate::{
-    Icon, PopoverAnchor, PopoverSurface, StyledExt as _, TextInput, TextInputEvent, Tooltip,
-    text_actions,
+    HoverFill as _, Icon, PopoverAnchor, PopoverSurface, StyledExt as _, TextInput, TextInputEvent,
+    Tooltip, TooltipExt as _, text_actions,
 };
 
 /// What a filter is set to.
@@ -73,6 +73,8 @@ pub struct FilterMenuButton {
     field: Entity<TextInput>,
     /// The highlighted row among the shown rows (row 0 is "Any …").
     highlighted: Option<usize>,
+    /// Keeps the highlighted row in view.
+    scroll: ScrollHandle,
     /// What had focus before the popover opened.
     restore_focus: Option<FocusHandle>,
     focus: FocusHandle,
@@ -109,7 +111,7 @@ impl FilterMenuButton {
         });
         let field_events = cx.subscribe(&field, |this, _, event: &TextInputEvent, cx| {
             if matches!(event, TextInputEvent::Changed) {
-                this.highlighted = this.default_highlight(cx);
+                this.set_highlight(this.default_highlight(cx));
                 if this.free_text && this.open {
                     let text = this.field.read(cx).text().to_owned();
                     cx.emit(FilterMenuEvent::Typed(text.into()));
@@ -127,6 +129,7 @@ impl FilterMenuButton {
             open: false,
             field,
             highlighted: None,
+            scroll: ScrollHandle::new(),
             restore_focus: None,
             focus: cx.focus_handle(),
             _field_events: field_events,
@@ -153,11 +156,26 @@ impl FilterMenuButton {
         if self.choices == choices {
             return;
         }
+        // The highlighted row, by what it says: the choices around it may be others now.
+        let row = self
+            .highlighted
+            .and_then(|row| self.shown(cx).get(row).copied());
+        let kept = row.map(|row| row.and_then(|index| self.choices.get(index).cloned()));
         self.choices = choices;
         if matches!(self.value, FilterValue::Choice(index) if index >= self.choices.len()) {
             self.value = FilterValue::Any;
         }
-        self.highlighted = self.default_highlight(cx);
+        let highlight = match kept {
+            // One that is gone leaves nothing highlighted, so Enter takes no other one.
+            Some(kept) => self.shown(cx).iter().position(|row| {
+                let text = row.and_then(|index| self.choices.get(index));
+                text == kept.as_ref()
+            }),
+            None => self.default_highlight(cx),
+        };
+        if highlight != self.highlighted {
+            self.set_highlight(highlight);
+        }
         cx.notify();
     }
 
@@ -197,7 +215,7 @@ impl FilterMenuButton {
             field.select_all(cx);
         });
         self.open = true;
-        self.highlighted = self.default_highlight(cx);
+        self.set_highlight(self.default_highlight(cx));
         self.field.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
@@ -238,6 +256,14 @@ impl FilterMenuButton {
                     .map(|(index, _)| Some(index)),
             )
             .collect()
+    }
+
+    /// Highlights `row` and scrolls the list to it.
+    fn set_highlight(&mut self, row: Option<usize>) {
+        self.highlighted = row;
+        if let Some(row) = row {
+            self.scroll.scroll_to_item(row);
+        }
     }
 
     /// Where the highlight starts: on the current choice when the field is empty; on the
@@ -317,7 +343,7 @@ impl FilterMenuButton {
             _ => return,
         };
         cx.stop_propagation();
-        self.highlighted = Some(next);
+        self.set_highlight(Some(next));
         cx.notify();
     }
 
@@ -398,10 +424,12 @@ impl FilterMenuButton {
                         surface.child(
                             div()
                                 .id("filter-menu-choices")
+                                .debug_selector(|| "filter-menu-choices".into())
                                 .flex()
                                 .flex_col()
                                 .max_h(metrics::FILTER_MENU_LIST_HEIGHT)
                                 .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
                                 .children(rows),
                         )
                     }),
@@ -449,9 +477,7 @@ impl Render for FilterMenuButton {
             .pr_1p5()
             .rounded(metrics::RADIUS_MD)
             .bg(fill)
-            .when(!self.open, |trigger| {
-                trigger.hover(move |style| style.bg(hover))
-            })
+            .hover_fill((!self.open).then_some(hover))
             .cursor_pointer()
             .type_style(theme.typography.md())
             .text_color(colors.text_secondary)
@@ -486,7 +512,7 @@ impl Render for FilterMenuButton {
                 None => trigger.child(div().flex_none().child(self.label.clone())),
             })
             .when_some(tooltip, |trigger, tooltip| {
-                trigger.tooltip(Tooltip::builder(tooltip, None))
+                trigger.hint(Tooltip::new(tooltip, None), cx)
             })
             .child(
                 div().flex_none().child(

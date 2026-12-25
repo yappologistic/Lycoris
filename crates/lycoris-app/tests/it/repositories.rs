@@ -19,6 +19,7 @@ use lycoris_app::repositories::{
 use lycoris_git::{AheadBehind, CloneOptions, GitEnv, UpstreamState, config_set_global};
 use lycoris_github::{Host, ReplayTransport, Secret};
 use lycoris_state::{NoticeAction, RepoState};
+use lycoris_store::AccountKey;
 use lycoris_testkit::TestRepo;
 
 use crate::operations::{all_notices, dialog, last_toast, press};
@@ -344,6 +345,99 @@ fn removing_keeps_the_folder_and_undo_lists_it_again(cx: &mut TestAppContext) {
 
     assert_eq!(listed(cx), vec![app.repo().path().to_owned()]);
     assert_eq!(active_path(cx).as_deref(), Some(app.repo().path()));
+}
+
+/// A clone that ends in the background leaves the user in the repository they went on with;
+/// its toast opens the new one.
+#[gpui::test]
+fn a_clone_in_the_background_ends_without_switching_repository(cx: &mut TestAppContext) {
+    let source = TestRepo::script("write b.txt one\ncommit first");
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    let dest = app.dirs.home().join("demo");
+    let clones = cx.update(|_, cx| Clones::global(cx));
+    let request = CloneRequest {
+        name: "demo".into(),
+        url: source.path().display().to_string(),
+        dest: dest.clone(),
+        options: CloneOptions::default(),
+    };
+    clones.update(cx, |clones, cx| {
+        assert!(clones.start(request, cx));
+        clones.send_to_background(cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(active_path(cx).as_deref(), Some(app.repo().path()));
+    assert_eq!(listed(cx), vec![app.repo().path().to_owned(), dest.clone()]);
+    let toast = last_toast(cx).expect("the end is announced");
+    press(&toast, &toast.actions[0], cx);
+    assert_eq!(active_path(cx).as_deref(), Some(dest.as_path()));
+    assert!(last_toast(cx).is_none_or(|last| last.id != toast.id));
+}
+
+/// Undo of a removal brings back what Lycoris keeps for the repository, not only its folder:
+/// its undo history, name, account, pin and place in the list.
+#[gpui::test]
+fn undoing_a_removal_brings_back_everything_kept_for_the_repository(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
+    let other = TestRepo::script("write b.txt one\ncommit first");
+    let account = AccountKey {
+        host: "github.com".to_owned(),
+        login: "ada".to_owned(),
+    };
+    let model = active_model(cx).unwrap();
+    let id = model.read_with(cx, |model, _| model.id);
+    add(other.path().to_owned(), cx);
+    cx.run_until_parked();
+    let workspace = app_state(cx, |state, _| state.workspace.clone());
+    let bound = account.clone();
+    workspace.update(cx, |workspace, cx| {
+        workspace.activate(id, cx);
+        workspace.set_alias(id, "Widgets", cx).detach();
+        workspace.set_pinned(id, true, cx).detach();
+        workspace.bind_account(id, Some(bound), cx).detach();
+    });
+    cx.run_until_parked();
+    // Something to undo in it.
+    cx.simulate_keystrokes("delete");
+    cx.run_until_parked();
+    assert_eq!(app.repo().read("a.txt"), b"one\n", "discarded");
+
+    cx.dispatch_action(lycoris_app::repositories::Remove);
+    cx.run_until_parked();
+    assert_eq!(listed(cx), vec![other.path().to_owned()]);
+    let toast = last_toast(cx).expect("the removal is announced");
+    press(&toast, &NoticeAction::Custom("Undo".into()), cx);
+
+    assert_eq!(
+        listed(cx),
+        vec![app.repo().path().to_owned(), other.path().to_owned()]
+    );
+    assert_eq!(active_path(cx).as_deref(), Some(app.repo().path()));
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.alias(id).map(AsRef::as_ref), Some("Widgets"));
+        assert!(workspace.is_pinned(id));
+        assert_eq!(workspace.account_binding(id), Some(&account));
+    });
+    cx.dispatch_action(lycoris_app::undo::Undo);
+    cx.run_until_parked();
+    assert_eq!(app.repo().read("a.txt"), b"two\n", "Undo still knows it");
+}
+
+/// Once its toast is gone, a removal is final: a restart does not list the repository.
+#[gpui::test]
+fn a_removal_nobody_undid_is_saved(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    let db = app_state(cx, |state, cx| {
+        state.workspace.read(cx).services().db.clone()
+    });
+    cx.dispatch_action(lycoris_app::repositories::Remove);
+    cx.run_until_parked();
+    let toast = last_toast(cx).expect("the removal is announced");
+    let notices = app_state(cx, |state, _| state.notices.clone());
+    notices.update(cx, |notices, cx| notices.dismiss(toast.id, cx));
+    cx.run_until_parked();
+    assert_eq!(db.repos().unwrap(), Vec::new());
 }
 
 #[gpui::test]
@@ -1573,4 +1667,47 @@ fn a_push_that_fails_after_the_repository_was_created_says_it_exists(cx: &mut Te
             .actions
             .contains(&NoticeAction::Open("https://github.com/ada/hello".into()))
     );
+}
+
+/// The GitHub tab's list follows the selection from the keyboard.
+#[gpui::test]
+fn the_clone_dialog_scrolls_to_the_selected_repository(cx: &mut TestAppContext) {
+    let repos: Vec<String> = (0..30)
+        .map(|n| {
+            format!(
+                r#"{{ "name": "repo-{n}", "owner": {{ "login": "ada" }}, "description": null,
+                     "private": false, "fork": false, "pushed_at": "2026-11-30T10:00:00Z",
+                     "clone_url": "https://github.com/ada/repo-{n}.git",
+                     "ssh_url": "git@github.com:ada/repo-{n}.git" }}"#
+            )
+        })
+        .collect();
+    let listing = format!(
+        r#"{{ "request": {{ "method": "GET",
+                 "url": "https://api.github.com/user/repos?per_page=100&sort=pushed" }},
+              "response": {{ "status": 200, "body": [{}] }} }}"#,
+        repos.join(",")
+    );
+    let (app, _transport, cx) = open_app(None, &[viewer(), listing], None, cx);
+    sign_in(cx);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-o");
+    cx.run_until_parked();
+    let clone = dialog::<CloneDialog>(&app, cx).expect("Ctrl+Shift+O opens the clone dialog");
+    assert_eq!(
+        clone.read_with(cx, |clone, _| clone.source()),
+        CloneSource::GitHub
+    );
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let list = cx.debug_bounds("clone-repos").expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("clone-repo-29", cx));
+    for _ in 0..30 {
+        cx.simulate_keystrokes("down");
+    }
+    assert!(in_view("clone-repo-29", cx));
 }

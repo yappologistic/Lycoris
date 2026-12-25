@@ -100,7 +100,7 @@ pub(super) fn run(cx: &mut App) {
                 if outcome.kind != SyncKind::UpToDate
                     && let Some(controller) = SyncController::global(cx)
                 {
-                    controller.update(cx, |controller, cx| controller.fetch(false, cx));
+                    controller.update(cx, |controller, cx| controller.fetch_repository(&model, cx));
                 }
             }
             Err(WriteError::Changed) => {

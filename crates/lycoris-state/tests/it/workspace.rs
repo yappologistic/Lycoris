@@ -175,6 +175,84 @@ async fn a_removed_repository_stops_being_warm(cx: &mut TestAppContext) {
     assert_eq!(active(&workspace, cx), None);
 }
 
+/// Quitting while a removal could still be undone keeps it removed.
+#[gpui::test]
+async fn a_repository_put_aside_is_gone_after_a_quit(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let added = add(&workspace, repo.path(), cx).await.unwrap();
+
+    workspace.update(cx, |workspace, cx| workspace.put_aside(added.id, cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1, "undoable");
+    cx.quit();
+    assert_eq!(fixture.services.db.repos().unwrap(), Vec::new());
+}
+
+/// Adding the folder again while its removal could still be undone brings it back, and it is
+/// not deleted behind the user's back afterwards.
+#[gpui::test]
+async fn adding_a_repository_put_aside_brings_it_back(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let added = add(&workspace, repo.path(), cx).await.unwrap();
+    workspace
+        .update(cx, |workspace, cx| {
+            workspace.set_alias(added.id, "Mine", cx)
+        })
+        .await
+        .unwrap();
+
+    let removal = workspace
+        .update(cx, |workspace, cx| workspace.put_aside(added.id, cx))
+        .unwrap();
+    let again = add(&workspace, repo.path(), cx).await.unwrap();
+    assert_eq!(again.id, added.id);
+    let forgotten = workspace.update(cx, |workspace, cx| workspace.forget(removal, cx));
+    forgotten.await.unwrap();
+
+    assert_eq!(active(&workspace, cx), Some(added.id));
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1);
+    let alias = workspace.read_with(cx, |workspace, _| workspace.alias(added.id).cloned());
+    assert_eq!(alias.as_deref(), Some("Mine"));
+}
+
+/// Removed, added and removed again before the first removal ended: its end leaves alone what
+/// the second one can still bring back.
+#[gpui::test]
+async fn the_end_of_a_removal_keeps_what_a_later_one_can_undo(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let id = add(&workspace, repo.path(), cx).await.unwrap().id;
+    let named = workspace.update(cx, |workspace, cx| workspace.set_alias(id, "Mine", cx));
+    named.await.unwrap();
+
+    let put_aside = |cx: &mut TestAppContext| {
+        workspace
+            .update(cx, |workspace, cx| workspace.put_aside(id, cx))
+            .unwrap()
+    };
+    let first = put_aside(cx);
+    add(&workspace, repo.path(), cx).await.unwrap();
+    let second = put_aside(cx);
+    let forgotten = workspace.update(cx, |workspace, cx| workspace.forget(first, cx));
+    forgotten.await.unwrap();
+
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1);
+    assert!(!workspace.update(cx, |workspace, cx| workspace.bring_back(first, cx)));
+    assert!(workspace.update(cx, |workspace, cx| workspace.bring_back(second, cx)));
+    let alias = workspace.read_with(cx, |workspace, _| workspace.alias(id).cloned());
+    assert_eq!(alias.as_deref(), Some("Mine"));
+
+    let last = put_aside(cx);
+    let forgotten = workspace.update(cx, |workspace, cx| workspace.forget(last, cx));
+    forgotten.await.unwrap();
+    assert_eq!(fixture.services.db.repos().unwrap(), Vec::new());
+}
+
 #[gpui::test]
 async fn a_moved_repository_is_located(cx: &mut TestAppContext) {
     let repo = TestRepo::script("write a.txt one\ncommit first");
@@ -204,6 +282,57 @@ async fn a_moved_repository_is_located(cx: &mut TestAppContext) {
         fixture.services.db.repo(added.id).unwrap().unwrap().path,
         moved
     );
+}
+
+/// "Locate…" on a subfolder of a repository whose removal can still be undone ends that
+/// removal: one folder is one repository in the list.
+#[gpui::test]
+async fn locating_through_a_subfolder_ends_the_removal_of_that_folder(cx: &mut TestAppContext) {
+    let moved = TestRepo::script("write a.txt one\ncommit first");
+    let removed = TestRepo::script("write src/main.rs fn\ncommit first");
+    let fixture = RepoServices::new(moved.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let id = add(&workspace, moved.path(), cx).await.unwrap().id;
+    let other = add(&workspace, removed.path(), cx).await.unwrap().id;
+    let removal = workspace
+        .update(cx, |workspace, cx| workspace.put_aside(other, cx))
+        .unwrap();
+
+    let folder = removed.path().join("src");
+    let located = workspace.update(cx, |workspace, cx| workspace.locate(id, folder, cx));
+    located.await.unwrap();
+    cx.run_until_parked();
+
+    let model = model(&workspace, id, cx);
+    assert_eq!(
+        model.read_with(cx, |model, _| model.path().to_owned()),
+        removed.path()
+    );
+    assert!(!workspace.update(cx, |workspace, cx| workspace.bring_back(removal, cx)));
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1);
+}
+
+/// "Locate…" on a folder that is no repository any more leaves the removal of the one that was
+/// there undoable.
+#[gpui::test]
+async fn a_failed_locate_ends_no_removal(cx: &mut TestAppContext) {
+    let moved = TestRepo::script("write a.txt one\ncommit first");
+    let removed = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(moved.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let id = add(&workspace, moved.path(), cx).await.unwrap().id;
+    let other = add(&workspace, removed.path(), cx).await.unwrap().id;
+    let removal = workspace
+        .update(cx, |workspace, cx| workspace.put_aside(other, cx))
+        .unwrap();
+    let git = removed.path().join(".git");
+    std::fs::rename(&git, removed.path().join("no-git")).unwrap();
+
+    let folder = removed.path().to_owned();
+    let located = workspace.update(cx, |workspace, cx| workspace.locate(id, folder, cx));
+    assert!(located.await.is_err(), "no repository is there");
+
+    assert!(workspace.update(cx, |workspace, cx| workspace.bring_back(removal, cx)));
 }
 
 #[gpui::test]

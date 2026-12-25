@@ -22,20 +22,22 @@
 //!
 //! [`DraftStore::new`] reads every stored draft in the background at start, before the main
 //! window shows a composer; [`DraftStoreEvent::Loaded`] tells a composer created earlier to
-//! look again. A draft typed or cleared before the read lands is kept as typed or cleared.
+//! look again. A draft typed or cleared before the read lands is kept as typed or cleared,
+//! also over a stored one that a clock set back makes look newer.
 //!
 //! # Never lost silently
 //!
 //! A draft disappears only when it is sent, discarded or emptied by the user. Two instances on
 //! one database never lose each other's drafts: each change names one row, the text typed last
 //! wins per key, and a delete leaves a row that was changed after it (see `lycoris-store`'s
-//! `drafts` module).
+//! `drafts` module). A clock set back does not change that order: a change is never recorded as
+//! older than the one it replaces.
 //!
 //! # Threading
 //!
 //! A GPUI entity; every method runs on the UI thread and returns at once.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -221,8 +223,9 @@ pub struct DraftStore {
     drafts: HashMap<DraftKey, Kept>,
     /// Keys changed since the last write, with when: saved if in `drafts`, else deleted.
     unsaved: HashMap<DraftKey, DateTime<Utc>>,
-    /// Keys cleared before the stored drafts were read, which the read must not bring back.
-    cleared_before_load: HashSet<DraftKey>,
+    /// Keys cleared before the stored drafts were read, with when: the read must not bring
+    /// them back.
+    cleared_before_load: HashMap<DraftKey, DateTime<Utc>>,
     loaded: bool,
     /// The last change on the executor's clock; the save timer waits for this to be old enough.
     last_change: Option<Instant>,
@@ -292,7 +295,7 @@ impl DraftStore {
         DraftStore {
             drafts: HashMap::new(),
             unsaved: HashMap::new(),
-            cleared_before_load: HashSet::new(),
+            cleared_before_load: HashMap::new(),
             loaded: false,
             last_change: None,
             save_timer: None,
@@ -318,9 +321,10 @@ impl DraftStore {
     /// Keeps `draft` for `key` in memory and schedules the write (module docs). An empty draft
     /// removes the key: the user deleted the text. Call it on every change; it does no I/O.
     pub fn set(&mut self, key: DraftKey, draft: Draft, cx: &mut Context<'_, Self>) {
+        let updated_at = self.stamp(&key);
         if draft.is_empty() {
             if self.drafts.remove(&key).is_some() {
-                self.changed(key, cx);
+                self.changed(key, updated_at, cx);
             }
             return;
         }
@@ -331,7 +335,6 @@ impl DraftStore {
         {
             return;
         }
-        let updated_at = Utc::now();
         self.drafts.insert(key.clone(), Kept { draft, updated_at });
         self.unsaved.insert(key, updated_at);
         self.last_change = Some(cx.background_executor().now());
@@ -340,11 +343,12 @@ impl DraftStore {
 
     /// Forgets the draft of `key` because it was sent or discarded, and writes that at once.
     pub fn clear(&mut self, key: &DraftKey, cx: &mut Context<'_, Self>) {
+        let cleared_at = self.stamp(key);
         self.drafts.remove(key);
         if !self.loaded {
-            self.cleared_before_load.insert(key.clone());
+            self.cleared_before_load.insert(key.clone(), cleared_at);
         }
-        self.unsaved.insert(key.clone(), Utc::now());
+        self.unsaved.insert(key.clone(), cleared_at);
         self.save_now(cx);
     }
 
@@ -379,9 +383,18 @@ impl DraftStore {
         self.writes.load(Ordering::SeqCst)
     }
 
-    /// Records that `key` was removed by the user's typing and schedules the write.
-    fn changed(&mut self, key: DraftKey, cx: &mut Context<'_, Self>) {
-        self.unsaved.insert(key, Utc::now());
+    /// The time to record a change of `key` made now: the current time, but never before the
+    /// change it follows. The database keeps the newest change of a key, so with a clock that
+    /// was set back since the last one, what was typed after it would lose to what it replaced.
+    fn stamp(&self, key: &DraftKey) -> DateTime<Utc> {
+        let kept = self.drafts.get(key).map(|kept| kept.updated_at);
+        let known = kept.max(self.unsaved.get(key).copied());
+        known.map_or_else(Utc::now, |known| known.max(Utc::now()))
+    }
+
+    /// Records that `key` was removed by the user's typing at `at` and schedules the write.
+    fn changed(&mut self, key: DraftKey, at: DateTime<Utc>, cx: &mut Context<'_, Self>) {
+        self.unsaved.insert(key, at);
         self.last_change = Some(cx.background_executor().now());
         self.arm_save_timer(cx);
     }
@@ -481,6 +494,7 @@ impl DraftStore {
             tracing::warn!(%error, "could not read the saved drafts");
             Vec::new()
         });
+        let now = Utc::now();
         for row in rows {
             let Some(key) = draft_key(&row.key) else {
                 tracing::debug!(key = ?row.key, "skipping a draft of a kind this build does not know");
@@ -493,8 +507,16 @@ impl DraftStore {
                     continue;
                 }
             };
-            // Before the read, memory holds only what was typed since start: newer.
-            if self.drafts.contains_key(&key) || self.cleared_before_load.contains(&key) {
+            // Before the read, memory holds only what was typed since start. A row dated later
+            // than now was written before the clock was set back, and would win in the
+            // database over that change: the change is written again, as old as the row. A row
+            // that is only later than the change is another window's, and wins there.
+            let typed = self.drafts.get_mut(&key).map(|kept| &mut kept.updated_at);
+            if let Some(changed_at) = typed.or_else(|| self.cleared_before_load.get_mut(&key)) {
+                if row.updated_at > now {
+                    *changed_at = row.updated_at;
+                    self.unsaved.insert(key, row.updated_at);
+                }
                 continue;
             }
             self.drafts.insert(
@@ -507,6 +529,9 @@ impl DraftStore {
         }
         self.cleared_before_load.clear();
         self.loaded = true;
+        if !self.unsaved.is_empty() {
+            self.arm_save_timer(cx);
+        }
         cx.emit(DraftStoreEvent::Loaded);
         cx.notify();
     }

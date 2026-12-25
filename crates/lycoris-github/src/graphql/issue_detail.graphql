@@ -25,6 +25,7 @@ query IssueDetail($owner: String!, $name: String!, $number: Int!) {
       createdAt
       updatedAt
       lastEditedAt
+      isPinned
       locked
       activeLockReason
       labels(first: 50) { nodes { name color description } }
@@ -57,6 +58,8 @@ query IssueDetail($owner: String!, $name: String!, $number: Int!) {
       viewerCanReopen
       viewerCanLabel
       viewerCanReact
+      viewerCanSubscribe
+      viewerSubscription
       ...Reactions
       timelineItems(
         first: 100

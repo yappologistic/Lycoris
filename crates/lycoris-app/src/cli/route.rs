@@ -206,7 +206,7 @@ fn route_clone(target: &str, branch: Option<String>, dest: Option<PathBuf>, cx: 
     clones.update(cx, |clones, cx| {
         // A refused clone leaves the running one where it is (its dialog may be open).
         if clones.start(request, cx) {
-            clones.send_to_background(cx);
+            clones.run_and_open(cx);
         }
     });
 }

@@ -82,9 +82,11 @@ impl Render for ConfirmDialog {
                     .child(self.body.clone()),
             )
             .footer(
-                Button::new("confirm-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("confirm-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("confirm-accept", self.confirm.clone())

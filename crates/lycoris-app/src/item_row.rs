@@ -26,7 +26,7 @@ use gpui::{
 };
 use lycoris_theme::{ActiveTheme as _, Colors, metrics};
 use lycoris_ui::github::{AvatarStack, ItemState, Person, StateIcon};
-use lycoris_ui::{RowSelection, Surface, Tooltip};
+use lycoris_ui::{HoverFill as _, RowSelection, Surface, Tooltip};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -231,9 +231,7 @@ impl RenderOnce for ItemRow {
             .rounded(metrics::RADIUS_MD)
             .overflow_hidden()
             .when_some(fill, gpui::Styled::bg)
-            .when(fill.is_none(), |row| {
-                row.hover(move |style| style.bg(hover))
-            })
+            .hover_fill(fill.is_none().then_some(hover))
             .child(
                 div()
                     .flex()

@@ -9,6 +9,7 @@ use bstr::{BStr, BString, ByteSlice as _};
 use super::paths::Store;
 use super::{OpKind, OpRecord, PathState, Snapshot, StashEntry};
 use crate::branch::branch_ref;
+use crate::checkout::KEEP_IGNORED;
 use crate::{GitError, Head, Interrupt, Oid, Operation, Repository};
 
 /// Why an entry cannot be undone now. Every variant except [`UndoBlocked::Git`] is a state
@@ -544,15 +545,27 @@ impl Repository {
         let command = match head {
             Head::Branch { name, .. } => self
                 .git()
-                .args(["switch", "--quiet", "--no-guess", "--end-of-options"])
+                .args([
+                    "switch",
+                    KEEP_IGNORED,
+                    "--quiet",
+                    "--no-guess",
+                    "--end-of-options",
+                ])
                 .arg(OsStr::from_bytes(name)),
             Head::Detached { oid } => self
                 .git()
-                .args(["switch", "--quiet", "--detach", "--end-of-options"])
+                .args([
+                    "switch",
+                    KEEP_IGNORED,
+                    "--quiet",
+                    "--detach",
+                    "--end-of-options",
+                ])
                 .arg(oid.to_string()),
             Head::Unborn { name } => self
                 .git()
-                .args(["switch", "--quiet", "--orphan"])
+                .args(["switch", KEEP_IGNORED, "--quiet", "--orphan"])
                 .arg(OsStr::from_bytes(name)),
         };
         command.run(&Interrupt::new())?.ensure_success()?;

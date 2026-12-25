@@ -851,7 +851,7 @@ impl BlameSheet {
     fn shut(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.stream = None;
         self.read = None;
-        file_history::close_if_shown(cx.entity_id(), window, cx);
+        crate::shell::close_if_shown(cx.entity_id(), window, cx);
     }
 
     /// The key that runs `action` here, for tooltips.

@@ -928,9 +928,11 @@ impl Render for CreateDialog {
                     .child(error)
             }))
             .footer(
-                Button::new("create-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("create-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("create-confirm", label)

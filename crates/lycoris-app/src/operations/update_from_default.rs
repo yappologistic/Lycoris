@@ -31,7 +31,7 @@ use lycoris_store::{ContributionTarget, UpdateFromDefault as Mode};
 use super::history_edit::confirm_rewrite;
 use super::report::{Rerun, report_integration};
 use super::rewrite::is_idle;
-use super::{active_model, current_name};
+use super::{active_model, current_name, still_checked_out};
 use crate::commands::{Availability, Category, Command, CommandRegistry};
 use crate::navigation::in_main_window;
 use crate::sync::controller::network_access;
@@ -270,7 +270,13 @@ fn merge(model: &Entity<RepositoryModel>, update: Update, window: &mut Window, c
     };
     let job = Job::local(
         format!("Merging {} into {}", update.name, update.current),
-        move |job| job.repository().merge(&request),
+        {
+            let current = update.current.clone();
+            move |job| {
+                still_checked_out(job.repository(), Some(&current), "merged")?;
+                job.repository().merge(&request)
+            }
+        },
     )
     .destructive(OpKind::Merge, CaptureScope::new());
     let label = format!("Updated {} from {}", update.current, update.name);
@@ -290,7 +296,13 @@ fn rebase(model: &Entity<RepositoryModel>, update: &Update, window: &mut Window,
     };
     let job = Job::local(
         format!("Rebasing {} onto {}", update.current, update.name),
-        move |job| job.repository().rebase(&request),
+        {
+            let current = update.current.clone();
+            move |job| {
+                still_checked_out(job.repository(), Some(&current), "rebased")?;
+                job.repository().rebase(&request)
+            }
+        },
     )
     .destructive(
         OpKind::Rebase,

@@ -18,10 +18,13 @@ use lycoris_git::{
     CaptureScope, CarryChanges, CheckoutOutcome, CheckoutTarget, DeleteOutcome, GitError, Oid,
     OpKind, PushOutcome, PushRequest, RefError, Status, Unmerged,
 };
-use lycoris_state::{Job, JobError, JobOutcome, NewNotice, RepoSnapshot, RepositoryModel};
+use lycoris_state::{
+    Job, JobError, JobOutcome, NewNotice, NoticeAction, RepoSnapshot, RepositoryModel,
+};
 use lycoris_store::SwitchWithChanges;
 
 use crate::AppState;
+use crate::notices;
 use crate::sync::controller::{account_for_remote, push_job};
 use crate::sync::rejection;
 
@@ -114,6 +117,72 @@ pub(crate) fn create_branch(
         task.await
             .map(|_| ())
             .map_err(|error| ref_error_text(&error, "branch"))
+    })
+}
+
+/// Creates the local branch `name` at `HEAD` and switches to it with the changes there are.
+/// This is one job, so that nothing asked for meanwhile lands on the branch that is left. When
+/// git does not switch, the branch is not kept. When it does and still reports an error, as
+/// after a failing post-checkout hook, a notice says so. Quiet otherwise, as [`create_branch`]
+/// is.
+pub(crate) fn create_and_switch(
+    model: &Entity<RepositoryModel>,
+    name: String,
+    cx: &mut App,
+) -> Task<Result<(), SharedString>> {
+    let branch = name.clone();
+    let target = CheckoutTarget::Branch(name.as_str().into());
+    let scope = CaptureScope::checkout(&target, CarryChanges::Carry).with_branch(name.as_str());
+    let job = Job::local(format!("Creating branch {name}"), move |job| {
+        let repository = job.repository();
+        repository.create_branch(&name, None)?;
+        let error = match repository.checkout(&target, CarryChanges::Carry) {
+            Ok(CheckoutOutcome::Switched) => return Ok(None),
+            Ok(CheckoutOutcome::WouldOverwrite { .. }) => GitError::Refused {
+                reason: "Your changes are in the way of the new branch.".to_owned(),
+            },
+            Err(error) => error,
+        };
+        let on_it = repository
+            .head()
+            .is_ok_and(|head| head.branch_name().is_some_and(|on| *on == name.as_str()));
+        if on_it {
+            return Ok(Some(match error {
+                GitError::Failed { stderr, .. } => stderr,
+                error => error.to_string(),
+            }));
+        }
+        // Refused, as during a merge: without the branch, asking again later works.
+        if let Err(kept) = repository.delete_branch(&name, Unmerged::Refuse) {
+            tracing::warn!(%kept, "the branch that was not switched to stays");
+        }
+        Err(RefError::Git(error))
+    })
+    .destructive(OpKind::Checkout, scope)
+    .quiet();
+    let task = model.update(cx, |model, cx| model.enqueue(job, cx));
+    let repository = model.read(cx).id;
+    cx.spawn(async move |cx| {
+        let done = task
+            .await
+            .map_err(|error| ref_error_text(&error, "branch"))?;
+        if let Some(problem) = done.value {
+            // git's own line comes first in its output; the hook's words are what is new.
+            let said = problem
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with("Switched to "))
+                .unwrap_or("a hook failed");
+            let title = format!("Switched to {branch}, but git reported a problem: {said}");
+            let notice = NewNotice::warning(title)
+                .detail(problem.clone())
+                .action(NoticeAction::CopyDetails)
+                .scope(repository);
+            cx.update(|cx| {
+                notices::post(notice, cx);
+            });
+        }
+        Ok(())
     })
 }
 

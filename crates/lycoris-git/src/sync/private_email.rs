@@ -136,11 +136,15 @@ impl Repository {
     /// (`user.name`, `user.email`) now, keeping its message and tree:
     /// `git commit --amend --only --no-edit --reset-author`. `--only` without paths leaves
     /// staged changes out of the amended commit, so they stay staged. Hooks run and signing
-    /// applies as for any commit; a hook or signer that refuses is an outcome.
+    /// applies as for any commit; a hook or signer that refuses is an outcome. Refused
+    /// ([`GitError::Refused`]) for the commit a shallow clone's history is cut at.
     ///
     /// Not destructive; the write queue records it as [`OpKind::Amend`](crate::OpKind) so it
     /// can be undone.
     pub fn reauthor_head(&self) -> Result<CommitOutcome, GitError> {
+        if let Some(head) = self.head()?.oid() {
+            self.refuse_at_cut(head)?;
+        }
         let output = self
             .git()
             .args([

@@ -11,7 +11,7 @@ use lycoris_assets::IconName;
 use lycoris_git::Head;
 use lycoris_state::{RefreshScope, RepoSnapshot};
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Icon, PopoverAnchor, StyledExt as _, Tooltip};
+use lycoris_ui::{HoverFill as _, Icon, PopoverAnchor, StyledExt as _, Tooltip};
 
 use super::popover::SwitcherPopover;
 use super::recent;
@@ -131,7 +131,7 @@ impl Render for SwitcherButton {
             .type_style(theme.typography.md_medium())
             .text_color(colors.text_primary)
             .cursor_pointer()
-            .hover(move |style| style.bg(colors.hover_app))
+            .hover_fill(colors.hover_app)
             .tooltip(Tooltip::builder(tooltip(&snapshot), shortcut))
             .on_mouse_down(
                 MouseButton::Left,

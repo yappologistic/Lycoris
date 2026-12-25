@@ -75,6 +75,9 @@ pub struct Metadata {
     /// Whether the base's maintainers may push to the head branch, for the author of an open
     /// pull request from a fork (the switch is theirs); `None` hides it.
     pub maintainer_edits: Option<bool>,
+    /// The signed-in person, when they may assign people: with nobody assigned, "Assign
+    /// yourself" is offered.
+    pub self_assignable: Option<Actor>,
     /// The author's login, never offered as a reviewer.
     pub author: Option<String>,
     /// Logins of the reviewers whose review GitHub would let the viewer request again
@@ -447,7 +450,8 @@ impl MetaSidebar {
                 });
                 person_row(("reviewer", index), &name, actor, cx)
                     .children(code_owner)
-                    .children(re_request)
+                    // The button's reach goes past the row: a row with one is as high as the rest.
+                    .children(re_request.map(|button| div().flex().my_neg_1().child(button)))
                     .child(
                         div()
                             .id(("reviewer-state", index))
@@ -462,7 +466,16 @@ impl MetaSidebar {
     fn assignees(&self, cx: &mut Context<'_, Self>) -> MetaSection {
         let section = MetaSection::new("meta-assignees", "Assignees");
         let section = if self.metadata.assignees.is_empty() {
-            section.child(none_yet("No one assigned", cx))
+            section.child(none_yet("No one assigned", cx)).children(
+                self.metadata.self_assignable.clone().map(|viewer| {
+                    Button::new("meta-assign-self", "Assign yourself")
+                        .size(ButtonSize::Sm)
+                        .full_width()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(MetaSidebarEvent::AddAssignees(vec![viewer.clone()]));
+                        }))
+                }),
+            )
         } else {
             let rows: Vec<_> = self
                 .metadata
@@ -732,19 +745,25 @@ impl Render for MetaSidebar {
             .debug_selector(|| "meta-sidebar".into())
             .key_context("MetaSidebar Menu")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                this.move_cursor(this.cursor + 1, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
-                this.move_cursor(this.cursor.saturating_sub(1), cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(0, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(usize::MAX, cx)))
-            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
-                if let Some(section) = this.cursor_section() {
-                    this.toggle(section, window, cx);
-                }
-            }))
+            // Not while a picker is open: these keys are its own then (`pickers::move_highlight`).
+            .when(self.open.is_none(), |column| {
+                column
+                    .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                        this.move_cursor(this.cursor + 1, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                        this.move_cursor(this.cursor.saturating_sub(1), cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(0, cx)))
+                    .on_action(
+                        cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(usize::MAX, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                        if let Some(section) = this.cursor_section() {
+                            this.toggle(section, window, cx);
+                        }
+                    }))
+            })
             // The page sizes the column (`conversation::sidebar_column`).
             .w_full()
             .flex()

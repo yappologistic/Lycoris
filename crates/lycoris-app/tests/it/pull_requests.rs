@@ -9,13 +9,17 @@
 
 use std::sync::Arc;
 
-use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    TestAppContext, VisualTestContext,
+};
 use lycoris_app::pull_requests::{CreatePullRequestDialog, Preview, Tab};
 use lycoris_github::ReplayTransport;
 use lycoris_testkit::TestRepo;
 use serde_json::{Value, json};
 
-use crate::operations::{dialog, last_toast};
+use crate::operations::{all_notices, dialog, last_toast};
+use crate::pull_request_detail::{Gate, gated_in};
 use crate::repositories::{open_app, sign_in, viewer};
 use crate::support::{TestApp, app_state};
 
@@ -636,6 +640,141 @@ fn creating_pushes_first_then_shows_the_new_pull_request(cx: &mut TestAppContext
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// The requests that create a pull request.
+fn creations(transport: &ReplayTransport) -> usize {
+    transport
+        .requests()
+        .iter()
+        .filter(|request| request.url().as_str().ends_with("/repos/ada/widgets/pulls"))
+        .count()
+}
+
+/// Submits `form` and closes it when GitHub has been asked for the pull request, but before
+/// GitHub answers.
+fn close_while_github_answers(
+    app: &TestApp,
+    gate: &Gate,
+    form: Entity<CreatePullRequestDialog>,
+    cx: &mut VisualTestContext,
+) {
+    gate.hold();
+    form.update_in(cx, CreatePullRequestDialog::submit);
+    drop(form);
+    cx.run_until_parked();
+    assert!(gate.holds("POST", "/repos/ada/widgets/pulls"));
+    assert!(dialog::<CreatePullRequestDialog>(app, cx).is_some());
+    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
+    gate.release();
+    cx.run_until_parked();
+}
+
+/// Cancelling while git still pushes the branch cancels the pull request: nobody is told of
+/// one that was not wanted any more. The branch is on the remote, which is said.
+#[gpui::test]
+fn cancelling_while_the_branch_is_pushed_creates_no_pull_request(cx: &mut TestAppContext) {
+    let (repo, bare) = fixture(false);
+    let exchanges = vec![
+        repository(),
+        no_templates(),
+        no_collaborators(),
+        get(PULLS, json!([])),
+        no_rules("feature"),
+    ];
+    let (app, transport, cx) = signed_in(repo, exchanges, cx);
+    transport.allow_unmatched("what is read about the pushed branch is not what this is about");
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    form.update_in(cx, CreatePullRequestDialog::submit);
+    drop(form);
+    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
+    cx.run_until_parked();
+
+    assert_eq!(creations(&transport), 0, "a pull request was asked for");
+    assert_eq!(bare.rev_parse("feature"), app.repo().rev_parse("feature"));
+    let said: Vec<String> = all_notices(cx)
+        .iter()
+        .map(|notice| notice.title.to_string())
+        .collect();
+    let expected = "feature was pushed; no pull request was created";
+    assert!(said.contains(&expected.to_owned()), "{said:?}");
+}
+
+/// Closing the dialog while it sends stops nothing: the pull request is made with its
+/// notice, not half made in silence.
+#[gpui::test]
+fn closing_the_create_dialog_while_it_sends_still_says_what_was_created(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(false);
+    let created = exchange(
+        json!({ "method": "POST", "url": "https://api.github.com/repos/ada/widgets/pulls" }),
+        201,
+        pull(12, false),
+    );
+    let mut exchanges = vec![
+        repository(),
+        no_templates(),
+        no_collaborators(),
+        created,
+        get(PULLS, json!([pull(12, false)])),
+        no_rules("feature"),
+    ];
+    exchanges.extend(checks(vec![check_run("build", "success", 41)]));
+    let (app, gate, cx) = gated_in(repo, exchanges, cx);
+    gate.replay
+        .allow_unmatched("the branch's checks are not what this is about");
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    close_while_github_answers(&app, &gate, form, cx);
+
+    let toast = last_toast(cx).expect("a toast says so");
+    assert_eq!(toast.title.as_ref(), "Created #12");
+    assert_eq!(followed_pull(cx), Some(12));
+}
+
+/// The same when GitHub refuses it: the reason is not lost with the dialog.
+#[gpui::test]
+fn a_pull_request_refused_after_the_dialog_closed_says_why(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(true);
+    let refused = exchange(
+        json!({ "method": "POST", "url": "https://api.github.com/repos/ada/widgets/pulls" }),
+        422,
+        json!({
+            "message": "Validation Failed",
+            "errors": [{
+                "resource": "PullRequest", "code": "custom",
+                "message": "No commits between main and feature"
+            }]
+        }),
+    );
+    let exchanges = vec![
+        get(PULLS, json!([])),
+        no_rules("feature"),
+        repository(),
+        no_templates(),
+        no_collaborators(),
+        refused,
+    ];
+    let (app, gate, cx) = gated_in(repo, exchanges, cx);
+    gate.replay
+        .allow_unmatched("the branch's checks are not what this is about");
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    close_while_github_answers(&app, &gate, form, cx);
+
+    let notices = all_notices(cx);
+    assert!(
+        notices.iter().any(|notice| {
+            notice
+                .title
+                .starts_with("Couldn't create the pull request from feature: ")
+                && notice.title.contains("No commits between main and feature")
+        }),
+        "{notices:?}"
+    );
+}
+
 #[gpui::test]
 fn the_changes_tab_lists_what_git_says_the_branch_adds(cx: &mut TestAppContext) {
     let (repo, _bare) = fixture(false);
@@ -699,9 +838,9 @@ fn the_changes_tab_asks_to_fetch_a_missing_base(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn rerun_failed_sends_one_request_per_failed_run(cx: &mut TestAppContext) {
-    let (repo, _bare) = fixture(true);
+/// Runs 41 (two failed jobs) and 42 (one) failed and are re-run, then the checks are read
+/// again.
+fn two_failed_runs() -> Vec<String> {
     let mut exchanges = vec![get(PULLS, json!([pull(12, false)]))];
     // Two failed jobs in run 41, one in run 42, and a passing run 43.
     exchanges.extend(checks(vec![
@@ -736,19 +875,71 @@ fn rerun_failed_sends_one_request_per_failed_run(cx: &mut TestAppContext) {
         queued("test", 42),
         check_run("docs", "success", 43),
     ]));
-    let (_app, transport, cx) = signed_in(repo, exchanges, cx);
+    exchanges
+}
 
+/// Opens the checks from the title bar and returns where "Re-run failed" is.
+fn rerun_button(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
     let dot = cx
         .debug_bounds("pull-request-checks")
         .expect("the checks show");
     cx.simulate_click(dot.center(), Modifiers::none());
     cx.run_until_parked();
-    let rerun = cx
-        .debug_bounds("checks-rerun-failed")
-        .expect("failed runs can be re-run");
-    cx.simulate_click(rerun.center(), Modifiers::none());
+    cx.debug_bounds("checks-rerun-failed")
+        .expect("failed runs can be re-run")
+        .center()
+}
+
+#[gpui::test]
+fn rerun_failed_sends_one_request_per_failed_run(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(true);
+    let (_app, transport, cx) = signed_in(repo, two_failed_runs(), cx);
+    let rerun = rerun_button(cx);
+    cx.simulate_click(rerun, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(requests_to(&transport, "rerun-failed-jobs"), 2);
+}
+
+/// Closing the checks right after "Re-run failed" re-ran only the first failed run, and said
+/// nothing.
+#[gpui::test]
+fn closing_the_checks_still_reruns_every_failed_run(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(true);
+    let (_app, transport, cx) = signed_in(repo, two_failed_runs(), cx);
+    let rerun = rerun_button(cx);
+    let dot = cx.debug_bounds("pull-request-checks").unwrap().center();
+    // Both in one update: the checks are closed before the first request is sent.
+    cx.update(|window, cx| {
+        for position in [rerun, dot] {
+            let (modifiers, button, click_count) = (Modifiers::none(), MouseButton::Left, 1);
+            let down = MouseDownEvent {
+                position,
+                modifiers,
+                button,
+                click_count,
+                first_mouse: false,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            let up = MouseUpEvent {
+                position,
+                modifiers,
+                button,
+                click_count,
+            };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        }
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("checks-rerun-failed").is_none());
+    assert_eq!(requests_to(&transport, "rerun-failed-jobs"), 2);
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| notice.title == "Re-running 2 workflow runs"),
+        "{:?}",
+        all_notices(cx)
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -869,7 +1060,7 @@ fn checking_out_a_pull_request_whose_local_branch_diverged_offers_pull(cx: &mut 
 
     assert_eq!(current_branch(app.repo()), "fix-login");
     assert_eq!(app.repo().rev_parse("fix-login"), mine, "my commit is kept");
-    let notice = crate::operations::all_notices(cx)
+    let notice = all_notices(cx)
         .into_iter()
         .find(|notice| notice.title.contains("diverged"))
         .expect("the divergence is reported");

@@ -294,6 +294,48 @@ fn sync_fork_asks_github_once_then_fetches(cx: &mut TestAppContext) {
     assert!(fetches() > fetched, "the fork's new commits are fetched");
 }
 
+/// "Sync fork" fetches the repository it was asked in, also when another one is on screen by
+/// the time GitHub has answered.
+#[gpui::test]
+fn sync_fork_fetches_its_own_repository_after_a_switch(cx: &mut TestAppContext) {
+    let (repo, fork, _parent) = fork_clone("main");
+    // What GitHub merges into the fork.
+    TestRepo::clone_of(&fork)
+        .run("write a.txt two\ncommit from the parent\ngit push -q origin main");
+    let merged = fork.rev_parse("main");
+    assert_ne!(repo.rev_parse("origin/main"), merged);
+    let mut exchanges = vec![recorded("forks_sync").remove(0)];
+    for pushed in [&repo.rev_parse("origin/main"), &merged] {
+        exchanges.extend(followed_main("octofork/Hello-World", pushed));
+    }
+    let (app, transport, cx) = signed_in(repo, exchanges, cx);
+    transport.allow_unused("which commits the branch indicator follows is not what this checks");
+    let here = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let other = TestRepo::script("write b.txt one\ncommit other");
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let there = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    let workspace = crate::support::app_state(cx, |state, _| state.workspace.clone());
+    workspace.update(cx, |workspace, cx| workspace.activate(here, cx));
+    cx.run_until_parked();
+
+    cx.update(|window, cx| window.dispatch_action(Box::new(SyncFork), cx));
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.activate(there, cx)));
+    cx.run_until_parked();
+
+    assert_eq!(
+        requests_to(
+            &transport,
+            "POST",
+            "/repos/octofork/Hello-World/merge-upstream"
+        ),
+        1,
+        "{:?}",
+        titles(cx)
+    );
+    assert_eq!(app.repo().rev_parse("origin/main"), merged, "fetched");
+}
+
 /// A conflicting sync (409) offers the local way: fetch `upstream` and move `main` (not
 /// checked out) forward to it, as one undoable step.
 #[gpui::test]
@@ -423,7 +465,7 @@ fn review_count_read_in(owner: &str) -> String {
         json!({
             "search": format!(
                 "is:pr repo:{owner}/Hello-World review-requested:@me is:open \
-                 archived:false sort:updated-desc"
+                 sort:updated-desc"
             ),
             "after": null
         }),

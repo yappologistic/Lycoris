@@ -47,7 +47,7 @@ use crate::{AppState, git_jobs};
 
 /// The notice's detail for a branch only this clone has.
 pub(crate) const LOCAL_NOTE: &str = "Created locally; GitHub won't show it on the issue";
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 
 /// Where the default branch stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,12 +414,10 @@ impl IssueBranchDialog {
             let result = task.await;
             let _ = dialog.update_in(cx, |this, window, cx| {
                 this.task = None;
-                let showing = is_showing(cx.entity_id(), cx);
-                let close = |window: &mut Window, cx: &mut App| {
-                    if showing {
-                        close_dialog(window, cx);
-                    }
-                };
+                let dialog = cx.entity_id();
+                let showing = is_showing(dialog, cx);
+                let close =
+                    |window: &mut Window, cx: &mut App| close_if_shown(dialog, window, cx);
                 let entry = result.as_ref().ok().and_then(|outcome| outcome.oplog);
                 let finish = |notice: NewNotice| {
                     let notice = match entry {

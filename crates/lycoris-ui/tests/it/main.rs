@@ -18,6 +18,9 @@ mod list;
 #[cfg(test)]
 mod log_view;
 mod menu;
+// Transitions, frame by frame; helpers outside `#[test]` functions.
+#[cfg(test)]
+mod motion;
 mod nav;
 mod overlays;
 // Holds helpers outside `#[test]` functions: marked as test code so the test lint

@@ -122,9 +122,17 @@ fn lists_the_branch_newest_first_and_marks_unpushed_commits(cx: &mut TestAppCont
 /// commit-graph as `git gc` would leave it.
 pub(crate) fn large_repository(count: usize) -> TestRepo {
     let repo = TestRepo::new();
+    import_history(&repo, count, "commit");
+    repo.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+    repo.git(&["commit-graph", "write", "--reachable"]);
+    repo
+}
+
+/// Makes `main` a history of `count` empty commits named after `word`, whatever it was before.
+fn import_history(repo: &TestRepo, count: usize, word: &str) {
     let mut stream = String::with_capacity(count * 96);
     for n in 1..=count {
-        let message = format!("commit {n}");
+        let message = format!("{word} {n}");
         let _ = write!(
             stream,
             "commit refs/heads/main\nmark :{n}\ncommitter A <a@example.invalid> {} +0000\ndata {}\n{message}\n",
@@ -136,10 +144,7 @@ pub(crate) fn large_repository(count: usize) -> TestRepo {
         }
         stream.push('\n');
     }
-    repo.git_with_stdin(&["fast-import", "--quiet"], stream.as_bytes());
-    repo.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
-    repo.git(&["commit-graph", "write", "--reachable"]);
-    repo
+    repo.git_with_stdin(&["fast-import", "--quiet", "--force"], stream.as_bytes());
 }
 
 #[gpui::test]
@@ -437,6 +442,25 @@ fn reset_moves_the_branch_keeping_changes_and_undo_restores_it(cx: &mut TestAppC
 
     undo(cx);
     assert_eq!(app.repo().rev_parse("HEAD"), before);
+}
+
+/// The dialog names the branch it resets; one checked out in a terminal since is left alone.
+#[gpui::test]
+fn a_reset_never_moves_a_branch_checked_out_since_the_dialog_opened(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(FOUR, cx);
+    let history = open(&app, cx);
+    let before = app.repo().rev_parse("HEAD");
+    select(&app, &history, "HEAD~2", cx);
+    cx.dispatch_action(ResetToHere);
+    cx.run_until_parked();
+    app.repo().git(&["checkout", "-q", "-b", "elsewhere"]);
+    press("enter", cx);
+
+    assert_eq!(app.repo().rev_parse("elsewhere"), before);
+    assert_eq!(app.repo().rev_parse("main"), before);
+    let toast = last_toast(cx).expect("the refusal is said");
+    let said = format!("{} {}", toast.title, toast.detail.unwrap_or_default());
+    assert!(said.contains("elsewhere"), "{said}");
 }
 
 #[gpui::test]
@@ -1259,7 +1283,7 @@ fn the_line_counts_start_after_the_first_diff(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         history.update(cx, |history, cx| history.select_commit(head, window, cx));
     });
-    while history.read_with(cx, |history, cx| history.detail_files(cx).is_none()) {
+    while history.read_with(cx, |history, cx| history.detail_commit(cx) != Some(head)) {
         assert!(cx.executor().tick(), "the file list arrives");
     }
     assert!(
@@ -1907,5 +1931,452 @@ fn a_tagged_commits_menu_copies_and_deletes_its_tag(cx: &mut TestAppContext) {
             .iter()
             .any(|label| label.contains("tag name") || label.starts_with("Delete tag")),
         "{labels:?}"
+    );
+}
+
+/// A refresh that finds new commits leaves the rows on the screen where they are: a list
+/// scrolled away from its selection does not go back to it, and the commits added above do not
+/// push down what is being read. At its top the list stays at its top and shows them.
+#[gpui::test]
+fn a_refresh_with_new_commits_keeps_the_rows_on_the_screen(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(900), cx);
+    let history = open(&app, cx);
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    let selected = history.read_with(cx, HistoryScreen::selected_commits);
+    let top = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        history.read_with(cx, HistoryScreen::list_scroll_top)
+    };
+    let commit = |cx: &mut VisualTestContext| {
+        app.repo()
+            .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+        cx.dispatch_action(lycoris_app::Refresh);
+        cx.run_until_parked();
+        assert_eq!(
+            history.read_with(cx, HistoryScreen::selected_commits),
+            selected,
+            "the same commit stays selected"
+        );
+    };
+    commit(cx);
+    assert_eq!(top(cx), gpui::px(0.), "at the top the new commit shows");
+
+    let list = drawn(cx, "history-rows-area").center();
+    let wheel = |by: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    wheel(-3_010., cx);
+    let read = top(cx);
+    assert_eq!(read, gpui::px(3_010.));
+    commit(cx);
+    assert_eq!(top(cx), read + row_height, "one commit was added above");
+
+    // Past the first page: the rows are read again as far as that.
+    wheel(-100_000., cx);
+    wheel(-100_000., cx);
+    let read = top(cx);
+    assert!(read > row_height * 510., "on the second page: {read:?}");
+    commit(cx);
+    assert_eq!(top(cx), read + row_height);
+}
+
+/// Going to another commit leaves the one shown, files and diff with it, until the next is
+/// read: no frame between them is empty.
+#[gpui::test]
+fn stepping_to_another_commit_draws_no_empty_page_between_them(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write a.txt one
+         commit c0
+         write a.txt two
+         write b.txt new
+         commit c1",
+        cx,
+    );
+    let history = open(&app, cx);
+    let next = oid(&app, "HEAD~1");
+    let diff = history.read_with(cx, HistoryScreen::diff_pane);
+    let lines = |cx: &mut VisualTestContext| {
+        diff.read_with(cx, |pane, cx| pane.view().read(cx).file().is_some())
+    };
+    assert!(lines(cx));
+    cx.update(|window, cx| {
+        history.update(cx, |history, cx| history.select_commit(next, window, cx));
+    });
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        [next]
+    );
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::chosen),
+        (Some(next), None),
+        "a command acts on the commit chosen, not on the one still shown"
+    );
+    let mut steps = 0;
+    loop {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.debug_bounds("files-summary").is_some() && lines(cx),
+            "after {steps} steps the page is whole"
+        );
+        if !cx.executor().tick() {
+            break;
+        }
+        steps += 1;
+    }
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::detail_commit),
+        Some(next)
+    );
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::detail_files),
+        Some(vec!["a.txt".to_owned()])
+    );
+}
+
+/// Back on the commit shown before the next one arrived: that one stays.
+#[gpui::test]
+fn stepping_back_before_the_next_commit_is_read_keeps_the_page(cx: &mut TestAppContext) {
+    let (app, cx) =
+        TestApp::with_repo("write a.txt one\ncommit c0\nwrite a.txt two\ncommit c1", cx);
+    let history = open(&app, cx);
+    let head = oid(&app, "HEAD");
+    for target in [oid(&app, "HEAD~1"), head] {
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(target, window, cx));
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::detail_commit),
+        Some(head)
+    );
+}
+
+/// The next commit's diff opens at its top, also when it is of the same file or even the same
+/// change as the one before it.
+#[gpui::test]
+fn another_commits_diff_opens_at_its_top(cx: &mut TestAppContext) {
+    let lines = |word: &str| {
+        let lines: Vec<_> = (0..300).map(|n| format!("{word} {n}\\n")).collect();
+        lines.concat()
+    };
+    let (one, two) = (lines("one"), lines("two"));
+    let (app, cx) = TestApp::with_repo(
+        &format!(
+            "write a.txt {one}
+             commit c0
+             write a.txt {two}
+             commit c1
+             write a.txt {one}
+             commit c2
+             write a.txt {two}
+             commit c3"
+        ),
+        cx,
+    );
+    let history = open(&app, cx);
+    let diff = history.read_with(cx, HistoryScreen::diff_pane);
+    let first_row = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        diff.read_with(cx, |pane, cx| pane.view().read(cx).drawn_rows().start)
+    };
+    for (next, what) in [("HEAD~1", "the same file"), ("HEAD~2", "the same change")] {
+        select(&app, &history, "HEAD", cx);
+        diff.update(cx, |pane, cx| pane.go_to_line(250, cx));
+        assert!(first_row(cx) > 0, "scrolled down");
+        select(&app, &history, next, cx);
+        assert_eq!(first_row(cx), 0, "{what}");
+        diff.read_with(cx, |pane, cx| {
+            assert_eq!(pane.view().read(cx).cursor_line(), None, "{what}");
+        });
+    }
+}
+
+/// A diff that cannot be read says so on its own, not over the last commit's diff.
+#[gpui::test]
+fn a_diff_that_cannot_be_read_takes_the_last_commits_diff_away(cx: &mut TestAppContext) {
+    let (app, cx) =
+        TestApp::with_repo("write a.txt one\ncommit c0\nwrite b.txt two\ncommit c1", cx);
+    let blob = app.repo().rev_parse("HEAD:a.txt");
+    let (folder, name) = blob.split_at(2);
+    let object = app.repo().path().join(".git/objects").join(folder);
+    std::fs::remove_file(object.join(name)).unwrap();
+    let history = open(&app, cx);
+    let diff = history.read_with(cx, HistoryScreen::diff_pane);
+    let shows = |cx: &mut VisualTestContext| {
+        diff.read_with(cx, |pane, cx| pane.view().read(cx).file().is_some())
+    };
+    assert!(shows(cx));
+    select(&app, &history, "HEAD~1", cx);
+    assert!(diff.read_with(cx, |pane, cx| {
+        !pane.is_loading() && pane.current_diff(cx).is_none()
+    }));
+    assert!(!shows(cx), "the last commit's diff is under the error");
+}
+
+/// With an arrow key held down and reads slower than it repeats, the first commit does not stay
+/// on the screen for as long as the key is held: the wait is one for all the commits passed over.
+#[gpui::test]
+fn the_page_does_not_stay_while_many_commits_are_passed_over(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(20), cx);
+    let history = open(&app, cx);
+    let clock = cx.cx.dispatcher.scheduler().clock();
+    let mut gave_way = false;
+    let mut step = |cx: &mut VisualTestContext| {
+        let more = cx.executor().tick();
+        gave_way |= history.read_with(cx, HistoryScreen::detail_files).is_none();
+        more
+    };
+    // Each commit comes before the wait of the one before it would end, and before it is read.
+    for next in ["HEAD~1", "HEAD~2", "HEAD~3"] {
+        let next = oid(&app, next);
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(next, window, cx));
+        });
+        for _ in 0..3 {
+            step(cx);
+        }
+        clock.advance(lycoris_theme::motion::LOADING_DELAY * 2 / 3);
+    }
+    while step(cx) {}
+    assert!(gave_way, "two waits long, the first commit was still shown");
+}
+
+/// A file's menu asked for on one commit never opens over the next: it can restore the file,
+/// which writes to the working tree.
+#[gpui::test]
+fn a_file_menu_asked_for_never_opens_over_the_next_commit(cx: &mut TestAppContext) {
+    let (app, cx) =
+        TestApp::with_repo("write a.txt one\ncommit c0\nwrite a.txt two\ncommit c1", cx);
+    let history = open(&app, cx);
+    let (head, next) = (oid(&app, "HEAD"), oid(&app, "HEAD~1"));
+    // Asked for later and later while the next commit is read.
+    for steps in 0.. {
+        select(&app, &history, "HEAD", cx);
+        next_frame(cx);
+        let file = drawn(cx, "commit-file-selected").center();
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(next, window, cx));
+        });
+        for _ in 0..steps {
+            cx.executor().tick();
+        }
+        if history.read_with(cx, HistoryScreen::detail_commit) != Some(head) {
+            assert!(steps > 0);
+            return;
+        }
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Right,
+                    position: file,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Right,
+                    position: file,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            history.read_with(cx, HistoryScreen::detail_commit),
+            Some(next)
+        );
+        press("down", cx);
+        assert_eq!(
+            history.read_with(cx, HistoryScreen::detail_file_menu_highlight),
+            None,
+            "asked for after {steps} steps, it opened over the next commit"
+        );
+    }
+}
+
+/// Scrolling or going to another commit while a refresh reads the history counts: the list is
+/// kept where the user took it, not where it was when the read began.
+#[gpui::test]
+fn a_refresh_does_not_undo_scrolling_or_a_jump_made_while_it_reads(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(450), cx);
+    let history = open(&app, cx);
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    let list = drawn(cx, "history-rows-area");
+    let top = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        history.read_with(cx, HistoryScreen::list_scroll_top)
+    };
+    let wheel = |by: f32, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let event = gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position: list.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+                ..Default::default()
+            });
+            window.dispatch_event(event, cx);
+        });
+    };
+    wheel(-3_010., cx);
+    assert_eq!(top(cx), gpui::px(3_010.));
+
+    // Scrolled a little between any two steps of the refresh, for longer than one takes: each
+    // scroll can add a step of its own, and the list has an end.
+    let commit = |cx: &mut VisualTestContext| {
+        app.repo()
+            .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+        cx.update(|window, cx| window.dispatch_action(Box::new(lycoris_app::Refresh), cx));
+    };
+    commit(cx);
+    let mut scrolled = gpui::px(3_010.);
+    let mut steps = 0;
+    while cx.executor().tick() {
+        if steps < 200 {
+            wheel(-2., cx);
+            scrolled += gpui::px(2.);
+        }
+        steps += 1;
+    }
+    assert_eq!(top(cx), scrolled + row_height, "one commit was added above");
+
+    // Gone to another commit at the same time.
+    let target = oid(&app, "HEAD~300");
+    commit(cx);
+    while cx.executor().tick() {
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(target, window, cx));
+            window.draw(cx).clear(cx);
+        });
+    }
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        [target]
+    );
+    let row = row_height * 301.;
+    let top = top(cx);
+    assert!(
+        top <= row && row < top + list.size.height,
+        "row 301 is on the screen: {top:?}"
+    );
+}
+
+/// Selects a commit below the first page of a history of 900 and scrolls away from it, to
+/// [`AWAY`].
+fn leave_a_selection_far_down(
+    app: &TestApp,
+    history: &Entity<HistoryScreen>,
+    cx: &mut VisualTestContext,
+) {
+    select(app, history, "HEAD~700", cx);
+    let list = drawn(cx, "history-rows-area").center();
+    for by in [gpui::px(1_000_000.), -AWAY] {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), by)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// How far [`leave_a_selection_far_down`] ends below the top of the list.
+const AWAY: gpui::Pixels = gpui::px(3_010.);
+
+/// A commit selected below the first page of the history and scrolled away from stays selected,
+/// and stays away.
+#[gpui::test]
+fn a_refresh_does_not_go_back_to_a_selection_far_down(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(900), cx);
+    let history = open(&app, cx);
+    leave_a_selection_far_down(&app, &history, cx);
+    let selected = history.read_with(cx, HistoryScreen::selected_commits);
+    app.repo()
+        .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    cx.run_until_parked();
+    next_frame(cx);
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        selected
+    );
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::list_scroll_top),
+        AWAY + row_height
+    );
+}
+
+/// Nor when that commit is gone, as after a rebase: its old row is selected again, off the
+/// screen as before.
+#[gpui::test]
+fn a_refresh_does_not_go_back_to_a_selection_that_is_gone(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(900), cx);
+    let history = open(&app, cx);
+    leave_a_selection_far_down(&app, &history, cx);
+    import_history(app.repo(), 900, "rewritten");
+    cx.dispatch_action(lycoris_app::Refresh);
+    cx.run_until_parked();
+    next_frame(cx);
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        [oid(&app, "HEAD~700")]
+    );
+    assert_eq!(history.read_with(cx, HistoryScreen::list_scroll_top), AWAY);
+}
+
+/// ↓ pressed while a refresh still looks for the selected commit goes on from that commit, and
+/// the row it goes to comes into view although the selection had been left.
+#[gpui::test]
+fn a_key_pressed_while_a_refresh_finds_the_selection_moves_on_from_it(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(900), cx);
+    let history = open(&app, cx);
+    leave_a_selection_far_down(&app, &history, cx);
+    let next = oid(&app, "HEAD~701");
+    app.repo()
+        .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+    cx.update(|window, cx| window.dispatch_action(Box::new(lycoris_app::Refresh), cx));
+    while !history
+        .read_with(cx, HistoryScreen::selected_commits)
+        .is_empty()
+    {
+        assert!(cx.executor().tick(), "the selection is looked for");
+    }
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("down").unwrap(), cx);
+    });
+    cx.run_until_parked();
+    next_frame(cx);
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        [next]
+    );
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    let row = row_height * 702.;
+    let top = history.read_with(cx, HistoryScreen::list_scroll_top);
+    let height = drawn(cx, "history-rows-area").size.height;
+    assert!(
+        top <= row && row < top + height,
+        "row 702 is on the screen: {top:?}"
     );
 }

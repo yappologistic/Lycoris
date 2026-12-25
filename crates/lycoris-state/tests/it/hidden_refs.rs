@@ -113,3 +113,34 @@ async fn a_new_list_hides_the_refs_of_every_repository_with_one_read(cx: &mut Te
     cx.run_until_parked();
     assert_eq!(branch_names(&model, cx), ["main", "scratch/one", "topic"]);
 }
+
+/// A list set while a repository is off the list, its removal still undoable, holds for it too
+/// when it comes back.
+#[gpui::test]
+async fn a_repository_brought_back_has_the_list_set_meanwhile(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt x\ncommit base\nbranch scratch/one");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let services = fixture.services.clone();
+    let workspace = cx.new(|cx| Workspace::new(services, cx));
+    cx.run_until_parked();
+    let added = workspace.update(cx, |workspace, cx| {
+        workspace.add(repo.path().to_owned(), cx)
+    });
+    let id = added.await.unwrap().id;
+    cx.run_until_parked();
+
+    let removal = workspace
+        .update(cx, |workspace, cx| workspace.put_aside(id, cx))
+        .unwrap();
+    workspace.update(cx, |workspace, cx| {
+        workspace.set_hidden_refs(HiddenRefs::new(["refs/heads/scratch"]), cx);
+    });
+    cx.run_until_parked();
+    assert!(workspace.update(cx, |workspace, cx| workspace.bring_back(removal, cx)));
+    cx.run_until_parked();
+
+    let model = workspace.read_with(cx, |workspace, cx| {
+        workspace.repository(id, cx).cloned().unwrap()
+    });
+    assert_eq!(branch_names(&model, cx), ["main"]);
+}
