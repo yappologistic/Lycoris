@@ -572,19 +572,15 @@ impl SwitcherPopover {
         let Some(model) = self.model(cx) else {
             return;
         };
-        let task = ops::create_branch(&model, name.clone(), None, cx);
+        // Closing the popover meanwhile still switches: the next commit is meant for the new
+        // branch.
+        let task = ops::create_and_switch(&model, name.clone(), None, cx);
         let window_handle = window.window_handle();
         self.busy = true;
-        // The branch was asked for to work on: closing the popover before it is made still
-        // switches to it, so that the next commit does not land on the old one.
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            if result.is_ok() {
-                let target = CheckoutTarget::Branch(name.clone().into());
-                cx.update(|cx| switch::run(&model, target, CarryChanges::Carry, cx));
-            }
             if let (Err(error), None) = (&result, this.upgrade()) {
-                let notice = NewNotice::warning(format!("Branch {name} was not created"))
+                let notice = NewNotice::warning(format!("Couldn't switch to a new branch {name}"))
                     .detail(error.clone());
                 cx.update(|cx| {
                     let notice = notice.scope(model.read(cx).id);

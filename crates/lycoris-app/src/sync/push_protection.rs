@@ -417,7 +417,7 @@ impl BypassDialog {
                 this.update(cx, |this, cx| {
                     this.task = None;
                     if let Some(error) = failure {
-                        if !crate::repositories::is_showing(cx.entity_id(), cx) {
+                        if !crate::shell::is_open(cx.entity_id(), cx) {
                             notices::post(
                                 NewNotice::error("GitHub didn't let the secret through")
                                     .caused_by(&error)

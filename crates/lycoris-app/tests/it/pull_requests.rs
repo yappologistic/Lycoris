@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
     TestAppContext, VisualTestContext,
 };
 use lycoris_app::pull_requests::{CreatePullRequestDialog, Preview, Tab};
@@ -19,6 +19,7 @@ use lycoris_testkit::TestRepo;
 use serde_json::{Value, json};
 
 use crate::operations::{all_notices, dialog, last_toast};
+use crate::pull_request_detail::{Gate, gated_in};
 use crate::repositories::{open_app, sign_in, viewer};
 use crate::support::{TestApp, app_state};
 
@@ -639,6 +640,66 @@ fn creating_pushes_first_then_shows_the_new_pull_request(cx: &mut TestAppContext
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// The requests that create a pull request.
+fn creations(transport: &ReplayTransport) -> usize {
+    transport
+        .requests()
+        .iter()
+        .filter(|request| request.url().as_str().ends_with("/repos/ada/widgets/pulls"))
+        .count()
+}
+
+/// Submits `form` and closes it when GitHub has been asked for the pull request, but before
+/// GitHub answers.
+fn close_while_github_answers(
+    app: &TestApp,
+    gate: &Gate,
+    form: Entity<CreatePullRequestDialog>,
+    cx: &mut VisualTestContext,
+) {
+    gate.hold();
+    form.update_in(cx, CreatePullRequestDialog::submit);
+    drop(form);
+    cx.run_until_parked();
+    assert!(gate.holds("POST", "/repos/ada/widgets/pulls"));
+    assert!(dialog::<CreatePullRequestDialog>(app, cx).is_some());
+    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
+    gate.release();
+    cx.run_until_parked();
+}
+
+/// Cancelling while git still pushes the branch cancels the pull request: nobody is told of
+/// one that was not wanted any more. The branch is on the remote, which is said.
+#[gpui::test]
+fn cancelling_while_the_branch_is_pushed_creates_no_pull_request(cx: &mut TestAppContext) {
+    let (repo, bare) = fixture(false);
+    let exchanges = vec![
+        repository(),
+        no_templates(),
+        no_collaborators(),
+        get(PULLS, json!([])),
+        no_rules("feature"),
+    ];
+    let (app, transport, cx) = signed_in(repo, exchanges, cx);
+    transport.allow_unmatched("what is read about the pushed branch is not what this is about");
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    form.update_in(cx, CreatePullRequestDialog::submit);
+    drop(form);
+    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
+    cx.run_until_parked();
+
+    assert_eq!(creations(&transport), 0, "a pull request was asked for");
+    assert_eq!(bare.rev_parse("feature"), app.repo().rev_parse("feature"));
+    let said: Vec<String> = all_notices(cx)
+        .iter()
+        .map(|notice| notice.title.to_string())
+        .collect();
+    let expected = "feature was pushed; no pull request was created";
+    assert!(said.contains(&expected.to_owned()), "{said:?}");
+}
+
 /// Closing the dialog while it sends stops nothing: the pull request is made with its
 /// notice, not half made in silence.
 #[gpui::test]
@@ -658,14 +719,13 @@ fn closing_the_create_dialog_while_it_sends_still_says_what_was_created(cx: &mut
         no_rules("feature"),
     ];
     exchanges.extend(checks(vec![check_run("build", "success", 41)]));
-    let (app, _transport, cx) = signed_in(repo, exchanges, cx);
+    let (app, gate, cx) = gated_in(repo, exchanges, cx);
+    gate.replay
+        .allow_unmatched("the branch's checks are not what this is about");
     cx.simulate_keystrokes("ctrl-r");
     cx.run_until_parked();
     let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
-    form.update_in(cx, CreatePullRequestDialog::submit);
-    drop(form);
-    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
-    cx.run_until_parked();
+    close_while_github_answers(&app, &gate, form, cx);
 
     let toast = last_toast(cx).expect("a toast says so");
     assert_eq!(toast.title.as_ref(), "Created #12");
@@ -695,15 +755,13 @@ fn a_pull_request_refused_after_the_dialog_closed_says_why(cx: &mut TestAppConte
         no_collaborators(),
         refused,
     ];
-    let (app, transport, cx) = signed_in(repo, exchanges, cx);
-    transport.allow_unmatched("the branch's checks are not what this is about");
+    let (app, gate, cx) = gated_in(repo, exchanges, cx);
+    gate.replay
+        .allow_unmatched("the branch's checks are not what this is about");
     cx.simulate_keystrokes("ctrl-r");
     cx.run_until_parked();
     let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
-    form.update_in(cx, CreatePullRequestDialog::submit);
-    drop(form);
-    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
-    cx.run_until_parked();
+    close_while_github_answers(&app, &gate, form, cx);
 
     let notices = all_notices(cx);
     assert!(

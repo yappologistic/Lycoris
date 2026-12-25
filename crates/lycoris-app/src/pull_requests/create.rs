@@ -17,8 +17,10 @@
 //!   GitHub's validation messages are shown as it words them.
 //! - **Success** closes the dialog, shows the pull request in the title bar at once and posts
 //!   "Created #N" with Open.
-//! - **Closing the dialog** while it sends stops nothing: the pull request still gets its
-//!   reviewers, labels and assignees, and a notice says how it ended.
+//! - **Closing the dialog** before GitHub is asked for the pull request cancels it; a branch
+//!   being pushed is still pushed, which a notice says. Once GitHub is asked, closing stops
+//!   nothing: the pull request still gets its reviewers, labels and assignees, and a notice
+//!   says how it ended.
 //! - **Draft**: what the user typed in the title and body is kept per branch in the
 //!   [`DraftStore`](lycoris_state::DraftStore) and comes back when the dialog reopens for that
 //!   branch, also after a restart, in its first frame; prefilled text is not kept. Creating
@@ -65,7 +67,7 @@ use metadata::CreateMetadata;
 use super::context::{GitHubRepo, HeadBranch, remote_repo};
 use crate::markdown::{self, LinkContext, MarkdownView, Rendered};
 use crate::screens::branches::ops;
-use crate::shell::{close_dialog, close_if_shown, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler, is_open};
 use crate::sync::SyncController;
 use crate::{AppState, notices};
 
@@ -783,10 +785,11 @@ impl CreatePullRequestDialog {
         }
         self.error = None;
         let window_handle = window.window_handle();
-        // Held until the work ends, so closing the dialog stops none of it: GitHub may have
-        // the pull request already (module docs).
+        // Held until the work ends: once GitHub is asked, closing the dialog stops none of it
+        // (module docs).
         let dialog = cx.entity();
         self.submitting = Some(cx.spawn(async move |_, cx| {
+            let pushes = push.is_some();
             if let Some(push) = push {
                 match push.await {
                     Some(PushOutcome::Pushed { .. }) => {}
@@ -796,12 +799,21 @@ impl CreatePullRequestDialog {
                         let error = FormError::Other(
                             "The branch was not pushed, so no pull request was created.".to_owned(),
                         );
-                        dialog.update(cx, |this, cx| this.failed(error, cx));
+                        if cx.update(|cx| is_open(dialog.entity_id(), cx)) {
+                            dialog.update(cx, |this, cx| this.failed(error, cx));
+                        }
                         return;
                     }
                 }
             }
             let below = below.await;
+            // The last moment to cancel: a pull request is public, and tells its reviewers.
+            if !cx.update(|cx| is_open(dialog.entity_id(), cx)) {
+                if pushes {
+                    dialog.update(cx, |this, cx| this.pushed_only(cx));
+                }
+                return;
+            }
             let created = client.create_pull(&base_repo, &new).await;
             let pull = match created {
                 Ok(pull) => {
@@ -860,11 +872,20 @@ impl CreatePullRequestDialog {
         cx.notify();
     }
 
+    /// The dialog was closed while the branch was pushed: says what was done and what was not.
+    fn pushed_only(&self, cx: &mut App) {
+        let title = format!(
+            "{} was pushed; no pull request was created",
+            self.head.local
+        );
+        notices::post(NewNotice::info(title).scope(self.model.read(cx).id), cx);
+    }
+
     /// No pull request was created: the dialog says why, or a notice when it was closed
     /// meanwhile.
     fn failed(&mut self, error: FormError, cx: &mut Context<'_, Self>) {
         self.submitting = None;
-        if !crate::repositories::is_showing(cx.entity_id(), cx) {
+        if !is_open(cx.entity_id(), cx) {
             let title = format!("Couldn't create the pull request from {}", self.head.local);
             let notice = NewNotice::error(title).scope(self.model.read(cx).id);
             let notice = match &error {
