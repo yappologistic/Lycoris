@@ -169,7 +169,7 @@ impl NewWorktreeDialog {
             return;
         }
         self.mode = mode;
-        self.highlighted = 0;
+        self.highlighted = None;
         let placeholder = match mode {
             BranchMode::New => "Branch name",
             BranchMode::Existing => "Filter branches",
@@ -236,24 +236,34 @@ impl NewWorktreeDialog {
                 })
             }
             BranchMode::Existing => {
-                let mut options = self.options(cx);
-                let index = self.highlighted.min(options.len().checked_sub(1)?);
-                Some(options.swap_remove(index))
+                let options = self.options(cx);
+                let index = self.position(&options);
+                options.into_iter().nth(index)
             }
         }
+    }
+
+    /// Where the highlighted branch is among `options`.
+    fn position(&self, options: &[BranchOption]) -> usize {
+        self.highlighted
+            .as_ref()
+            .and_then(|name| options.iter().position(|option| option.name == *name))
+            .unwrap_or(0)
     }
 
     /// The branch changed: the folder follows it unless the user edited the folder, and the
     /// last error no longer applies.
     fn branch_changed(&mut self, cx: &mut Context<'_, Self>) {
         self.error = None;
+        let chosen = self.chosen_branch(cx).map(|branch| branch.name);
         if !self.path_edited {
-            let shown = self
-                .chosen_branch(cx)
-                .map_or_else(Default::default, |branch| {
-                    super::shown_path(&self.default_path(&branch.name, cx), cx)
-                });
+            let shown = chosen.as_ref().map_or_else(Default::default, |branch| {
+                super::shown_path(&self.default_path(branch, cx), cx)
+            });
             self.path.update(cx, |field, cx| field.set_text(&shown, cx));
+        }
+        if self.mode == BranchMode::Existing {
+            self.highlighted = chosen;
         }
         cx.notify();
     }
@@ -264,12 +274,13 @@ impl NewWorktreeDialog {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let count = self.options(cx).len();
+        let options = self.options(cx);
+        let count = options.len();
         if self.mode != BranchMode::Existing || count == 0 {
             return;
         }
-        let current = self.highlighted.min(count - 1);
-        self.highlighted = if forward {
+        let current = self.position(&options);
+        let next = if forward {
             (current + 1) % count
         } else {
             (current + count - 1) % count
@@ -409,7 +420,7 @@ impl Render for NewWorktreeDialog {
                 .into_any_element(),
             BranchMode::Existing => {
                 let options = self.options(cx);
-                let highlighted = self.highlighted.min(options.len().saturating_sub(1));
+                let highlighted = self.position(&options);
                 let empty = options.is_empty().then(|| {
                     div()
                         .p_2()
@@ -427,6 +438,7 @@ impl Render for NewWorktreeDialog {
                     .flex_col()
                     .children(options.into_iter().enumerate().map(|(index, option)| {
                         let taken = option.checked_out_in.is_some();
+                        let name = option.name.clone();
                         let mut row = ListRow::new(("worktree-branch", index))
                             .debug_selector(move || format!("worktree-branch-{index}"))
                             .surface(Surface::Raised)
@@ -440,7 +452,7 @@ impl Render for NewWorktreeDialog {
                             })
                             .disabled(taken)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.highlighted = index;
+                                this.highlighted = Some(name.clone());
                                 this.branch_changed(cx);
                             }));
                         if let Some(folder) = option.checked_out_in {

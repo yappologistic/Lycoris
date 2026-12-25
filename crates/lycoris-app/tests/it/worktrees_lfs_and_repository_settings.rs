@@ -421,6 +421,54 @@ fn the_worktree_switcher_scrolls_to_the_highlighted_worktree(cx: &mut TestAppCon
     assert!(in_view("worktree-row-12", cx));
 }
 
+/// Reads the active repository again, as after something changed it in a terminal.
+fn reread(cx: &mut VisualTestContext) {
+    let model = active_model(cx).unwrap();
+    model.update(cx, |model, cx| {
+        model.refresh(lycoris_state::RefreshScope::ALL, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// A worktree or branch made in a terminal while a dialog is open moves the rows. The
+/// highlight stays on what the user chose, so "Remove" and Enter act on that.
+#[gpui::test]
+fn the_worktree_dialogs_keep_the_chosen_row_when_the_list_changes(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-alt-w down down");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    let chosen = |cx: &mut VisualTestContext| {
+        switcher.read_with(cx, |switcher, cx| {
+            let at = switcher.highlighted(cx).map(|row| row.path);
+            let rows = switcher.rows(cx);
+            (
+                rows.iter().position(|row| Some(&row.path) == at.as_ref()),
+                at,
+            )
+        })
+    };
+    let topic = beside(&app, "wt-topic");
+    assert_eq!(chosen(cx), (Some(2), Some(topic.clone())));
+    app.repo()
+        .git(&["worktree", "add", "-b", "aaa", "../wt-aaa"]);
+    reread(cx);
+    assert_eq!(chosen(cx), (Some(3), Some(topic)));
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes("ctrl-shift-w");
+    let new = dialog::<NewWorktreeDialog>(&app, cx);
+    new.update(cx, |new, cx| new.set_mode(BranchMode::Existing, cx));
+    // The branches: aaa, free, main, other, topic.
+    cx.simulate_keystrokes("down");
+    app.repo().git(&["branch", "early"]);
+    reread(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!dialog_is_open(&app, cx), "{:?}", notice_titles(cx));
+    let made = beside(&app, "repo-worktrees").join("free");
+    assert!(git_worktrees(app.repo()).contains(&(made, Some("free".to_owned()))));
+}
+
 #[gpui::test]
 fn a_dirty_worktree_is_removed_only_after_force_and_its_changes_are_stashed(
     cx: &mut TestAppContext,

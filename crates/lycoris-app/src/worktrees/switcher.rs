@@ -126,7 +126,7 @@ impl WorktreeSwitcher {
             _subscriptions: subscriptions,
         };
         // Start on the worktree the user is in, so ↓ goes to the next one.
-        switcher.highlighted = switcher
+        let current = switcher
             .rows(cx)
             .into_iter()
             .enumerate()
@@ -180,9 +180,17 @@ impl WorktreeSwitcher {
 
     /// The highlighted row.
     pub fn highlighted(&self, cx: &App) -> Option<WorktreeRow> {
-        let mut rows = self.rows(cx);
-        let index = self.highlighted.min(rows.len().checked_sub(1)?);
-        Some(rows.swap_remove(index))
+        let rows = self.rows(cx);
+        let index = self.position(&rows);
+        rows.into_iter().nth(index)
+    }
+
+    /// Where the highlighted worktree is among `rows`.
+    fn position(&self, rows: &[WorktreeRow]) -> usize {
+        self.highlighted
+            .as_ref()
+            .and_then(|path| rows.iter().position(|row| row.path == *path))
+            .unwrap_or(0)
     }
 
     /// The filter field.
@@ -191,12 +199,13 @@ impl WorktreeSwitcher {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let count = self.rows(cx).len();
+        let rows = self.rows(cx);
+        let count = rows.len();
         if count == 0 {
             return;
         }
-        let current = self.highlighted.min(count - 1);
-        self.highlighted = if forward {
+        let current = self.position(&rows);
+        let next = if forward {
             (current + 1) % count
         } else {
             (current + count - 1) % count
@@ -308,7 +317,7 @@ impl Render for WorktreeSwitcher {
         let (colors, typography) = (theme.colors, theme.typography.clone());
         let rows = self.rows(cx);
         let any_missing = self.offers_prune(cx);
-        let highlighted = self.highlighted.min(rows.len().saturating_sub(1));
+        let highlighted = self.position(&rows);
         let selected = rows.get(highlighted).cloned();
         // Before the list is read there is nothing to say; "no match" needs a filter.
         let known = self
@@ -375,7 +384,7 @@ impl Render for WorktreeSwitcher {
                     })
                     .disabled(row.missing)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.highlighted = index;
+                        this.highlighted = Some(row.path.clone());
                         this.switch(window, cx);
                     }))
             }))
