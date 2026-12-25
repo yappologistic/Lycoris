@@ -34,6 +34,7 @@ mod pull_requests;
 // The reactions row draws its emoji in colour.
 mod reactions;
 mod repositories;
+mod reused_frames;
 mod settings;
 mod sheet;
 mod shell;
@@ -52,7 +53,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{AppContext as _, Context, HeadlessAppContext, Rgba, Window, px, size};
+use gpui::{AppContext as _, Context, HeadlessAppContext, Rgba, Window, WindowHandle, px, size};
 use lycoris_app::{ForceClientDecorations, Shell};
 use lycoris_store::{Paths, Settings, ThemeSetting};
 use lycoris_testkit::TestRepo;
@@ -226,6 +227,27 @@ pub(crate) fn render_app_sized(
     (width, height): (u16, u16),
     setup: impl FnOnce(&mut Shell, &mut Window, &mut Context<'_, Shell>),
 ) -> (image::RgbaImage, Colors) {
+    let (mut cx, window, _root) = open_app_sized(theme, repo, exchanges, (width, height), setup);
+    let image = cx
+        .capture_screenshot(window.into())
+        .expect("headless render");
+    assert_eq!(
+        (image.width(), image.height()),
+        (device(width), device(height))
+    );
+    let colors = cx.update(|cx| cx.theme().colors);
+    (image, colors)
+}
+
+/// The app [`render_app_sized`] captures, drawn until nothing moves, with the directory its
+/// settings live in.
+fn open_app_sized(
+    theme: ThemeSetting,
+    repo: Option<&TestRepo>,
+    exchanges: &[String],
+    (width, height): (u16, u16),
+    setup: impl FnOnce(&mut Shell, &mut Window, &mut Context<'_, Shell>),
+) -> (HeadlessAppContext, WindowHandle<Shell>, tempfile::TempDir) {
     // Only the bundled fonts, so the render does not depend on what the machine has
     // installed.
     let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
@@ -293,16 +315,7 @@ pub(crate) fn render_app_sized(
     cx.update_window(window.into(), |_, window, _| window.refresh())
         .unwrap();
     cx.run_until_parked();
-
-    let image = cx
-        .capture_screenshot(window.into())
-        .expect("headless render");
-    assert_eq!(
-        (image.width(), image.height()),
-        (device(width), device(height))
-    );
-    let colors = cx.update(|cx| cx.theme().colors);
-    (image, colors)
+    (cx, window, root)
 }
 
 /// The pixel at (`x`, `y`).
