@@ -913,6 +913,52 @@ fn converting_to_a_draft_goes_through_graphql(cx: &mut TestAppContext) {
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// The palette converts the pull request shown to a draft and marks a draft ready, as the
+/// buttons do, and offers only the one that applies.
+#[gpui::test]
+fn the_palette_converts_to_a_draft_and_back(cx: &mut TestAppContext) {
+    let write = |operation: &str, field: &str, draft: bool| {
+        graphql(
+            operation,
+            json!({ "id": DESCRIPTION }),
+            json!({ field: { "pullRequest": { "isDraft": draft } } }),
+        )
+    };
+    let mut rest = conversation();
+    rest.push(write(
+        "ConvertPullToDraft",
+        "convertPullRequestToDraft",
+        true,
+    ));
+    rest.extend(conversation_with(|pull| pull["isDraft"] = json!(true)));
+    rest.push(write(
+        "MarkPullReady",
+        "markPullRequestReadyForReview",
+        false,
+    ));
+    rest.extend(conversation());
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+
+    press("ctrl-k", cx);
+    cx.simulate_input("Convert pull request to draft");
+    press("enter", cx);
+    assert!(drawn("pull-ready", cx), "it is a draft now");
+    press("ctrl-k", cx);
+    cx.simulate_input("Mark pull request ready for review");
+    press("enter", cx);
+    assert!(!drawn("pull-ready", cx), "it is ready again");
+
+    let sent = graphql_operations(&transport);
+    for operation in ["ConvertPullToDraft", "MarkPullReady"] {
+        assert_eq!(
+            sent.iter().filter(|sent| *sent == operation).count(),
+            1,
+            "{sent:?}"
+        );
+    }
+}
+
 /// A draft offers "Ready for review" in the header and no "Convert to draft" in the metadata
 /// column, never both (an open, ready one offers only the latter: see
 /// `converting_to_a_draft_goes_through_graphql`).

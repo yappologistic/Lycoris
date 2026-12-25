@@ -26,6 +26,13 @@ actions!(
         ShowCommits,
         /// Edits the title of the pull request the detail shows (F2).
         EditTitle,
+        /// Opens the merge confirmation of the pull request the detail shows; offered while
+        /// GitHub lets it merge.
+        Merge,
+        /// Marks the draft the detail shows ready for review.
+        MarkReady,
+        /// Converts the open pull request the detail shows to a draft.
+        ConvertToDraft,
         /// Opens the base branch picker of the open pull request the detail shows.
         ChangeBase,
         /// Checks out the pull request the detail shows, merges its base in and opens the

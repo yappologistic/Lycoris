@@ -316,6 +316,20 @@ impl MergeBox {
         self.conflicts.as_ref()
     }
 
+    /// Whether the merge button is there to press.
+    pub(crate) fn can_merge(&self) -> bool {
+        self.phase == Phase::Idle
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| available(Intent::Merge, status))
+    }
+
+    /// The merge button: opens the confirmation.
+    pub(crate) fn ask_to_merge(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.confirm(Intent::Merge, window, cx);
+    }
+
     /// The box started or stopped being shown: a background merge is followed only while it
     /// is.
     pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<'_, Self>) {

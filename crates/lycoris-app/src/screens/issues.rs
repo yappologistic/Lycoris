@@ -144,6 +144,9 @@ pub(crate) fn init(cx: &mut App) {
         Command::new(Comment, "Comment on issue", Category::Issues)
             .synonyms(&["reply", "write comment", "composer"])
             .available(Availability::InFocus),
+        Command::new(EditTitle, "Edit issue title", Category::Issues)
+            .synonyms(&["rename issue", "change title"])
+            .available(Availability::InFocus),
     ];
     for command in commands {
         CommandRegistry::register(command, cx);

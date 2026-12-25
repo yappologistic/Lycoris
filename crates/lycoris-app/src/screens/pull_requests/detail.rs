@@ -62,7 +62,7 @@ use crate::conversation::{
 use crate::github_status;
 use crate::panes::Pane;
 use crate::pull_requests::{
-    Back, ChangeBase, Close, Comment as CommentAction, CopyLink, EditTitle, OpenOnGitHub, Reopen,
+    Back, ChangeBase, Close, Comment as CommentAction, CopyLink, OpenOnGitHub, Reopen,
     ResolveConflicts, ShowChecks, ShowCommits, ShowConversation,
 };
 use crate::review::{OpenReview, SubmitReviewEvent, SubmitReviewPanel};
@@ -1654,7 +1654,6 @@ impl Render for PullRequestDetail {
                 this.show_tab(Tab::Files, window, cx);
             }))
             .on_action(cx.listener(Self::on_open_pull_commit))
-            .on_action(cx.listener(|this, _: &EditTitle, window, cx| this.edit_title(window, cx)))
             .on_action(cx.listener(|this, _: &CopyLink, _, cx| {
                 if let Some(conversation) = this.conversation(cx) {
                     let url = conversation.pull.url.clone();
@@ -1686,6 +1685,7 @@ impl Render for PullRequestDetail {
                 }))
             })
             .map(|detail| self.stack_actions(detail, cx))
+            .map(|detail| self.header_actions(detail, cx))
             .when(self.base_editable(cx), |detail| {
                 detail.on_action(cx.listener(|this, _: &ChangeBase, window, cx| {
                     if this.base_picker.is_none() {
