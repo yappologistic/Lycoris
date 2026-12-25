@@ -94,9 +94,9 @@ pub(crate) fn open(plan: OpenPlan, window: &mut Window, cx: &mut App) {
 const NOTIFIED_WITHIN: TimeDelta = TimeDelta::minutes(5);
 
 /// The run of `runs` (newest first, all of one branch) that a notification sent at `at` about
-/// `subject` means: the newest that ended as it says and had ended by then. A later push may have
-/// started other runs since, so without such a run the newest with that outcome, then the newest
-/// of the workflow, is the best guess.
+/// `subject` means: of those that ended as it says, the one that ended closest to then, within
+/// [`NOTIFIED_WITHIN`]. Without such a run the best guess is the newest that had ended so by
+/// then, then the newest with that outcome, then the newest of the workflow.
 fn notified_run<'a>(
     runs: &'a [WorkflowRun],
     subject: &WorkflowRunSubject,
@@ -112,9 +112,16 @@ fn notified_run<'a>(
         runs.iter()
             .filter(|run| run.workflow_name == subject.workflow)
     };
+    let away = |run: &&WorkflowRun| (run.updated_at - at).abs();
     of_workflow()
         .filter(ended_so)
-        .find(|run| run.updated_at <= at + NOTIFIED_WITHIN)
+        .filter(|run| away(run) <= NOTIFIED_WITHIN)
+        .min_by_key(away)
+        .or_else(|| {
+            of_workflow()
+                .filter(ended_so)
+                .find(|run| run.updated_at <= at)
+        })
         .or_else(|| of_workflow().find(ended_so))
         .or_else(|| of_workflow().next())
 }
@@ -269,21 +276,36 @@ mod tests {
             run(5, "CI", RunState::Failure, "15:19"),
             run(4, "CI", RunState::Failure, "14:00"),
         ];
-        let found = |outcome, at: &str| {
+        let found_in = |runs: &[WorkflowRun], outcome, at: &str| {
             let subject = WorkflowRunSubject {
                 workflow: "CI".to_owned(),
                 outcome,
                 branch: "main".to_owned(),
             };
             let at = format!("2026-12-04T{at}:00Z").parse().unwrap();
-            notified_run(&runs, &subject, at).map(|run| run.id)
+            notified_run(runs, &subject, at).map(|run| run.id)
         };
+        let found = |outcome, at| found_in(&runs, outcome, at);
         assert_eq!(found(RunOutcome::Failed, "15:20"), Some(5));
         assert_eq!(found(RunOutcome::Succeeded, "16:01"), Some(7));
         // Run again since: the time says nothing, the outcome still does.
         assert_eq!(found(RunOutcome::Failed, "12:00"), Some(8));
         // No such run on the first page: the newest of the workflow, as good as any.
         assert_eq!(found(RunOutcome::Cancelled, "15:20"), Some(9));
+
+        // Two quick pushes that both failed: each notification has its own run.
+        let quick = [
+            run(2, "CI", RunState::Failure, "15:23"),
+            run(1, "CI", RunState::Failure, "15:20"),
+        ];
+        assert_eq!(found_in(&quick, RunOutcome::Failed, "15:20"), Some(1));
+        assert_eq!(found_in(&quick, RunOutcome::Failed, "15:23"), Some(2));
+        // The older run took longer than the newer one.
+        let slow = [
+            run(2, "CI", RunState::Failure, "15:10"),
+            run(1, "CI", RunState::Failure, "15:20"),
+        ];
+        assert_eq!(found_in(&slow, RunOutcome::Failed, "15:20"), Some(1));
     }
 
     #[test]
