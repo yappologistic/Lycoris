@@ -131,18 +131,14 @@ fn post_overwrite(repo: RepoId, paths: &[BString], rerun: Option<Rerun>, cx: &mu
         .iter()
         .map(|path| path.to_str_lossy().into_owned())
         .collect();
-    let mut detail = named
-        .iter()
-        .take(DETAILED_PATHS)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut detail = named.clone();
     if named.len() > DETAILED_PATHS {
         // A folder of made files can hold tens of thousands.
-        detail.push_str(&format!("\nand {} more", named.len() - DETAILED_PATHS));
+        detail.truncate(DETAILED_PATHS);
+        detail.push(format!("and {} more", named.len() - DETAILED_PATHS));
     }
     let mut notice = NewNotice::warning(overwrite_title(&named))
-        .detail(detail)
+        .detail(detail.join("\n"))
         .placement(Placement::Banner)
         .scope(repo);
     if rerun.is_some() {
