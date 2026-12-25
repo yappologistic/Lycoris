@@ -9,7 +9,10 @@
 
 use std::sync::Arc;
 
-use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    TestAppContext, VisualTestContext,
+};
 use lycoris_app::pull_requests::{CreatePullRequestDialog, Preview, Tab};
 use lycoris_github::ReplayTransport;
 use lycoris_testkit::TestRepo;
@@ -775,9 +778,9 @@ fn the_changes_tab_asks_to_fetch_a_missing_base(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn rerun_failed_sends_one_request_per_failed_run(cx: &mut TestAppContext) {
-    let (repo, _bare) = fixture(true);
+/// Runs 41 (two failed jobs) and 42 (one) failed and are re-run, then the checks are read
+/// again.
+fn two_failed_runs() -> Vec<String> {
     let mut exchanges = vec![get(PULLS, json!([pull(12, false)]))];
     // Two failed jobs in run 41, one in run 42, and a passing run 43.
     exchanges.extend(checks(vec![
@@ -812,19 +815,71 @@ fn rerun_failed_sends_one_request_per_failed_run(cx: &mut TestAppContext) {
         queued("test", 42),
         check_run("docs", "success", 43),
     ]));
-    let (_app, transport, cx) = signed_in(repo, exchanges, cx);
+    exchanges
+}
 
+/// Opens the checks from the title bar and returns where "Re-run failed" is.
+fn rerun_button(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
     let dot = cx
         .debug_bounds("pull-request-checks")
         .expect("the checks show");
     cx.simulate_click(dot.center(), Modifiers::none());
     cx.run_until_parked();
-    let rerun = cx
-        .debug_bounds("checks-rerun-failed")
-        .expect("failed runs can be re-run");
-    cx.simulate_click(rerun.center(), Modifiers::none());
+    cx.debug_bounds("checks-rerun-failed")
+        .expect("failed runs can be re-run")
+        .center()
+}
+
+#[gpui::test]
+fn rerun_failed_sends_one_request_per_failed_run(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(true);
+    let (_app, transport, cx) = signed_in(repo, two_failed_runs(), cx);
+    let rerun = rerun_button(cx);
+    cx.simulate_click(rerun, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(requests_to(&transport, "rerun-failed-jobs"), 2);
+}
+
+/// Closing the checks right after "Re-run failed" re-ran only the first failed run, and said
+/// nothing.
+#[gpui::test]
+fn closing_the_checks_still_reruns_every_failed_run(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(true);
+    let (_app, transport, cx) = signed_in(repo, two_failed_runs(), cx);
+    let rerun = rerun_button(cx);
+    let dot = cx.debug_bounds("pull-request-checks").unwrap().center();
+    // Both in one update: the checks are closed before the first request is sent.
+    cx.update(|window, cx| {
+        for position in [rerun, dot] {
+            let (modifiers, button, click_count) = (Modifiers::none(), MouseButton::Left, 1);
+            let down = MouseDownEvent {
+                position,
+                modifiers,
+                button,
+                click_count,
+                first_mouse: false,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            let up = MouseUpEvent {
+                position,
+                modifiers,
+                button,
+                click_count,
+            };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        }
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("checks-rerun-failed").is_none());
+    assert_eq!(requests_to(&transport, "rerun-failed-jobs"), 2);
+    assert!(
+        all_notices(cx)
+            .iter()
+            .any(|notice| notice.title == "Re-running 2 workflow runs"),
+        "{:?}",
+        all_notices(cx)
+    );
 }
 
 // ---------------------------------------------------------------------------------------
