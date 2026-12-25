@@ -163,7 +163,9 @@ fn compare(action: Action, make: impl Fn() -> TestRepo) -> Result<Vec<String>, T
     let (at_once, in_portions) = (make(), make());
     prop_assert_eq!(state(&at_once), state(&in_portions), "built the same way");
     let engine = open(&at_once);
-    let paths = paths_of(action, &engine.status(&Interrupt::new()).unwrap());
+    let mut paths = paths_of(action, &engine.status(&Interrupt::new()).unwrap());
+    // The app can give them in any order; a tree view lists folders first.
+    paths.reverse();
     prop_assert!(paths.len() >= 500, "{} paths are too few", paths.len());
 
     let since = command_log().recorded();
@@ -261,6 +263,34 @@ fn many_ordinary_files_go_as_a_list() {
     }
 }
 
+/// The files come back as the `.gitattributes` that comes back with them says, not as the
+/// discarded one did.
+#[test]
+fn discarded_attributes_do_not_apply_to_what_is_discarded_with_them() {
+    for action in [
+        Action::DiscardPaths,
+        Action::DiscardUnstaged,
+        Action::DiscardAll,
+    ] {
+        let commands = compare(action, || {
+            let repo = TestRepo::new();
+            repo.write(".gitattributes", "*.md text\n");
+            for index in 0..FILLER {
+                repo.write(&filler(index), "one\ntwo\n");
+            }
+            repo.git(&["add", "--all"]);
+            repo.git(&["commit", "--quiet", "--message", "many"]);
+            repo.write(".gitattributes", "*.txt text eol=crlf\n");
+            for index in 0..FILLER {
+                repo.write(&filler(index), "changed\n");
+            }
+            repo
+        })
+        .unwrap();
+        assert!(uses_a_list(&commands), "{action:?}: {commands:?}");
+    }
+}
+
 /// Before the first commit there is nothing to go back to.
 #[test]
 fn many_files_are_unstaged_before_the_first_commit() {
@@ -293,7 +323,14 @@ fn unusual_repositories_do_not_use_a_list() {
         let entries = format!("100644 {blob} 1\tboth\n100644 {blob} 2\tboth\n");
         repo.git_with_stdin(&["update-index", "--index-info"], entries.as_bytes());
     };
-    let kinds: [(&str, Change<'_>); 3] = [
+    let hook = |repo: &TestRepo| {
+        let hook = repo.path().join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let kinds: [(&str, Change<'_>); 4] = [
+        ("hook", &hook),
         ("sparse", &sparse),
         ("case", &ignore_case),
         ("conflict", &conflict),
@@ -302,7 +339,7 @@ fn unusual_repositories_do_not_use_a_list() {
         for action in ACTIONS {
             // One discard is enough, and a conflict is neither staged nor unstaged.
             if matches!(action, Action::DiscardPaths | Action::DiscardUnstaged)
-                || (kind == "conflict" && !matches!(action, Action::DiscardAll))
+                || (matches!(kind, "conflict" | "hook") && !matches!(action, Action::DiscardAll))
             {
                 continue;
             }

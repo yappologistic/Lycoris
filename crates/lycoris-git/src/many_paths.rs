@@ -5,8 +5,8 @@
 //! of files: 10 seconds to stage 20,000. `git update-index` and `git checkout-index` look each
 //! name of a list up instead, which takes a fraction of a second.
 //!
-//! They know nothing of directories, submodules, sparse checkouts or names that differ only in
-//! case, and with Git LFS they would fetch one file after the other. So they are used from
+//! They know nothing of directories, submodules, sparse checkouts, hooks or names that differ
+//! only in case, and with Git LFS they would fetch one file after the other. So they are used from
 //! [`MANY`] files on, and only when each of them is a plain file ([`Repository::may_list`] and
 //! the checks of the callers). Everything else goes the usual way, all of the paths together.
 
@@ -273,16 +273,25 @@ impl Repository {
         Ok(())
     }
 
-    /// Whether [`Repository::check_out_list`] writes this many files as `git restore` would.
+    /// Whether [`Repository::check_out_list`] writes this many files as `git restore` would,
+    /// which also runs the `post-checkout` hook.
     pub(crate) fn may_check_out_list(&self, count: usize) -> Result<bool, GitError> {
-        Ok(self.may_list(count)? && !self.uses_lfs()?)
+        if !self.may_list(count)? || self.uses_lfs()? {
+            return Ok(false);
+        }
+        let hooks = self.hooks_dir(&self.gix().config_snapshot());
+        Ok(!hooks.join("post-checkout").exists())
     }
 
     /// Writes the files `paths` to the working tree as the index has them, over what is there.
     pub(crate) fn check_out_list(&self, paths: &[BString]) -> Result<(), GitError> {
+        // In the order of the index, as git does: a `.gitattributes` goes before the files
+        // beside and below it, which are written as it says.
+        let mut paths = paths.to_vec();
+        paths.sort_unstable();
         self.git()
             .args(["checkout-index", "--force", "-z", "--stdin"])
-            .stdin(nul_joined(paths))
+            .stdin(nul_joined(&paths))
             .run(&Interrupt::new())?
             .ensure_success()?;
         Ok(())

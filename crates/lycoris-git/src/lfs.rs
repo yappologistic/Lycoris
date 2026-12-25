@@ -516,15 +516,19 @@ impl Repository {
         if !has_clean {
             return Ok(false);
         }
-        let hooks = match config.trusted_path("core.hooksPath") {
-            // git resolves a relative hooks path against the working directory.
-            Ok(Some(path)) => self.work_dir().join(path),
-            _ => self.layout().common_dir.join("hooks"),
-        };
-        let Some(hook) = read_capped(&hooks.join("pre-push")) else {
+        let Some(hook) = read_capped(&self.hooks_dir(&config).join("pre-push")) else {
             return Ok(false);
         };
         Ok(hook.contains_str("git lfs") || hook.contains_str("git-lfs"))
+    }
+
+    /// The folder git runs hooks from.
+    pub(crate) fn hooks_dir(&self, config: &gix::config::Snapshot<'_>) -> PathBuf {
+        match config.trusted_path("core.hooksPath") {
+            // git resolves a relative hooks path against the working directory.
+            Ok(Some(path)) => self.work_dir().join(path),
+            _ => self.layout().common_dir.join("hooks"),
+        }
     }
 
     /// For each path, whether git's attributes give it the `lfs` filter (one
