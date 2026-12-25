@@ -429,6 +429,32 @@ fn a_clock_behind_github_does_not_wait_longer_than_the_reset() {
     assert_eq!(scripted.sent().len(), 2);
 }
 
+/// Every account has a budget of its own: one account's spent budget must not hold back the
+/// other account of the host, nor its healthy budget end the first one's wait.
+#[test]
+fn two_accounts_of_a_host_do_not_share_a_budget() {
+    let (first, scheduler, replay, _) = scheduled(&[
+        exchange(403, 0, r#"{"message": "API rate limit exceeded"}"#),
+        exchange(200, 4999, OK),
+    ]);
+    let second = Client::new(
+        Host::new("github.com").unwrap(),
+        Secret::new("gho_TESTothertoken".to_owned()),
+        scheduler,
+    );
+    assert!(matches!(
+        run(get(&first, "cli")),
+        Err(ApiError::RateLimited { .. })
+    ));
+    run(get(&second.background(), "cli")).unwrap();
+    assert!(
+        matches!(run(get(&first, "cli")), Err(ApiError::RateLimited { .. })),
+        "the first account still waits"
+    );
+    assert_eq!(replay.requests().len(), 2);
+    assert_finished(&replay);
+}
+
 /// An answer that was long on its way (a slow line, a computer that slept meanwhile) carries an
 /// old `Date`. That is no wrong clock, and its reset must not move by the time it took; on a
 /// clock that is wrong too it moves by the difference alone.
