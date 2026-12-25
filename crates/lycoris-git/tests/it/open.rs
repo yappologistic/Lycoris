@@ -103,3 +103,19 @@ fn a_file_is_not_a_repository_even_inside_a_work_tree() {
         );
     }
 }
+
+#[test]
+fn a_repository_with_sha256_names_is_refused_by_name() {
+    let repo = TestRepo::new();
+    repo.git(&["init", "-q", "--object-format=sha256", "modern"]);
+    let path = repo.path().join("modern");
+    let error = discover(&repo, &path).unwrap_err();
+    assert!(matches!(error, OpenError::Sha256 { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{} uses SHA-256 object names, which Lycoris cannot read",
+            path.display()
+        )
+    );
+}
