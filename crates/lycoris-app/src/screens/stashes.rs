@@ -192,11 +192,10 @@ pub struct StashesScreen {
 }
 
 /// A stash being compared with the working tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Compared {
     stash: Oid,
-    /// `git stash create` of the working tree: the new side of the comparison.
-    worktree: Oid,
+    /// What differs between the two; the stash's own files stay in `files`.
+    files: Files,
 }
 
 impl std::fmt::Debug for StashesScreen {
@@ -365,7 +364,7 @@ impl StashesScreen {
 
     /// The selected stash's files, once read.
     pub fn selected_files(&self) -> Option<Vec<BString>> {
-        match self.files.get(&self.selected?)? {
+        match self.listed_files(self.selected?)? {
             Files::Loaded(files) => Some(files.iter().map(|file| file.path.clone()).collect()),
             Files::Loading | Files::Failed(_) => None,
         }
@@ -384,7 +383,17 @@ impl StashesScreen {
     /// Whether the selected stash is shown against the working tree.
     pub fn is_comparing(&self) -> bool {
         self.compared
+            .as_ref()
             .is_some_and(|compared| Some(compared.stash) == self.selected)
+    }
+
+    /// The files the detail lists for stash `oid`: those of the comparison while it is
+    /// compared, else its own.
+    fn listed_files(&self, oid: Oid) -> Option<&Files> {
+        match &self.compared {
+            Some(compared) if compared.stash == oid => Some(&compared.files),
+            _ => self.files.get(&oid),
+        }
     }
 
     /// What the compare command is called right now.
@@ -421,7 +430,9 @@ impl StashesScreen {
             self.end_compare(cx);
             return;
         }
-        self.end_compare(cx);
+        if self.compare_task.is_some() {
+            return;
+        }
         let job = lycoris_state::Job::local("Reading the working tree", |job| {
             job.repository().worktree_snapshot()
         })
@@ -431,8 +442,8 @@ impl StashesScreen {
             let worktree = match snapshot.await {
                 Ok(outcome) => outcome.value,
                 Err(error) => {
-                    let _ = this.update(cx, |_, cx| {
-                        Self::compare_failed(&model, &error.to_string(), cx);
+                    let _ = this.update(cx, |this, cx| {
+                        this.compare_failed(&model, &error.to_string(), cx);
                     });
                     return;
                 }
@@ -445,27 +456,29 @@ impl StashesScreen {
             let read = read.await;
             let _ = this.update(cx, |this, cx| match read {
                 Ok(diff) => {
-                    if this.selected != Some(stash) {
-                        return;
-                    }
+                    this.compare_task = None;
                     let source = DiffSource::Range {
                         from: stash,
                         to: worktree,
                     };
-                    let files = stash_files(&diff, &source);
-                    this.file_tasks.remove(&stash);
-                    this.files.insert(stash, Files::Loaded(Rc::new(files)));
-                    this.compared = Some(Compared { stash, worktree });
-                    this.selected_file = this.first_file(stash);
-                    this.show_file(cx);
-                    cx.notify();
+                    let files = Files::Loaded(Rc::new(stash_files(&diff, &source)));
+                    this.compared = Some(Compared { stash, files });
+                    this.keep_file(stash, cx);
                 }
-                Err(error) => Self::compare_failed(&model, &error.to_string(), cx),
+                Err(error) => this.compare_failed(&model, &error.to_string(), cx),
             });
         }));
+        cx.notify();
     }
 
-    fn compare_failed(model: &Entity<RepositoryModel>, error: &str, cx: &mut Context<'_, Self>) {
+    fn compare_failed(
+        &mut self,
+        model: &Entity<RepositoryModel>,
+        error: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.compare_task = None;
+        cx.notify();
         let repo = model.read(cx).id;
         crate::notices::post(
             lycoris_state::NewNotice::error("Couldn't compare the stash with the working tree")
@@ -478,17 +491,27 @@ impl StashesScreen {
     /// Goes back to the compared stash's own changes.
     fn end_compare(&mut self, cx: &mut Context<'_, Self>) {
         self.compare_task = None;
-        let Some(compared) = self.compared.take() else {
-            return;
+        if let Some(compared) = self.compared.take()
+            && self.selected == Some(compared.stash)
+        {
+            self.keep_file(compared.stash, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the file shown so far from the files now listed for stash `oid`, or the first one
+    /// when it is not among them.
+    fn keep_file(&mut self, oid: Oid, cx: &mut Context<'_, Self>) {
+        let kept = match self.listed_files(oid) {
+            Some(Files::Loaded(files)) => files
+                .iter()
+                .map(|file| &file.path)
+                .find(|path| Some(*path) == self.selected_file.as_ref())
+                .cloned(),
+            _ => None,
         };
-        self.files.remove(&compared.stash);
-        if self.selected == Some(compared.stash) {
-            self.selected_file = None;
-            self.show_file(cx);
-        }
-        if self.entries.iter().any(|entry| entry.oid == compared.stash) {
-            self.load_files(compared.stash, cx);
-        }
+        self.selected_file = kept.or_else(|| self.first_file(oid));
+        self.show_file(cx);
         cx.notify();
     }
 
@@ -498,7 +521,8 @@ impl StashesScreen {
             return;
         }
         // A comparison belongs to the stash it was asked for.
-        self.end_compare(cx);
+        self.compared = None;
+        self.compare_task = None;
         self.selected = Some(oid);
         self.selected_file = self.first_file(oid);
         if let Some(index) = self.entries.iter().position(|entry| entry.oid == oid) {
@@ -520,6 +544,7 @@ impl StashesScreen {
         let listed: Vec<Oid> = self.entries.iter().map(|entry| entry.oid).collect();
         if self
             .compared
+            .as_ref()
             .is_some_and(|compared| !listed.contains(&compared.stash))
         {
             self.compared = None;
@@ -539,6 +564,8 @@ impl StashesScreen {
             }
         }
         if selection != self.selected {
+            // A comparison being read was asked for the stash that went away.
+            self.compare_task = None;
             self.selected = selection;
             self.selected_file = selection.and_then(|oid| self.first_file(oid));
             self.show_file(cx);
@@ -604,7 +631,7 @@ impl StashesScreen {
     }
 
     fn first_file(&self, oid: Oid) -> Option<BString> {
-        match self.files.get(&oid)? {
+        match self.listed_files(oid)? {
             Files::Loaded(files) => files.first().map(|file| file.path.clone()),
             Files::Loading | Files::Failed(_) => None,
         }
@@ -615,7 +642,7 @@ impl StashesScreen {
         let model = self.active.model(cx).cloned();
         let source = self.selected.and_then(|oid| {
             let path = self.selected_file.as_ref()?;
-            match self.files.get(&oid)? {
+            match self.listed_files(oid)? {
                 Files::Loaded(files) => files
                     .iter()
                     .find(|file| &file.path == path)
@@ -646,7 +673,8 @@ impl StashesScreen {
 
     /// Moves the file selection by `step` within the selected stash.
     fn move_file(&mut self, step: isize, cx: &mut Context<'_, Self>) {
-        let Some(Files::Loaded(files)) = self.selected.and_then(|oid| self.files.get(&oid)) else {
+        let Some(Files::Loaded(files)) = self.selected.and_then(|oid| self.listed_files(oid))
+        else {
             return;
         };
         let current = self
@@ -919,7 +947,7 @@ impl StashesScreen {
         let Some(entry) = self.selected().cloned() else {
             return div().flex_1().into_any_element();
         };
-        let files = self.files.get(&entry.oid).cloned();
+        let files = self.listed_files(entry.oid).cloned();
         let file_rows = match &files {
             Some(Files::Loaded(files)) => files
                 .iter()
@@ -969,6 +997,7 @@ impl StashesScreen {
                 Button::new("stash-compare", self.compare_button_label())
                     .ghost()
                     .flush()
+                    .loading(self.compare_task.is_some())
                     .tooltip(self.compare_label(), None)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
             )
