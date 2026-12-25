@@ -1365,7 +1365,13 @@ impl DetailPane {
                             } else {
                                 "Parent"
                             },
-                            div().flex().gap_1().children(parents).into_any_element(),
+                            // The first link's text lines up with the values above; its padding hangs out.
+                            div()
+                                .flex()
+                                .gap_1()
+                                .ml_neg_1()
+                                .children(parents)
+                                .into_any_element(),
                         ))
                     })
                     .child(extras),

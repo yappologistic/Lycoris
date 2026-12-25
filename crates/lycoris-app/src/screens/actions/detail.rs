@@ -937,13 +937,20 @@ impl RunDetailView {
                 ))
         });
         let workflow_file = run.workflow_file_url().is_some().then(|| {
-            Button::new("actions-workflow-file", "Workflow file")
+            let button = Button::new("actions-workflow-file", "Workflow file")
                 .ghost()
                 .size(ButtonSize::Sm)
                 .icon(IconName::ExternalLink)
                 .tooltip("Open the workflow file at this commit on GitHub", None)
-                .on_click(cx.listener(|this, _, _, cx| this.open_workflow_file(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.open_workflow_file(cx)));
+            // The first link lines up with the title above.
+            if picker.is_none() {
+                button.flush()
+            } else {
+                button
+            }
         });
+        let summary_leads = picker.is_none() && workflow_file.is_none();
         // The form starts on this run's workflow; the screen has the workflows to offer.
         let run_workflow = (writes && !elsewhere).then(|| {
             Button::new("actions-run-workflow", "Run workflow…")
@@ -966,6 +973,7 @@ impl RunDetailView {
             .child(
                 Button::new("actions-summary", "Summary on GitHub")
                     .ghost()
+                    .when(summary_leads, Button::flush)
                     .size(ButtonSize::Sm)
                     .icon(IconName::ExternalLink)
                     .tooltip("Open the run's summary page on GitHub", None)

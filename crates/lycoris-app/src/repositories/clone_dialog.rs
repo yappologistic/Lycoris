@@ -1037,9 +1037,11 @@ impl CloneDialog {
                     })),
             )
             .footer(
-                Button::new("clone-cancel", "Cancel").on_click(move |_, _, cx| {
-                    cancel.update(cx, Clones::cancel);
-                }),
+                Button::new("clone-cancel", "Cancel")
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        cancel.update(cx, Clones::cancel);
+                    }),
             )
     }
 }
@@ -1219,9 +1221,11 @@ impl Render for CloneDialog {
             )
             .children(failure)
             .footer(
-                Button::new("clone-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("clone-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("clone-confirm", "Clone")

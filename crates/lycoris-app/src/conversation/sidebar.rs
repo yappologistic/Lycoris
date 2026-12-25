@@ -447,7 +447,8 @@ impl MetaSidebar {
                 });
                 person_row(("reviewer", index), &name, actor, cx)
                     .children(code_owner)
-                    .children(re_request)
+                    // The button's reach goes past the row: a row with one is as high as the rest.
+                    .children(re_request.map(|button| div().flex().my_neg_1().child(button)))
                     .child(
                         div()
                             .id(("reviewer-state", index))

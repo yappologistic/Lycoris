@@ -499,6 +499,7 @@ impl Overview {
                 Some(
                     Button::new("code-readme-open", path.to_str_lossy().into_owned())
                         .ghost()
+                        .flush()
                         .size(ButtonSize::Sm)
                         .icon(IconName::File)
                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -622,6 +623,7 @@ impl Overview {
                     div().flex().child(
                         Button::new("code-about-homepage", shown)
                             .ghost()
+                            .flush()
                             .size(ButtonSize::Sm)
                             .icon(IconName::Link)
                             .on_click(move |_, _, cx| {
