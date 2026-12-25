@@ -775,10 +775,11 @@ fn an_issue_from_a_form_becomes_a_branch_and_a_pull_request_that_closes_it(
     let (repo, bare) = widgets_with_remote();
     let path = repo.path().to_owned();
     // The current branch's pull request (none), the checks of its tip (none) and its rules
-    // (none), read when the branch is followed: `main` at first, then `13-crash-on-start`
-    // (at the same commit), then the commit made in step 6 (its id is stable: the test's
-    // git runs with fixed dates).
+    // (none), read when the branch is followed: `main` at first, then `13-crash-on-start`,
+    // pushed with the commit made in step 6 (its id is stable: the test's git runs with fixed
+    // dates).
     let main_tip = repo.rev_parse("HEAD");
+    let fix = "319ae3651c1b7566b21eb134ff15e30a1f03dc7f";
     let no_pull = |branch: &str| {
         get(
             &format!(
@@ -804,8 +805,7 @@ fn an_issue_from_a_form_becomes_a_branch_and_a_pull_request_that_closes_it(
     let mut current_branch = vec![no_pull("main"), no_rules("main")];
     current_branch.extend(no_checks(&main_tip));
     current_branch.extend([no_pull("13-crash-on-start"), no_rules("13-crash-on-start")]);
-    current_branch.extend(no_checks(&main_tip));
-    current_branch.extend(no_checks("319ae3651c1b7566b21eb134ff15e30a1f03dc7f"));
+    current_branch.extend(no_checks(fix));
     let rows = vec![
         row(12, "The widget stops spinning"),
         row(11, "Document the spin rate"),
@@ -838,7 +838,7 @@ fn an_issue_from_a_form_becomes_a_branch_and_a_pull_request_that_closes_it(
             "number": 14, "title": "Stop the crash on start", "state": "open", "draft": false,
             "html_url": "https://github.com/ada/widgets/pull/14", "user": { "login": "ada" },
             "base": { "ref": "main" },
-            "head": { "ref": "13-crash-on-start", "sha": repo.rev_parse("HEAD"),
+            "head": { "ref": "13-crash-on-start", "sha": fix,
                       "repo": { "name": "widgets", "owner": { "login": "ada" } } },
             "updated_at": "2026-12-04T09:10:00Z", "merged_at": null
         }),
@@ -984,6 +984,11 @@ fn an_issue_from_a_form_becomes_a_branch_and_a_pull_request_that_closes_it(
         lycoris_testkit::git_in(bare.path(), &["rev-parse", "13-crash-on-start"]).trim(),
         git(&["rev-parse", "HEAD"]),
         "pushed before the pull request was created"
+    );
+    assert_eq!(
+        git(&["rev-parse", "HEAD"]),
+        fix,
+        "the commit GitHub answers for"
     );
     let pulls: Vec<Value> = transport
         .requests()
