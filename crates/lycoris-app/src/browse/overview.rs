@@ -278,19 +278,26 @@ impl Overview {
         if same {
             return;
         }
+        // Another commit of the same repository (one was just made, say): its README is most
+        // often the one shown, which stays, where it is scrolled, until the new one is in.
+        let same_repository = matches!(
+            (&self.target, &target),
+            (Some((shown, _)), Some((repository, _))) if shown.work_dir() == repository.work_dir()
+        );
         self.target = target;
-        self.plain = None;
-        self.rendered = None;
         self.render = None;
         self.proxy = None;
         self.proxy_unanswered = false;
+        if !same_repository {
+            self.clear_text(ReadmeState::Reading);
+            self.scroll.set_offset(gpui::Point::default());
+        }
         let Some((repository, commit)) = self.target.clone() else {
             self.readme = ReadmeState::Empty;
             self.read = None;
             cx.notify();
             return;
         };
-        self.readme = ReadmeState::Reading;
         let finding = cx.background_spawn(async move { find_readme(&repository, commit) });
         self.read = Some(cx.spawn(async move |this, cx| {
             let found = finding.await;
@@ -341,6 +348,13 @@ impl Overview {
         }
     }
 
+    /// Lets go of the README shown; `state` says what is known instead.
+    fn clear_text(&mut self, state: ReadmeState) {
+        self.plain = None;
+        self.rendered = None;
+        self.readme = state;
+    }
+
     /// Takes what the clone had.
     fn found(&mut self, commit: Oid, found: Result<Found, GitError>, cx: &mut Context<'_, Self>) {
         self.read = None;
@@ -375,9 +389,10 @@ impl Overview {
             Some((client, RepoRef::new(repo.owner.clone(), repo.name.clone())))
         });
         let Some((client, repo)) = client else {
-            self.readme = ReadmeState::Missing;
+            self.clear_text(ReadmeState::Missing);
             return;
         };
+        self.clear_text(ReadmeState::Reading);
         self.remote_reads += 1;
         let asking = cx
             .background_spawn(async move { client.readme(&repo, Some(&commit.to_string())).await });
@@ -425,6 +440,7 @@ impl Overview {
     ) {
         let text = text.to_str_lossy().into_owned();
         if !markdown {
+            self.rendered = None;
             self.plain = Some(text.into());
             return;
         }
@@ -440,6 +456,7 @@ impl Overview {
             let rendered = rendering.await;
             this.update(cx, |this, cx| {
                 this.render = None;
+                this.plain = None;
                 this.rendered = Some(rendered);
                 this.ask_image_proxy(cx);
                 cx.notify();

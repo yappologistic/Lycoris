@@ -22,7 +22,7 @@ use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
 
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Styled as _, Task,
     Window, div, list, prelude::FluentBuilder as _,
 };
@@ -168,6 +168,24 @@ impl CodeView {
         self.start_highlighting(cx);
         self.run_find(cx);
         cx.notify();
+    }
+
+    /// Shows another version of the file shown: like [`CodeView::set_source`], but the view
+    /// stays where it is scrolled and the line cursor on its line, as far as the new version
+    /// goes. The same bytes again change nothing.
+    pub fn update_source(&mut self, path: &Path, source: Arc<[u8]>, cx: &mut Context<'_, Self>) {
+        if source == self.source {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        let cursor = self.cursor;
+        self.set_source(path, source, cx);
+        let last = self.lines.len().saturating_sub(1);
+        self.cursor = cursor.map(|line| line.min(last));
+        self.list.scroll_to(ListOffset {
+            item_ix: top.item_ix.min(last),
+            offset_in_item: top.offset_in_item,
+        });
     }
 
     /// The number of lines.

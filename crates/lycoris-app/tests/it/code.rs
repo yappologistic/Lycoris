@@ -18,6 +18,8 @@
 //! - About and contributors are asked once per repository per run; the Releases screen
 //!   asks nothing while hidden.
 
+use std::fmt::Write as _;
+
 use bstr::{BString, ByteSlice as _};
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use lycoris_app::Screen;
@@ -1631,6 +1633,118 @@ fn ctrl_g_moves_the_cursor_to_the_typed_line(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(bar(&screen, cx), None);
     assert!(keyboard_in_the_file(&screen, cx));
+}
+
+/// `count` numbered lines.
+fn numbered(count: usize) -> String {
+    (1..=count).fold(String::new(), |mut text, line| {
+        writeln!(text, "line {line}").unwrap();
+        text
+    })
+}
+
+/// The rows of the open file the last frame drew.
+fn drawn_rows(screen: &Entity<CodeScreen>, cx: &mut VisualTestContext) -> std::ops::Range<usize> {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    screen.read_with(cx, |screen, cx| {
+        screen.viewer().read(cx).code().read(cx).drawn_rows()
+    })
+}
+
+/// A commit made while a file is read (in a terminal, or here) must not take the reader back
+/// to the top of the file.
+#[gpui::test]
+fn a_new_commit_keeps_the_place_in_the_open_file(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(PROJECT, cx);
+    app.repo().write("long.txt", numbered(600));
+    app.repo().git(&["add", "."]);
+    app.repo().git(&["commit", "-q", "-m", "long"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    settle(cx);
+    let screen = open(&app, None, "long.txt", Some(400), cx);
+    let before = drawn_rows(&screen, cx);
+    assert!(before.contains(&399), "{before:?}");
+
+    let commit_and_refresh = |cx: &mut VisualTestContext| {
+        app.repo().git(&["commit", "-q", "-am", "next"]);
+        cx.dispatch_action(lycoris_app::Refresh);
+        settle(cx);
+        assert_eq!(
+            screen.read_with(cx, |screen, cx| screen.viewer().read(cx).commit()),
+            Some(oid(&app, "HEAD"))
+        );
+    };
+    // Another file changed: this one stays as it is.
+    app.repo().write("zeta.txt", "changed\n");
+    commit_and_refresh(cx);
+    assert_eq!(drawn_rows(&screen, cx), before);
+    assert_eq!(cursor(&screen, cx), Some(399));
+
+    // The file itself changed: the new text, at the same place.
+    app.repo().write("long.txt", numbered(700));
+    commit_and_refresh(cx);
+    assert_eq!(line_count(&screen, cx), 700);
+    assert_eq!(drawn_rows(&screen, cx), before);
+    assert_eq!(cursor(&screen, cx), Some(399));
+
+    // Shorter than the place: its end.
+    app.repo().write("long.txt", numbered(20));
+    commit_and_refresh(cx);
+    assert_eq!(line_count(&screen, cx), 20);
+    assert_eq!(cursor(&screen, cx), Some(19));
+}
+
+/// The source of a Markdown file stays the source, and another file starts at its top.
+#[gpui::test]
+fn a_markdown_file_keeps_its_view_over_a_commit_and_the_next_one_starts_at_its_top(
+    cx: &mut TestAppContext,
+) {
+    let (app, cx) = TestApp::with_repo(PROJECT, cx);
+    let page = |title: &str| {
+        (1..=200).fold(format!("# {title}\n"), |mut text, line| {
+            writeln!(text, "\nParagraph {line}.").unwrap();
+            text
+        })
+    };
+    app.repo().write("one.md", page("One"));
+    app.repo().write("two.md", page("Two"));
+    app.repo().git(&["add", "."]);
+    app.repo().git(&["commit", "-q", "-m", "pages"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    settle(cx);
+
+    let screen = open(&app, None, "one.md", None, cx);
+    let top = bounds("code-markdown-text", cx).top();
+    let position = bounds("code-markdown", cx).center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-900.))),
+        ..Default::default()
+    });
+    let scrolled = bounds("code-markdown-text", cx).top();
+    assert!(scrolled < top, "{scrolled:?} is above {top:?}");
+
+    app.repo().write("zeta.txt", "changed\n");
+    app.repo().git(&["commit", "-q", "-am", "elsewhere"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    settle(cx);
+    assert_eq!(bounds("code-markdown-text", cx).top(), scrolled);
+
+    open(&app, None, "two.md", None, cx);
+    assert_eq!(
+        bounds("code-markdown-text", cx).top(),
+        top,
+        "the next file is not scrolled as the last one was"
+    );
+
+    cx.dispatch_action(TogglePreview);
+    settle(cx);
+    app.repo().write("zeta.txt", "changed again\n");
+    app.repo().git(&["commit", "-q", "-am", "elsewhere again"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    settle(cx);
+    assert!(!screen.read_with(cx, |screen, cx| screen.viewer().read(cx).is_preview()));
 }
 
 /// A rendered Markdown file has no lines to go to: `Ctrl+G` switches to its source first.
