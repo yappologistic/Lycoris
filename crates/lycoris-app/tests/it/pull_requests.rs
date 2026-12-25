@@ -15,7 +15,7 @@ use lycoris_github::ReplayTransport;
 use lycoris_testkit::TestRepo;
 use serde_json::{Value, json};
 
-use crate::operations::{dialog, last_toast};
+use crate::operations::{all_notices, dialog, last_toast};
 use crate::repositories::{open_app, sign_in, viewer};
 use crate::support::{TestApp, app_state};
 
@@ -636,6 +636,82 @@ fn creating_pushes_first_then_shows_the_new_pull_request(cx: &mut TestAppContext
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// Closing the dialog while it sends stops nothing: the pull request is made with its
+/// notice, not half made in silence.
+#[gpui::test]
+fn closing_the_create_dialog_while_it_sends_still_says_what_was_created(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(false);
+    let created = exchange(
+        json!({ "method": "POST", "url": "https://api.github.com/repos/ada/widgets/pulls" }),
+        201,
+        pull(12, false),
+    );
+    let mut exchanges = vec![
+        repository(),
+        no_templates(),
+        no_collaborators(),
+        created,
+        get(PULLS, json!([pull(12, false)])),
+        no_rules("feature"),
+    ];
+    exchanges.extend(checks(vec![check_run("build", "success", 41)]));
+    let (app, _transport, cx) = signed_in(repo, exchanges, cx);
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    form.update_in(cx, CreatePullRequestDialog::submit);
+    drop(form);
+    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
+    cx.run_until_parked();
+
+    let toast = last_toast(cx).expect("a toast says so");
+    assert_eq!(toast.title.as_ref(), "Created #12");
+    assert_eq!(followed_pull(cx), Some(12));
+}
+
+/// The same when GitHub refuses it: the reason is not lost with the dialog.
+#[gpui::test]
+fn a_pull_request_refused_after_the_dialog_closed_says_why(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(true);
+    let refused = exchange(
+        json!({ "method": "POST", "url": "https://api.github.com/repos/ada/widgets/pulls" }),
+        422,
+        json!({
+            "message": "Validation Failed",
+            "errors": [{
+                "resource": "PullRequest", "code": "custom",
+                "message": "No commits between main and feature"
+            }]
+        }),
+    );
+    let exchanges = vec![
+        get(PULLS, json!([])),
+        no_rules("feature"),
+        repository(),
+        no_templates(),
+        no_collaborators(),
+        refused,
+    ];
+    let (app, transport, cx) = signed_in(repo, exchanges, cx);
+    transport.allow_unmatched("the branch's checks are not what this is about");
+    cx.simulate_keystrokes("ctrl-r");
+    cx.run_until_parked();
+    let form = dialog::<CreatePullRequestDialog>(&app, cx).expect("the create dialog opens");
+    form.update_in(cx, CreatePullRequestDialog::submit);
+    drop(form);
+    app.shell.update_in(cx, lycoris_app::Shell::close_dialog);
+    cx.run_until_parked();
+
+    let notices = all_notices(cx);
+    assert!(
+        notices.iter().any(|notice| {
+            notice.title.as_ref() == "Couldn't create the pull request from feature"
+                && format!("{notice:?}").contains("No commits between main and feature")
+        }),
+        "{notices:?}"
+    );
+}
+
 #[gpui::test]
 fn the_changes_tab_lists_what_git_says_the_branch_adds(cx: &mut TestAppContext) {
     let (repo, _bare) = fixture(false);
@@ -869,7 +945,7 @@ fn checking_out_a_pull_request_whose_local_branch_diverged_offers_pull(cx: &mut 
 
     assert_eq!(current_branch(app.repo()), "fix-login");
     assert_eq!(app.repo().rev_parse("fix-login"), mine, "my commit is kept");
-    let notice = crate::operations::all_notices(cx)
+    let notice = all_notices(cx)
         .into_iter()
         .find(|notice| notice.title.contains("diverged"))
         .expect("the divergence is reported");
