@@ -1156,6 +1156,47 @@ fn actions_follow_a_repository_opened_while_hidden(cx: &mut TestAppContext) {
     );
 }
 
+/// The log of a private repository goes when its account signs out, and signing in again reads
+/// it again: neither the refusal in between nor an unfinished read stands in the way.
+#[gpui::test]
+fn a_shown_log_goes_with_its_account_and_comes_back_with_the_next(cx: &mut TestAppContext) {
+    let runs = [run(30, 5, "completed", Some("failure"))];
+    let mut exchanges = vec![runs_on_main(&runs), workflows(), repository_access(true)];
+    exchanges.extend(failed_run());
+    exchanges.extend(failed_job_log());
+    // The second sign-in, and the log read again after it.
+    exchanges.push(viewer());
+    exchanges.extend(failed_job_log());
+    let (app, transport, cx) = signed_in(exchanges, cx);
+    transport.allow_unmatched("the rest of the page is asked for again after the sign-in");
+    press("ctrl-5", cx);
+    let detail = screen(&app, cx)
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .unwrap();
+    let held = |cx: &mut VisualTestContext| detail.read_with(cx, |d, _| d.held_log_bytes());
+    assert!(held(cx) > 0, "the failed job's log is shown");
+
+    let session = cx.update(|_, cx| lycoris_app::AppState::global(cx).session.clone());
+    let key = session.read_with(cx, |session, _| session.accounts()[0].key.clone());
+    let cache = cx.update(|_, cx| lycoris_app::AppState::global(cx).github.cache.clone());
+    session
+        .update(cx, |session, cx| session.sign_out(&key, Some(cache), cx))
+        .detach();
+    cx.run_until_parked();
+
+    assert_eq!(held(cx), 0, "the log went with its account");
+    let lines = |cx: &mut VisualTestContext| {
+        detail.read_with(cx, |detail, cx| detail.log().read(cx).document().len())
+    };
+    assert_eq!(lines(cx), 0, "nor is it still drawn");
+    assert_eq!(count(&transport, "GET", BLOB), 1);
+
+    sign_in(cx);
+    cx.run_until_parked();
+    assert_eq!(count(&transport, "GET", BLOB), 2, "asked for again");
+    assert!(held(cx) > 0 && lines(cx) > 0, "and shown again");
+}
+
 /// "Clear cache" in Settings also forgets what is kept in memory beside the database: a job
 /// log read a moment ago is no longer served from memory.
 #[gpui::test]

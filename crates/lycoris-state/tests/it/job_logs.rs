@@ -313,9 +313,9 @@ fn signing_out_drops_the_logs_kept_in_memory(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.foreground_executor().block_test(signed_out);
-    // The download that was running still answers its caller...
-    assert!(cx.foreground_executor().block_test(running).is_ok());
-    // ...but nothing stays in memory.
+    // The download that was running answers nobody: its caller may show another account now.
+    let answer = cx.foreground_executor().block_test(running);
+    assert!(matches!(answer, Err(LogError::Cleared)), "{answer:?}");
     assert!(in_memory(&job(40, 1), cx).is_none());
     assert!(in_memory(&job(41, 1), cx).is_none());
 }
@@ -333,7 +333,8 @@ fn a_log_downloaded_across_a_sign_out_is_not_stored(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.foreground_executor().block_test(signed_out);
-    assert!(cx.foreground_executor().block_test(running).is_ok());
+    let answer = cx.foreground_executor().block_test(running);
+    assert!(matches!(answer, Err(LogError::Cleared)), "{answer:?}");
 
     let key = lycoris_store::JobLogKey {
         host: "github.com".to_owned(),
@@ -346,6 +347,37 @@ fn a_log_downloaded_across_a_sign_out_is_not_stored(cx: &mut TestAppContext) {
         context.cache.job_log(&key, chrono::Utc::now()).unwrap(),
         None
     );
+}
+
+/// The same for a log read back from disk, and for the log of a finished step.
+#[gpui::test]
+fn a_log_read_across_a_sign_out_is_shown_to_nobody(cx: &mut TestAppContext) {
+    let (_root, paths) = temp_paths();
+    let mut exchanges = download(41, 400);
+    exchanges.push(json!({
+        "request": {
+            "method": "GET",
+            "url": "https://api.github.com/repos/octocat/Hello-World/actions/jobs/50/steps/1/logs"
+        },
+        "response": { "status": 200, "body_text": "a private line\n" }
+    }));
+    let (context, _transport) = context(&paths, exchanges, cx);
+    load_job(&context, job(41, 1), cx).unwrap();
+    // Out of memory, so the next read is from disk.
+    cx.update(|cx| clear_github_memory(None, cx));
+    let stored = cx.update(|cx| load_job_log(&context, job(41, 1), cx));
+    let step = cx.update(|cx| load_step_log(&context, &repo(), 50, 1, cx));
+
+    let signed_out = context.session.update(cx, |session, cx| {
+        session.sign_out(&AccountKey::new("github.com", "octocat"), None, cx)
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(signed_out);
+
+    for reading in [stored, step] {
+        let answer = cx.foreground_executor().block_test(reading);
+        assert!(matches!(answer, Err(LogError::Cleared)), "{answer:?}");
+    }
 }
 
 /// "Clear cache" (`clear_github_memory(None)`) drops every host's logs from memory.

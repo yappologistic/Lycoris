@@ -50,6 +50,11 @@ pub enum LogError {
     /// The stored log could not be read.
     #[error("could not read the stored log: {0}")]
     Read(String),
+    /// The logs were cleared while this one was read: an account signed out, or "Clear
+    /// cache". The account that asked may be gone, so its answer is shown to nobody; asking
+    /// again asks as the account there is now.
+    #[error("the stored data was cleared while the log was read")]
+    Cleared,
 }
 
 /// One attempt of one job.
@@ -158,13 +163,20 @@ pub(crate) fn clears(cx: &mut App) -> u64 {
     cx.default_global::<RecentLogs>().clears
 }
 
-/// Keeps `bytes` for `key`, unless the logs were cleared since the read started at `since`
-/// (a sign-out or "Clear cache" happened meanwhile).
-fn remember(key: MemoryKey, bytes: &Arc<[u8]>, since: u64, cx: &mut App) {
+/// Keeps `bytes` for `key` and gives them back, unless the logs were cleared since the read
+/// started at `since` (a sign-out or "Clear cache" happened meanwhile).
+fn remember(
+    key: MemoryKey,
+    bytes: Arc<[u8]>,
+    since: u64,
+    cx: &mut App,
+) -> Result<Arc<[u8]>, LogError> {
     let logs = cx.default_global::<RecentLogs>();
-    if logs.clears == since {
-        logs.insert(key, bytes.clone());
+    if logs.clears != since {
+        return Err(LogError::Cleared);
     }
+    logs.insert(key, bytes.clone());
+    Ok(bytes)
 }
 
 /// Drops the logs kept in memory for `host` (every host when `None`).
@@ -230,7 +242,8 @@ fn read_stored(cache: &CacheDb, key: &JobLogKey) -> Result<Option<Arc<[u8]>>, Lo
 }
 
 /// The log of a finished job: the copy in memory, the stored copy, or downloaded and stored.
-/// Kept in memory afterwards (see "Memory" in `github/logs.rs`).
+/// Kept in memory afterwards (see "Memory" in `github/logs.rs`). [`LogError::Cleared`] when an
+/// account signed out meanwhile.
 pub fn load_job_log(
     github: &GitHubContext,
     request: JobLogRequest,
@@ -257,24 +270,24 @@ pub fn load_job_log(
     });
     cx.spawn(async move |cx| {
         if let Some(bytes) = stored.await? {
-            cx.update(|cx| remember(memory, &bytes, since, cx));
-            return Ok(bytes);
+            return cx.update(|cx| remember(memory, bytes, since, cx));
         }
         let repo = RepoRef::new(&request.repo.owner, &request.repo.name);
         let downloaded = client.job_log(&repo, request.job_id).await?;
-        let keep = cx.update(|cx| clears(cx) == since);
+        if cx.update(|cx| clears(cx) != since) {
+            return Err(LogError::Cleared);
+        }
         // The file is written from the transport's buffer, which then becomes the viewer's
         // copy and is freed: one copy of the log stays in memory.
         let text = cx
             .background_spawn(async move {
-                if keep && let Err(error) = cache.store_job_log(&key, &downloaded, Utc::now()) {
+                if let Err(error) = cache.store_job_log(&key, &downloaded, Utc::now()) {
                     tracing::warn!(%error, "cannot store a job log; it will be downloaded again");
                 }
                 Arc::<[u8]>::from(downloaded.as_ref())
             })
             .await;
-        cx.update(|cx| remember(memory, &text, since, cx));
-        Ok(text)
+        cx.update(|cx| remember(memory, text, since, cx))
     })
 }
 
@@ -309,7 +322,6 @@ pub fn load_step_log(
     cx.spawn(async move |cx| {
         let bytes = client.step_log(&repo, job_id, step).await?;
         let bytes: Arc<[u8]> = Arc::from(bytes.as_ref());
-        cx.update(|cx| remember(memory, &bytes, since, cx));
-        Ok(bytes)
+        cx.update(|cx| remember(memory, bytes, since, cx))
     })
 }

@@ -52,8 +52,10 @@ use lycoris_git::RemoteRepo;
 use lycoris_github::{AnnotationLevel, ApiError, Job, RunState, RunWrite, Step, WorkflowRun};
 use lycoris_state::{
     JobAnnotation, JobLogRequest, LogError, NewNotice, RunDetail, RunDetailScope, ScopeEvent,
-    ScopeSync, load_job_log, load_run_attempt, load_step_log, recent_job_log, submit_run_write,
+    ScopeSync, SessionEvent, load_job_log, load_run_attempt, load_step_log, recent_job_log,
+    submit_run_write,
 };
+use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::menu_actions::{Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
 use lycoris_ui::{
@@ -177,6 +179,8 @@ pub struct RunDetailView {
     /// The scopes a confirmed write refreshes besides the run (the runs list).
     also_refresh: Vec<String>,
     selected_job: Option<u64>,
+    /// Whether the Actions screen shows this run now.
+    shown: bool,
     log: Entity<LogView>,
     last_content: Option<LogContent>,
     /// The shown job's whole log once it finished, by (job, attempt). Only the shown job's
@@ -189,6 +193,8 @@ pub struct RunDetailView {
     loads: HashMap<(u64, u32, u32), Task<()>>,
     /// Logs that could not be read, by (job, attempt).
     log_errors: HashMap<(u64, u32), String>,
+    /// The account the logs shown and asked for are read with.
+    reader: Option<AccountKey>,
     write_error: Option<String>,
     write_task: Option<Task<()>>,
     /// Counts down from a sent cancel to offering "Force cancel…".
@@ -214,6 +220,7 @@ pub struct RunDetailView {
     /// brought into view again once the rest of the run arrives.
     revealed_job: Option<(Option<u64>, bool)>,
     _changes: Subscription,
+    _account_changes: Subscription,
     _access_changes: Subscription,
     _panel_changes: [Subscription; 2],
 }
@@ -238,6 +245,7 @@ impl RunDetailView {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let context = AppState::global(cx).github.clone();
+        let session = context.session.clone();
         let scope = RunDetailScope {
             repo: repo.clone(),
             run_id,
@@ -258,6 +266,15 @@ impl RunDetailView {
                 cx.notify();
             }
         });
+        let account_changes = cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
+            if matches!(
+                event,
+                SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_)
+            ) {
+                this.follow_account(cx);
+            }
+        });
+        let reader = reader_of(&repo, cx);
         let log = cx.new(|cx| LogView::new(window, cx));
         let access = repo_access(cx);
         let access_changes = cx.observe(&access, |_, _, cx| cx.notify());
@@ -277,12 +294,14 @@ impl RunDetailView {
             sync,
             also_refresh,
             selected_job: job_id,
+            shown: true,
             log,
             last_content: None,
             job_log: None,
             step_logs: HashMap::new(),
             loads: HashMap::new(),
             log_errors: HashMap::new(),
+            reader,
             write_error: None,
             write_task: None,
             cancel_wait: None,
@@ -296,6 +315,7 @@ impl RunDetailView {
             jobs_scroll: ScrollHandle::new(),
             revealed_job: None,
             _changes: changes,
+            _account_changes: account_changes,
             _access_changes: access_changes,
             _panel_changes: panel_changes,
         };
@@ -367,6 +387,41 @@ impl RunDetailView {
         }
     }
 
+    /// Another account reads this repository now, or none does. What the one before could not
+    /// read may be readable now, and its requests are dropped. Once it signed out, the logs it
+    /// read go at once, with the earlier attempt it chose. While Actions is hidden nothing is
+    /// asked: showing it does ([`RunDetailView::set_shown`]).
+    fn follow_account(&mut self, cx: &mut Context<'_, Self>) {
+        let reader = reader_of(&self.repo, cx);
+        if reader == self.reader {
+            return;
+        }
+        let before = std::mem::replace(&mut self.reader, reader);
+        self.loads.clear();
+        self.log_errors.clear();
+        let session = &AppState::global(cx).session;
+        if before.is_some_and(|key| session.read(cx).account(&key).is_none()) {
+            self.job_log = None;
+            self.step_logs.clear();
+            self.attempts.show_latest();
+            if let Some(shown) = self.last_content.take() {
+                self.log.update(cx, |log, cx| {
+                    log.show(
+                        LogContent {
+                            body: LogBody::None,
+                            ..shown
+                        },
+                        cx,
+                    );
+                });
+            }
+        }
+        if self.shown {
+            self.update_log(cx);
+        }
+        cx.notify();
+    }
+
     /// Shows attempt `number`: the latest from the run's own scope, an earlier one read now.
     pub fn show_attempt(&mut self, number: u32, cx: &mut Context<'_, Self>) {
         let latest = self.sync.read(cx).latest().map(|detail| detail.run.attempt);
@@ -416,6 +471,11 @@ impl RunDetailView {
     /// Starts or stops polling.
     pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<'_, Self>) {
         self.sync.update(cx, |sync, cx| sync.set_shown(shown, cx));
+        let was_shown = std::mem::replace(&mut self.shown, shown);
+        if shown && !was_shown {
+            // An account that signed out meanwhile took its logs along.
+            self.update_log(cx);
+        }
     }
 
     /// Asks GitHub now.
@@ -578,7 +638,8 @@ impl RunDetailView {
                         Ok(text) if this.shown_key(cx) == Some(key) => {
                             this.job_log = Some((key, text));
                         }
-                        Ok(_) => {}
+                        // Asked again right below, as the account there is now.
+                        Ok(_) | Err(LogError::Cleared) => {}
                         Err(error) => {
                             this.log_errors.insert(key, log_error_text(&error));
                         }
@@ -608,6 +669,9 @@ impl RunDetailView {
                             if this.shown_key(cx) == Some((key.0, key.1)) {
                                 this.step_logs.insert(key, text);
                             }
+                            this.loads.remove(&key);
+                        }
+                        Err(LogError::Cleared) => {
                             this.loads.remove(&key);
                         }
                         Err(error) => {
@@ -1440,6 +1504,14 @@ pub(super) fn section_label(label: &'static str, cx: &App) -> AnyElement {
         .text_color(theme.colors.text_tertiary)
         .child(label)
         .into_any_element()
+}
+
+/// The account `repo`'s logs are read with now.
+fn reader_of(repo: &RemoteRepo, cx: &App) -> Option<AccountKey> {
+    let session = AppState::global(cx).session.read(cx);
+    session
+        .account_for_repo(repo)
+        .map(|account| account.key.clone())
 }
 
 /// The words for a log that could not be read.
