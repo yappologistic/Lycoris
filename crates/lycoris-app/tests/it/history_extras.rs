@@ -318,7 +318,8 @@ fn editing_from_the_cut_of_a_shallow_clone_says_to_fetch_the_rest_first(cx: &mut
         [format!(
             "This clone has only part of the history, and {} is the oldest commit it has. \
              Changing that commit would cut the branch off from the commits before it. Fetch the \
-             rest of the history first.",
+             rest of the history first (\u{201c}Fetch all\u{201d}, at the end of the History \
+             list).",
             oldest.trim()
         )]
     );
