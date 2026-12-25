@@ -102,7 +102,8 @@ pub(crate) fn add_and_switch(
                 (_, false) => {}
                 (_, true) => {
                     if let Some(why) = add_refusal(&added, cx) {
-                        let notice = NewNotice::warning("The worktree wasn't added").detail(why);
+                        let notice =
+                            NewNotice::warning(format!("The worktree wasn't added: {why}"));
                         post(notice.scope(repo), cx);
                     }
                 }
@@ -159,7 +160,7 @@ pub(crate) fn move_to(
             refresh_list(repo, cx);
             let MoveWorktreeOutcome::Moved { path } = &moved else {
                 if let Some(why) = move_refusal(&moved).filter(|_| done.is_canceled()) {
-                    let notice = NewNotice::warning("The worktree wasn't moved").detail(why);
+                    let notice = NewNotice::warning(format!("The worktree wasn't moved: {why}"));
                     post(notice.scope(repo), cx);
                 }
                 return;

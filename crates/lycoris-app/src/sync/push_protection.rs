@@ -419,9 +419,11 @@ impl BypassDialog {
                     if let Some(error) = failure {
                         if !crate::shell::is_open(cx.entity_id(), cx) {
                             notices::post(
-                                NewNotice::error("GitHub didn't let the secret through")
-                                    .caused_by(&error)
-                                    .scope(repo),
+                                NewNotice::error(format!(
+                                    "GitHub didn't let the secret through: {error}"
+                                ))
+                                .caused_by(&error)
+                                .scope(repo),
                                 cx,
                             );
                         }

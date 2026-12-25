@@ -523,7 +523,10 @@ fn a_bypass_refused_after_its_dialog_closed_still_says_why(cx: &mut TestAppConte
         .map(|notice| notice.title.to_string())
         .collect();
     assert!(
-        titles.contains(&"GitHub didn't let the secret through".to_owned()),
+        titles.contains(
+            &"GitHub didn't let the secret through: This changed on GitHub; refresh and try again."
+                .to_owned()
+        ),
         "{titles:?}"
     );
 }

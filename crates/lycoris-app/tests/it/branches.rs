@@ -218,7 +218,7 @@ fn cancelling_a_rename_leaves_the_remote_alone_and_says_so(cx: &mut TestAppConte
     let said = crate::operations::all_notices(cx);
     assert!(
         said.iter()
-            .any(|notice| notice.title.as_ref() == "topic is still on origin"),
+            .any(|notice| notice.title.starts_with("topic is still on origin. Only ")),
         "a notice says what is left: {said:?}"
     );
 }
@@ -251,7 +251,7 @@ fn cancelling_a_delete_leaves_the_remote_alone_and_says_so(cx: &mut TestAppConte
     let said = crate::operations::all_notices(cx);
     assert!(
         said.iter()
-            .any(|notice| notice.title.as_ref() == "topic is still on origin"),
+            .any(|notice| notice.title.starts_with("topic is still on origin. Only ")),
         "a notice says what is left: {said:?}"
     );
 }
@@ -267,7 +267,10 @@ fn a_branch_refused_after_the_dialog_closed_is_said(cx: &mut TestAppContext) {
     assert!(dialog::<CreateBranchDialog>(&app, cx).is_none());
 
     let toast = last_toast(cx).expect("a notice says why");
-    assert_eq!(toast.title.as_ref(), "Couldn't create the branch feature");
+    assert_eq!(
+        toast.title.as_ref(),
+        "Couldn't create the branch feature: A branch named \u{201c}feature\u{201d} already exists."
+    );
 }
 
 #[gpui::test]
@@ -754,11 +757,11 @@ fn a_new_branch_stays_when_the_hook_after_the_switch_fails(cx: &mut TestAppConte
     assert_eq!(current_branch(app.repo()), "topic");
     let said: Vec<String> = crate::operations::all_notices(cx)
         .into_iter()
-        .map(|notice| format!("{}: {:?}", notice.title, notice.detail))
+        .map(|notice| notice.title.to_string())
         .collect();
-    assert!(
-        said.iter().any(|notice| notice.contains("HOOK-SAYS-NO")),
-        "a notice repeats the hook: {said:?}"
+    assert_eq!(
+        said,
+        ["Switched to topic, but git reported a problem: HOOK-SAYS-NO"]
     );
     assert!(cx.debug_bounds("branch-switcher").is_none());
 }

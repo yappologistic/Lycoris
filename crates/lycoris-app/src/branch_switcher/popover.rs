@@ -580,8 +580,8 @@ impl SwitcherPopover {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             if let (Err(error), None) = (&result, this.upgrade()) {
-                let notice = NewNotice::warning(format!("Couldn't switch to a new branch {name}"))
-                    .detail(error.clone());
+                let title = format!("Couldn't switch to a new branch {name}: {error}");
+                let notice = NewNotice::warning(title);
                 cx.update(|cx| {
                     let notice = notice.scope(model.read(cx).id);
                     notices::post(notice, cx);
