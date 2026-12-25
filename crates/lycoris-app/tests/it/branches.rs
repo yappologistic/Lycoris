@@ -600,6 +600,28 @@ fn the_switcher_asks_in_place_and_enter_brings_the_changes(cx: &mut TestAppConte
     );
 }
 
+/// Closing the switcher while git still makes the branch (it waits for a fetch, say) left the
+/// new branch unused: the next commit landed on the old one.
+#[gpui::test]
+fn closing_the_switcher_while_a_branch_is_made_still_switches_to_it(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    cx.simulate_input("topic");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        for key in ["enter", "escape"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("branch-switcher").is_none());
+    assert_eq!(
+        app.repo().git(&["branch", "--show-current"]).trim(),
+        "topic"
+    );
+}
+
 #[gpui::test]
 fn the_switchers_stash_button_stashes_and_switches(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(&diverged_with_changes("b.txt"), cx);
