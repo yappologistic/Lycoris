@@ -224,10 +224,10 @@ impl FilePicker {
 
     /// Opens the highlighted file; the sheet takes this dialog's place. While the files are
     /// read or ranked for the text typed last, the rows are those of the text before it: the
-    /// pick waits.
+    /// pick waits. With nothing typed there is nothing to wait for.
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.rank.is_some() || self.read.is_some() {
-            self.confirm_waiting = true;
+            self.confirm_waiting = !self.field.read(cx).text().trim().is_empty();
             return;
         }
         self.open_highlighted(window, cx);

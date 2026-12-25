@@ -351,6 +351,26 @@ fn enter_right_after_typing_opens_the_file_that_was_typed(cx: &mut TestAppContex
     );
 }
 
+/// Enter while the files are read and nothing is typed, as one held a moment too long in the
+/// palette: it opens nothing that was never on screen.
+#[gpui::test]
+fn enter_before_the_files_are_listed_opens_nothing(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(TWICE_RENAMED, cx);
+    // Only the dialog opens; the files are not read yet.
+    cx.update(|window, cx| window.dispatch_action(Box::new(Open), cx));
+    while dialog::<FilePicker>(&app, cx).is_none() {
+        assert!(cx.executor().tick(), "the picker opens");
+    }
+    let picker = dialog::<FilePicker>(&app, cx).unwrap();
+    assert!(picker.read_with(cx, |picker, _| picker.listed().is_empty()));
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(lycoris_ui::dialog::Confirm), cx);
+    });
+    settle(cx);
+    assert!(dialog::<FileHistorySheet>(&app, cx).is_none());
+    assert!(picker.read_with(cx, |picker, _| !picker.listed().is_empty()));
+}
+
 #[gpui::test]
 fn the_palettes_blame_picks_with_the_arrows_and_esc_closes_the_picker(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(TWICE_RENAMED, cx);
