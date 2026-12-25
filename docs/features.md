@@ -75,6 +75,8 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - The message completes `#` issues and pull requests, `@` people and `:` emoji from what is already cached.
 - `Ctrl+Enter` commits; `Ctrl+Shift+Enter` commits and pushes.
 - You can start the next message while a commit runs: what you typed since stays in the fields.
+- A message you are writing is not lost when Amend, "Undo last commit" or a recalled message needs the fields.
+  It comes back when you turn Amend off, after the next commit, or at once with "Switch to it".
 
 Notes above the commit box say what GitHub will make of the commit:
 
@@ -270,7 +272,8 @@ The current branch's pull request and its checks sit in the title bar.
 **Issues** (`Ctrl+4`) lists, filters and opens the repository's issues.
 
 - Create an issue (`Ctrl+I`), with templates.
-  A title and text you leave unsent are there when you open it again; the answers in an issue form are not kept, so `Esc` leaves a form with answers open.
+  A title and text you leave unsent are there when you open it again, also after a restart.
+  The answers in an issue form stay while you look at another repository or issue, but not after a restart; `Esc` leaves a form with answers open.
 - Comment, close with a reason, reopen and lock.
 - Subscribe to an issue's notifications or unsubscribe, and assign yourself while nobody is assigned, from its sidebar; a pull request has both too.
 - Rename an issue in place: click its title or press `F2`.
@@ -341,6 +344,8 @@ Open it from the sidebar or with "Show releases" in the palette.
 - "Save as draft" and "Pre-release".
   The button says what happens: "Publish release", "Save draft" or "Update release" (`Ctrl+Enter`).
 - If GitHub refuses (a tag that already has a release, a target it does not know), the reason shows in the dialog and nothing is lost.
+- Closing the dialog keeps what you typed. The next time it opens, the text is back, with a button to discard it.
+  For a release that is already on GitHub, only the fields you changed come back; a line says so when one of them was changed on GitHub too.
 - "Delete release" asks first; the release and its uploaded files go, the tag stays.
 - Files: "Add files…", or drop them on the dialog.
   Each shows its size and progress, and can be cancelled, removed or replaced.

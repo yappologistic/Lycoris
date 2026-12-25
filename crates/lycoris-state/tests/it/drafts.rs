@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use lycoris_git::RemoteRepo;
 use lycoris_state::{
-    CommitDraft, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot, DraftStore,
-    GitHubDraftKey,
+    CommitDraft, CommitMessage, DRAFT_SAVE_DELAY, Draft, DraftItem, DraftKey, DraftSlot,
+    DraftStore, GitHubDraftKey, ReleaseDraft,
 };
 use lycoris_store::{AccountKey, DataDb, DraftChange, DraftRowKey, ItemDraftKey, Paths};
 
@@ -119,6 +119,21 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
             Draft::text("Two nits"),
         ),
         (
+            key(DraftItem::NewRelease, DraftSlot::Comment),
+            Draft::Release(ReleaseDraft {
+                tag: "v2.0.0".into(),
+                prerelease: true,
+                ..ReleaseDraft::default()
+            }),
+        ),
+        (
+            key(DraftItem::Release(7), DraftSlot::Comment),
+            Draft::Release(ReleaseDraft {
+                notes: "Faster".into(),
+                ..ReleaseDraft::default()
+            }),
+        ),
+        (
             key(DraftItem::NewIssue, DraftSlot::Comment),
             Draft::Titled {
                 title: "Crash on start".into(),
@@ -184,6 +199,14 @@ fn every_kind_of_draft_survives_a_restart(cx: &mut TestAppContext) {
                 amend: true,
                 amend_of: Some("0123456789012345678901234567890123456789".into()),
                 co_authors: vec!["Ada <ada@example.com>".into()],
+                set_aside: vec![
+                    CommitMessage::default(),
+                    CommitMessage {
+                        summary: "Skip tabs".into(),
+                        description: "As the docs say.".into(),
+                        co_authors: vec!["Grace <grace@example.com>".into()],
+                    },
+                ],
             }),
         ),
     ];
@@ -478,4 +501,65 @@ fn another_windows_later_draft_outlives_a_change_before_the_drafts_are_read(
             Some(Draft::text("the other window's"))
         );
     }
+}
+
+/// A kept draft of an existing release gives back what was typed, and nothing else: a field
+/// left alone and the state of the release are as they are on GitHub now.
+#[test]
+fn a_release_draft_gives_back_only_what_was_typed() {
+    let form = |title: &str, notes: &str, draft: bool| ReleaseDraft {
+        tag: "v1".into(),
+        title: title.into(),
+        notes: notes.into(),
+        draft,
+        ..ReleaseDraft::default()
+    };
+    let typed = ReleaseDraft {
+        opened: Some(Box::new(form("One", "Notes", true))),
+        ..form("Two", "Notes", true)
+    };
+
+    let (same, conflict) = typed.clone().brought_up_to(&form("One", "Notes", true));
+    assert_eq!((same, conflict), (typed.clone(), false));
+
+    // Published and with other notes since.
+    let now = form("One", "Rewritten", false);
+    let (merged, conflict) = typed.clone().brought_up_to(&now);
+    assert!(!conflict);
+    let expected = ReleaseDraft {
+        opened: Some(Box::new(now)),
+        ..form("Two", "Rewritten", false)
+    };
+    assert_eq!(merged, expected);
+    assert_eq!(
+        merged.brought_up_to(&form("One", "Again", false)).0.notes,
+        "Again",
+        "kept and brought up to date a second time"
+    );
+
+    // The title typed was changed on GitHub too: said each time until it is settled.
+    let now = form("Three", "Notes", true);
+    let (merged, conflict) = typed.clone().brought_up_to(&now);
+    assert!(conflict);
+    assert_eq!(merged.title, "Two");
+    assert!(merged.brought_up_to(&now).1);
+
+    // GitHub has what was typed.
+    let now = form("Two", "Notes", false);
+    let (merged, conflict) = typed.brought_up_to(&now);
+    assert_eq!((merged.opened.as_deref(), conflict), (Some(&now), false));
+    assert_eq!(
+        ReleaseDraft {
+            opened: None,
+            ..merged
+        },
+        now
+    );
+
+    // Turned into a draft in the form, but public: it stays public.
+    let turned = ReleaseDraft {
+        opened: Some(Box::new(form("One", "", false))),
+        ..form("Two", "", true)
+    };
+    assert!(!turned.brought_up_to(&form("One", "", false)).0.draft);
 }

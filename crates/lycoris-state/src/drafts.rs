@@ -95,6 +95,10 @@ pub enum DraftItem {
         /// The local branch with the changes.
         head: String,
     },
+    /// The new-release form of the repository.
+    NewRelease,
+    /// The form of the existing release with this id.
+    Release(u64),
 }
 
 /// Which box of an item a draft belongs to.
@@ -140,6 +144,75 @@ pub enum Draft {
     },
     /// A commit message with its choices.
     Commit(CommitDraft),
+    /// A release's form.
+    Release(ReleaseDraft),
+}
+
+/// The release form's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseDraft {
+    /// The tag typed.
+    pub tag: String,
+    /// The branch or commit typed for a new tag.
+    pub target: String,
+    /// The title.
+    pub title: String,
+    /// The notes.
+    pub notes: String,
+    /// "Save as draft" is on.
+    pub draft: bool,
+    /// "Pre-release" is on.
+    pub prerelease: bool,
+    /// What the form of an existing release showed before anything was typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Box<ReleaseDraft>>,
+}
+
+impl ReleaseDraft {
+    /// This draft of an existing release for a form that shows `now`, and whether the release
+    /// got another text since in a field the user changed too.
+    ///
+    /// Only what the user changed is taken over; every other field is as it is `now`, so
+    /// saving sends back no old value. A published release never becomes a draft this way.
+    #[must_use]
+    pub fn brought_up_to(self, now: &ReleaseDraft) -> (ReleaseDraft, bool) {
+        let Some(opened) = self.opened else {
+            // Nothing says what was typed.
+            return (now.clone(), false);
+        };
+        let mut conflict = false;
+        // The field for the form, and what it counts as changed from.
+        let mut text = |typed: String, opened: String, now: &String| {
+            if typed == opened || typed == *now {
+                return (now.clone(), now.clone());
+            }
+            conflict |= opened != *now;
+            (typed, opened)
+        };
+        let (tag, opened_tag) = text(self.tag, opened.tag, &now.tag);
+        let (target, opened_target) = text(self.target, opened.target, &now.target);
+        let (title, opened_title) = text(self.title, opened.title, &now.title);
+        let (notes, opened_notes) = text(self.notes, opened.notes, &now.notes);
+        let switch = |on: bool, opened: bool, now: bool| if on == opened { now } else { on };
+        let draft = ReleaseDraft {
+            tag,
+            target,
+            title,
+            notes,
+            draft: now.draft && switch(self.draft, opened.draft, now.draft),
+            prerelease: switch(self.prerelease, opened.prerelease, now.prerelease),
+            opened: Some(Box::new(ReleaseDraft {
+                tag: opened_tag,
+                target: opened_target,
+                title: opened_title,
+                notes: opened_notes,
+                draft: now.draft,
+                prerelease: now.prerelease,
+                opened: None,
+            })),
+        };
+        (draft, conflict)
+    }
 }
 
 /// The commit composer's content (summary, description, Amend and co-authors).
@@ -159,6 +232,31 @@ pub struct CommitDraft {
     /// Co-authors as `Name <email>`.
     #[serde(default)]
     pub co_authors: Vec<String>,
+    /// Messages that made room for this one (Amend and "Undo last commit" load another); the
+    /// last one comes back first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_aside: Vec<CommitMessage>,
+}
+
+/// A commit message of [`CommitDraft::set_aside`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitMessage {
+    /// The first line.
+    pub summary: String,
+    /// The rest of the message.
+    pub description: String,
+    /// Co-authors as `Name <email>`.
+    #[serde(default)]
+    pub co_authors: Vec<String>,
+}
+
+impl CommitMessage {
+    /// Whether there is nothing worth keeping.
+    pub fn is_empty(&self) -> bool {
+        self.summary.trim().is_empty()
+            && self.description.trim().is_empty()
+            && self.co_authors.is_empty()
+    }
 }
 
 impl Draft {
@@ -167,8 +265,8 @@ impl Draft {
         Draft::Text { body: body.into() }
     }
 
-    /// Whether there is nothing worth keeping: blank text, and for a commit no Amend and no
-    /// co-authors.
+    /// Whether there is nothing worth keeping: blank text, and for a commit no Amend, no
+    /// co-authors and no message set aside.
     pub fn is_empty(&self) -> bool {
         match self {
             Draft::Text { body } => body.trim().is_empty(),
@@ -178,7 +276,16 @@ impl Draft {
                     && commit.description.trim().is_empty()
                     && !commit.amend
                     && commit.co_authors.is_empty()
+                    && commit.set_aside.iter().all(CommitMessage::is_empty)
             }
+            Draft::Release(release) => [
+                &release.tag,
+                &release.target,
+                &release.title,
+                &release.notes,
+            ]
+            .iter()
+            .all(|field| field.trim().is_empty()),
         }
     }
 
@@ -186,7 +293,7 @@ impl Draft {
     pub fn body(&self) -> Option<&str> {
         match self {
             Draft::Text { body } => Some(body),
-            Draft::Titled { .. } | Draft::Commit(_) => None,
+            Draft::Titled { .. } | Draft::Commit(_) | Draft::Release(_) => None,
         }
     }
 }
@@ -551,6 +658,8 @@ fn row_key(key: &DraftKey) -> DraftRowKey {
                 DraftItem::Issue(number) => format!("issue/{number}"),
                 DraftItem::NewIssue => "new-issue".to_owned(),
                 DraftItem::NewPull { head } => format!("new-pull/{head}"),
+                DraftItem::NewRelease => "new-release".to_owned(),
+                DraftItem::Release(id) => format!("release/{id}"),
             },
             thread: match &key.slot {
                 DraftSlot::Comment => String::new(),
@@ -584,6 +693,10 @@ fn draft_key(row: &DraftRowKey) -> Option<DraftKey> {
     };
     let item = if key.item == "new-issue" {
         DraftItem::NewIssue
+    } else if key.item == "new-release" {
+        DraftItem::NewRelease
+    } else if let Some(id) = key.item.strip_prefix("release/") {
+        DraftItem::Release(id.parse().ok()?)
     } else if let Some(number) = key.item.strip_prefix("pull/") {
         DraftItem::Pull(number.parse().ok()?)
     } else if let Some(number) = key.item.strip_prefix("issue/") {

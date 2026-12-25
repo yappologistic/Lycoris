@@ -35,8 +35,8 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_github::{ReleaseForm, RepoRef, SavedRelease};
 use lycoris_state::{
-    LocalFile, NewReleaseJob, ReleaseFile, ReleaseFileId, ReleaseFileState, ReleaseJob,
-    ReleaseJobId, ReleaseUploadsEvent, SaveWrite,
+    LocalFile, NewReleaseJob, ReleaseDraft, ReleaseFile, ReleaseFileId, ReleaseFileState,
+    ReleaseJob, ReleaseJobId, ReleaseUploadsEvent, SaveWrite,
 };
 use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
@@ -427,6 +427,11 @@ impl ReleaseEditor {
             let job = uploads.update(cx, |uploads, cx| uploads.start(new, cx));
             self.files.job = Some((job, uploads::watch(job, cx)));
         }
+        if let (Some((job, _)), Some(key), Some(form)) =
+            (&self.files.job, self.kept.clone(), self.to_keep(cx))
+        {
+            uploads::forget_when_saved(*job, key, form, cx);
+        }
         cx.notify();
     }
 
@@ -438,7 +443,7 @@ impl ReleaseEditor {
             ReleaseUploadsEvent::Saved(job) if *job == own => {
                 let saved = self.with_job(cx, |job| job.saved().cloned()).flatten();
                 if let Some(saved) = saved {
-                    self.form_saved(&saved);
+                    self.form_saved(&saved, cx);
                 }
             }
             ReleaseUploadsEvent::SaveRefused(job, error) if *job == own => {
@@ -460,10 +465,24 @@ impl ReleaseEditor {
     }
 
     /// GitHub has the form: from here on this is the editor of that release.
-    fn form_saved(&mut self, saved: &SavedRelease) {
+    fn form_saved(&mut self, saved: &SavedRelease, cx: &mut Context<'_, Self>) {
         self.files.handed.clear();
+        self.forget_draft(cx);
+        self.restored = false;
+        self.restored_from = None;
+        self.conflict = false;
+        self.kept = super::draft_key(&self.repo, Some(lycoris_github::ReleaseId(saved.id)), cx);
         let Some(read) = self.files.sent.take() else {
             return;
+        };
+        self.opened = ReleaseDraft {
+            tag: read.tag_name.clone(),
+            target: String::new(),
+            title: read.name.clone(),
+            notes: read.body.clone(),
+            draft: saved.draft,
+            prerelease: read.prerelease,
+            opened: None,
         };
         self.editing = Some(Editing {
             id: lycoris_github::ReleaseId(saved.id),
