@@ -1,0 +1,490 @@
+//! An account that goes away or is swapped for another while its requests are out: the answer
+//! to a request the old account made is neither shown nor written back to the cache that
+//! signing out just cleared, and what the old account could see is read again as the new one.
+//!
+//! Requests can be held at the transport, so a test decides what happens before they are
+//! answered. Repositories, logins and tokens are fictional.
+
+use std::sync::Arc;
+
+use futures::FutureExt as _;
+use futures::channel::oneshot;
+use futures::future::BoxFuture;
+use gpui::{AppContext as _, Entity, TestAppContext};
+use lycoris_git::RemoteRepo;
+use lycoris_github::{
+    ApiError, Client, Host, ReplayTransport, RepoRef, Request, Response, Secret, Transport,
+    TransportError,
+};
+use lycoris_state::{
+    BranchTarget, Capabilities, Collaborators, FetchContext, GitHubContext, GitHubScope,
+    GitHubWrites, OpenPullsState, RepoList, RepositoryBinding, ScopeAnswer, ScopeProblem,
+    ScopeSync, Session, SyncService, WindowActivity,
+};
+use lycoris_store::{AccountKey, CacheDb, CachedDetail, DataDb, MemoryStore, StoreError};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+use crate::support::{FakeGh, replay, session, temp_paths, viewer_exchange};
+
+const FIRST: &str = "ghp_FAKEfirstchangetoken";
+const SECOND: &str = "ghp_FAKEsecondchangetoken";
+
+/// The replay transport behind a gate: while held, requests wait for [`Gate::release`].
+struct Gate {
+    replay: Arc<ReplayTransport>,
+    waiting: Mutex<Option<Vec<oneshot::Sender<()>>>>,
+}
+
+impl Gate {
+    fn hold(&self) {
+        *self.waiting.lock() = Some(Vec::new());
+    }
+
+    /// Lets the held requests go on to their answers; returns how many still waited.
+    fn release(&self) -> usize {
+        self.waiting
+            .lock()
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|waiting| waiting.send(()).ok())
+            .count()
+    }
+}
+
+impl Transport for Gate {
+    fn send(&self, request: Request) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let answer = self.replay.send(request);
+        match &mut *self.waiting.lock() {
+            None => answer,
+            Some(waiting) => {
+                let (sender, receiver) = oneshot::channel();
+                waiting.push(sender);
+                async move {
+                    receiver.await.ok();
+                    answer.await
+                }
+                .boxed()
+            }
+        }
+    }
+}
+
+struct Fixture {
+    gate: Arc<Gate>,
+    session: Entity<Session>,
+    cache: Arc<CacheDb>,
+    data: Arc<DataDb>,
+    root: tempfile::TempDir,
+}
+
+/// A session signed in to github.com as each of `accounts` (the first is the default), over a
+/// gate serving `exchanges`.
+fn fixture(
+    cx: &mut TestAppContext,
+    accounts: &[(&str, &str)],
+    exchanges: impl IntoIterator<Item = Value>,
+) -> Fixture {
+    let viewers = accounts
+        .iter()
+        .map(|(token, login)| viewer_exchange(token, login));
+    let gate = Arc::new(Gate {
+        replay: replay(viewers.chain(exchanges).collect()),
+        waiting: Mutex::new(None),
+    });
+    let (_, session) = session(
+        cx,
+        Arc::new(MemoryStore::new()),
+        gate.clone(),
+        Arc::new(FakeGh::default()),
+    );
+    for (token, _) in accounts {
+        let task = session.update(cx, |session, cx| {
+            session.sign_in_with_token(
+                Host::new("github.com").unwrap(),
+                Secret::new((*token).to_owned()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.foreground_executor().block_test(task).unwrap();
+    }
+    let (root, paths) = temp_paths();
+    Fixture {
+        gate,
+        session,
+        cache: Arc::new(CacheDb::open(&paths).unwrap()),
+        data: Arc::new(DataDb::open(&paths).unwrap()),
+        root,
+    }
+}
+
+impl Fixture {
+    fn sign_out(&self, login: &str, cx: &mut TestAppContext) {
+        let key = AccountKey::new("github.com", login);
+        let done = self.session.update(cx, |session, cx| {
+            session.sign_out(&key, Some(self.cache.clone()), cx)
+        });
+        cx.run_until_parked();
+        cx.foreground_executor().block_test(done);
+    }
+
+    /// Has `octo/widgets` use `login`'s account.
+    fn bind(&self, login: &str, cx: &mut TestAppContext) {
+        let repo = self
+            .data
+            .add_repo(&self.root.path().join("widgets"), chrono::Utc::now())
+            .unwrap();
+        let binding = RepositoryBinding {
+            repo,
+            remote: Some(RemoteRepo {
+                host: "github.com".to_owned(),
+                owner: "octo".to_owned(),
+                name: "widgets".to_owned(),
+            }),
+            account: AccountKey::new("github.com", login),
+        };
+        self.session.update(cx, |session, cx| {
+            session.set_repository_bindings(vec![binding], cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn assert_finished(&self) {
+        assert_eq!(self.gate.replay.unmatched(), Vec::<String>::new());
+        assert_eq!(self.gate.replay.unused(), Vec::<String>::new());
+    }
+}
+
+const SYNC_KEY: &str = "https://api.github.com/repos/octo/widgets/issues/7";
+
+/// The title of issue 7 of `octo/widgets`.
+#[derive(Clone)]
+struct IssueTitle;
+
+impl GitHubScope for IssueTitle {
+    type Value = String;
+
+    fn host(&self) -> &'static str {
+        "github.com"
+    }
+
+    fn key(&self) -> String {
+        "repos/octo/widgets/issues/7".to_owned()
+    }
+
+    fn read_cache(&self, cache: &CacheDb) -> Result<Option<String>, StoreError> {
+        Ok(cache
+            .detail(SYNC_KEY)?
+            .map(|detail| String::from_utf8_lossy(&detail.body).into_owned()))
+    }
+
+    fn write_cache(&self, cache: &CacheDb, value: &String) -> Result<(), StoreError> {
+        let now = chrono::Utc::now();
+        cache.put_detail(&CachedDetail {
+            scope: SYNC_KEY.to_owned(),
+            host: "github.com".to_owned(),
+            closed: false,
+            updated_at: now,
+            synced_at: now,
+            body: value.as_bytes().to_vec(),
+        })
+    }
+
+    fn fetch(
+        &self,
+        client: Client,
+        _context: FetchContext,
+    ) -> BoxFuture<'static, Result<ScopeAnswer<String>, ApiError>> {
+        Box::pin(async move {
+            let query = "query IssueTitle { title }".to_owned();
+            let data: Value = client
+                .graphql_document("IssueTitle", query, json!({}))
+                .await?;
+            let title = data["title"].as_str().unwrap_or_default();
+            Ok(ScopeAnswer::fresh(title.to_owned()))
+        })
+    }
+
+    fn next_poll(&self, _value: Option<&String>) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+fn issue_title(token: &str, title: &str) -> Value {
+    json!({
+        "request": {
+            "method": "POST",
+            "url": "https://api.github.com/graphql",
+            "headers": { "authorization": format!("Bearer {token}") },
+            "body": { "operationName": "IssueTitle" }
+        },
+        "response": { "status": 200, "body": { "data": { "title": title } } }
+    })
+}
+
+/// Signing out clears the host's cache; a read that was still out must not write the
+/// account's private data back into it, nor show it.
+#[gpui::test]
+fn an_answer_that_arrives_after_signing_out_is_neither_shown_nor_cached(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat")],
+        [issue_title(FIRST, "A private plan")],
+    );
+    let context = GitHubContext {
+        writes: cx.new(|_| GitHubWrites::new(fixture.session.clone(), fixture.data.clone())),
+        session: fixture.session.clone(),
+        cache: fixture.cache.clone(),
+        activity: cx.new(|_| WindowActivity::new()),
+        capabilities: cx.new(|_| Capabilities::new()),
+    };
+    let scope = cx.new(|cx| ScopeSync::new(IssueTitle, context, cx));
+    cx.run_until_parked();
+    fixture.gate.hold();
+    scope.update(cx, |scope, cx| scope.set_shown(true, cx));
+    cx.run_until_parked();
+    assert!(scope.read_with(cx, |scope, _| scope.is_fetching()));
+
+    fixture.sign_out("octocat", cx);
+    fixture.gate.release();
+    cx.run_until_parked();
+
+    scope.read_with(cx, |scope, _| {
+        assert_eq!(scope.value(), None);
+        assert_eq!(scope.problem(), Some(&ScopeProblem::NoAccount));
+        assert!(!scope.is_loading());
+    });
+    assert_eq!(fixture.cache.detail(SYNC_KEY).unwrap(), None);
+    assert_eq!(fixture.cache.sync_state(SYNC_KEY).unwrap(), None);
+}
+
+const PULLS: &str = "https://api.github.com/repos/octo/widgets/pulls?head=octo%3Afeature&state=all&sort=updated&direction=desc&per_page=10";
+
+/// The pull requests of the branch `feature`, asked with `token` and no ETag.
+fn branch_pulls(token: &str, number: u64) -> Value {
+    json!({
+        "request": {
+            "method": "GET",
+            "url": PULLS,
+            "headers": { "authorization": format!("Bearer {token}") }
+        },
+        "response": {
+            "status": 200,
+            "headers": { "etag": format!("W/\"{number}\"") },
+            "body": [{
+                "number": number,
+                "title": format!("Pull request {number}"),
+                "state": "closed",
+                "draft": false,
+                "html_url": format!("https://github.com/octo/widgets/pull/{number}"),
+                "user": { "login": "octocat" },
+                "base": { "ref": "main" },
+                "head": {
+                    "ref": "feature",
+                    "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                    "repo": { "name": "widgets", "owner": { "login": "octo" } }
+                },
+                "updated_at": "2026-12-03T10:00:00Z",
+                "merged_at": null
+            }]
+        }
+    })
+}
+
+/// The open pull requests of `octo/widgets` as `token` sees them: only `number`.
+fn open_pulls(token: &str, number: u64) -> Value {
+    json!({
+        "request": {
+            "method": "POST",
+            "url": "https://api.github.com/graphql",
+            "headers": { "authorization": format!("Bearer {token}") },
+            "body": { "operationName": "OpenPulls" }
+        },
+        "response": { "status": 200, "body": { "data": { "repository": { "pullRequests": {
+            "pageInfo": { "endCursor": null, "hasNextPage": false },
+            "nodes": [{
+                "number": number,
+                "title": format!("Pull request {number}"),
+                "isDraft": false,
+                "url": format!("https://github.com/octo/widgets/pull/{number}"),
+                "updatedAt": "2026-12-03T10:00:00Z",
+                "maintainerCanModify": false,
+                "author": { "login": "octocat" },
+                "baseRefName": "main",
+                "headRefName": "feature",
+                "headRefOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+                "headRepository": { "name": "widgets", "owner": { "login": "octo" } },
+                "commits": { "nodes": [] }
+            }]
+        } } } } }
+    })
+}
+
+/// A sync service listing the open pull requests of `octo/widgets`, not refreshed yet.
+fn sync_service(fixture: &Fixture, cx: &mut TestAppContext) -> Entity<SyncService> {
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let sync = cx.new(|cx| SyncService::new(session, cache, cx));
+    let repository = ("github.com".to_owned(), RepoRef::new("octo", "widgets"));
+    sync.update(cx, |sync, cx| sync.set_repository(Some(repository), cx));
+    cx.run_until_parked();
+    sync
+}
+
+fn follow_feature(sync: &Entity<SyncService>, cx: &mut TestAppContext) {
+    let target = BranchTarget {
+        host: "github.com".to_owned(),
+        repo: RepoRef::new("octo", "widgets"),
+        branch: "feature".to_owned(),
+        pushed: None,
+    };
+    sync.update(cx, |sync, cx| sync.set_target(Some(target), cx));
+    cx.run_until_parked();
+}
+
+/// The branch's pull request and the open ones, by number.
+fn numbers(sync: &Entity<SyncService>, cx: &mut TestAppContext) -> (Option<u64>, Vec<u64>) {
+    sync.read_with(cx, |sync, _| {
+        (
+            sync.branch().pull.as_ref().map(|pull| pull.number),
+            sync.open_pulls().pulls.iter().map(|p| p.number).collect(),
+        )
+    })
+}
+
+#[gpui::test]
+fn choosing_another_account_for_a_repository_rereads_its_pull_requests_at_once(
+    cx: &mut TestAppContext,
+) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [
+            branch_pulls(FIRST, 1),
+            open_pulls(FIRST, 1),
+            branch_pulls(SECOND, 2),
+            open_pulls(SECOND, 2),
+        ],
+    );
+    let sync = sync_service(&fixture, cx);
+    follow_feature(&sync, cx);
+    sync.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    assert_eq!(numbers(&sync, cx), (Some(1), vec![1]));
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(numbers(&sync, cx), (Some(2), vec![2]));
+    fixture.assert_finished();
+}
+
+#[gpui::test]
+fn signing_out_the_default_account_rereads_the_pull_requests_with_the_other_one(
+    cx: &mut TestAppContext,
+) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [
+            branch_pulls(FIRST, 1),
+            open_pulls(FIRST, 1),
+            branch_pulls(SECOND, 2),
+            open_pulls(SECOND, 2),
+        ],
+    );
+    let sync = sync_service(&fixture, cx);
+    follow_feature(&sync, cx);
+    sync.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+
+    fixture.sign_out("octocat", cx);
+
+    assert_eq!(numbers(&sync, cx), (Some(2), vec![2]));
+    fixture.assert_finished();
+}
+
+/// The same for the pull requests of a repository, which keep their own cache rows.
+#[gpui::test]
+fn open_pull_requests_listed_after_signing_out_are_not_cached(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, &[(FIRST, "octocat")], [open_pulls(FIRST, 1)]);
+    let sync = sync_service(&fixture, cx);
+    fixture.gate.hold();
+    sync.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+
+    fixture.sign_out("octocat", cx);
+    fixture.gate.release();
+    cx.run_until_parked();
+
+    assert_eq!(numbers(&sync, cx), (None, vec![]));
+    assert!(matches!(
+        sync.read_with(cx, |sync, _| sync.open_pulls().state.clone()),
+        OpenPullsState::Failed(_)
+    ));
+    let key = "https://api.github.com/repos/octo/widgets/pulls?state=open";
+    assert_eq!(fixture.cache.get_response(key).unwrap(), None);
+}
+
+/// The lists kept under their own keys: the account's repositories (private ones among them)
+/// and the people of a repository.
+#[gpui::test]
+fn lists_read_across_a_sign_out_are_not_cached(cx: &mut TestAppContext) {
+    let repositories = "https://api.github.com/user/repos";
+    let repo = json!({
+        "name": "plans", "owner": { "login": "octocat" }, "description": null, "private": true,
+        "fork": false, "archived": false, "pushed_at": "2026-12-01T09:00:00Z",
+        "clone_url": "https://github.com/octocat/plans.git",
+        "ssh_url": "git@github.com:octocat/plans.git"
+    });
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat")],
+        [
+            json!({
+                "request": {
+                    "method": "GET",
+                    "url": format!("{repositories}?per_page=100&sort=pushed")
+                },
+                "response": { "status": 200, "body": [repo] }
+            }),
+            json!({
+                "request": {
+                    "method": "POST",
+                    "url": "https://api.github.com/graphql",
+                    "body": { "operationName": "AssignableUsers" }
+                },
+                "response": { "status": 200, "body": { "data": { "repository": {
+                    "assignableUsers": { "nodes": [{
+                        "login": "monalisa", "databaseId": 2, "name": null,
+                        "avatarUrl": "https://avatars.example.com/u/2"
+                    }] }
+                } } } }
+            }),
+        ],
+    );
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let list = cx.new(|cx| RepoList::new("github.com".to_owned(), session, cache, cx));
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let people = cx.new(|_| Collaborators::new(session, cache));
+    cx.run_until_parked();
+    fixture.gate.hold();
+    list.update(cx, RepoList::refresh);
+    let asked = people.update(cx, |people, cx| {
+        people.load("github.com", &RepoRef::new("octo", "widgets"), cx)
+    });
+    cx.run_until_parked();
+
+    fixture.sign_out("octocat", cx);
+    assert_eq!(fixture.gate.release(), 2, "both were still out");
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(asked);
+
+    for key in [
+        repositories,
+        "https://api.github.com/repos/octo/widgets/assignees#octocat",
+    ] {
+        assert_eq!(fixture.cache.get_response(key).unwrap(), None, "{key}");
+    }
+    fixture.assert_finished();
+}

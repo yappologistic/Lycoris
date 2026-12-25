@@ -23,6 +23,9 @@
 //!   actions still have requests to spend.
 //! - Signed out (401): the session signs the account out (one banner) and polling stops until
 //!   the account is active again.
+//! - Another account speaks for the repository (it was chosen for it, or the one before signed
+//!   out): requests still out are dropped with their answers, and everything is asked again as
+//!   the new account.
 //!
 //! # Open pull requests
 //!
@@ -55,7 +58,7 @@ use lycoris_github::{
     ApiError, CheckRollup, Client, Fetched, FromBody, OpenPulls, PullState, PullSummary,
     RateResource, RepoRef, RollupState, TransportError,
 };
-use lycoris_store::{CacheDb, CachedResponse};
+use lycoris_store::{AccountKey, CacheDb, CachedResponse};
 
 use crate::github::UNAVAILABLE_RETRIES;
 use crate::session::{Connectivity, Session, SessionEvent};
@@ -257,9 +260,13 @@ pub struct SyncService {
     load: Option<Task<()>>,
     pull_loop: Option<Task<()>>,
     checks_loop: Option<Task<()>>,
+    /// The account the polls ask as.
+    polled_as: Option<AccountKey>,
     open_pulls: OpenPullList,
     open_pulls_for: Option<(String, RepoRef)>,
     open_pulls_task: Option<Task<()>>,
+    /// The account that asked for the open pull requests last.
+    open_pulls_as: Option<AccountKey>,
     _session_events: Subscription,
 }
 
@@ -296,9 +303,11 @@ impl SyncService {
             load: None,
             pull_loop: None,
             checks_loop: None,
+            polled_as: None,
             open_pulls: OpenPullList::default(),
             open_pulls_for: None,
             open_pulls_task: None,
+            open_pulls_as: None,
             _session_events: subscription,
         }
     }
@@ -345,6 +354,7 @@ impl SyncService {
         self.load = None;
         self.pull_loop = None;
         self.checks_loop = None;
+        self.polled_as = None;
         if let Some(old) = self.target.take() {
             let state = std::mem::take(&mut self.current);
             if self.recent.len() >= RECENT_BRANCHES {
@@ -429,6 +439,7 @@ impl SyncService {
             self.set_open_pulls_state(OpenPullsState::Failed(rate_limit_text(reset_at)), cx);
             return;
         }
+        self.open_pulls_as = self.account_for(&remote(&host, &repo), cx);
         self.set_open_pulls_state(OpenPullsState::Loading, cx);
         let cache = self.cache.clone();
         let key = open_pulls_key(&host, &repo);
@@ -613,6 +624,7 @@ impl SyncService {
         self.open_pulls_for.clone_from(&wanted);
         self.open_pulls = OpenPullList::default();
         self.open_pulls_task = None;
+        self.open_pulls_as = None;
         cx.emit(SyncEvent::OpenPullsChanged);
         let Some((host, repo)) = wanted else {
             return;
@@ -646,15 +658,16 @@ impl SyncService {
 
     /// Tells the session about a failed request for `repo` (a 401 signs its account out).
     fn report(&self, repo: &RemoteRepo, error: &ApiError, cx: &mut Context<'_, Self>) {
-        if let Some(key) = self
-            .session
-            .read(cx)
-            .account_for_repo(repo)
-            .map(|account| account.key.clone())
-        {
+        if let Some(key) = self.account_for(repo, cx) {
             self.session
                 .update(cx, |session, cx| session.report_error(&key, error, cx));
         }
+    }
+
+    /// The account requests for `repo` use.
+    fn account_for(&self, repo: &RemoteRepo, cx: &Context<'_, Self>) -> Option<AccountKey> {
+        let account = self.session.read(cx).account_for_repo(repo)?;
+        Some(account.key.clone())
     }
 
     /// Reads the cached pull request and checks in the background, shows them, then starts
@@ -695,6 +708,7 @@ impl SyncService {
             self.set_status(status, cx);
             return;
         }
+        self.polled_as = self.account_for(&remote, cx);
         if !matches!(self.status, SyncStatus::RateLimited { .. }) {
             self.set_status(SyncStatus::Syncing, cx);
         }
@@ -973,7 +987,48 @@ impl SyncService {
         }
     }
 
+    /// Drops the requests an account made that no longer speaks for its repository (it signed
+    /// out, or the repository uses another one now) and asks again as the new one, if there is
+    /// one. What is shown stays until that answers; what is remembered of other branches and
+    /// the ETags do not, since they say what the old account could see. The dropped answers
+    /// must not reach the cache, which signing out clears.
+    fn follow_accounts(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some((host, repo)) = &self.open_pulls_for
+            && self.open_pulls_as.is_some()
+            && self.account_for(&remote(host, repo), cx) != self.open_pulls_as
+        {
+            self.open_pulls_task = None;
+            self.open_pulls_as = None;
+            self.open_pulls.state = OpenPullsState::Cached;
+            self.refresh_open_pulls(cx);
+        }
+        if let Some(target) = &self.target
+            && self.polled_as.is_some()
+            && self.account_for(&target.remote(), cx) != self.polled_as
+        {
+            self.polled_as = None;
+            self.recent.clear();
+            self.current.pull_etag = None;
+            self.current.checks_etag = None;
+            self.pull_loop = None;
+            self.checks_loop = None;
+            // The limit was the old account's.
+            if matches!(self.status, SyncStatus::RateLimited { .. }) {
+                self.set_status(SyncStatus::Idle, cx);
+            }
+            if self.load.is_none() {
+                self.start(cx);
+            }
+        }
+    }
+
     fn on_session_event(&mut self, event: &SessionEvent, cx: &mut Context<'_, Self>) {
+        if matches!(
+            event,
+            SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_)
+        ) {
+            self.follow_accounts(cx);
+        }
         let Some(target) = &self.target else {
             return;
         };

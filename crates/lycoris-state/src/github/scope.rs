@@ -1436,6 +1436,17 @@ impl<S: GitHubScope> ScopeSync<S> {
         }
     }
 
+    /// The account that asked signed out and the host has no other: drop a fetch made with its
+    /// client. Its answer would be shown, and written back to the cache signing out clears.
+    fn account_gone(&mut self, cx: &mut Context<'_, Self>) {
+        self.fetch = None;
+        self.timer = None;
+        self.asked_as = None;
+        self.checked_at = None;
+        self.retrying_quietly = false;
+        self.set_problem(Some(ScopeProblem::NoAccount), cx);
+    }
+
     fn on_session_event(&mut self, event: &SessionEvent, cx: &mut Context<'_, Self>) {
         match event {
             SessionEvent::SignedOut(key)
@@ -1446,10 +1457,14 @@ impl<S: GitHubScope> ScopeSync<S> {
                 self.set_problem(Some(ScopeProblem::SignedOut), cx);
             }
             SessionEvent::AccountsChanged => {
-                // The account that asked signed out and the host has another one.
                 let account = scope_account(self.context.session.read(cx), &self.scope);
-                if self.asked_as.is_some() && account.is_some() && account != self.asked_as {
-                    self.rebound(cx);
+                if self.asked_as.is_some() && account != self.asked_as {
+                    if account.is_some() {
+                        // The account that asked signed out and the host has another one.
+                        self.rebound(cx);
+                    } else {
+                        self.account_gone(cx);
+                    }
                     return;
                 }
                 let waiting = matches!(

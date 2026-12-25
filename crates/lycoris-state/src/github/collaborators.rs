@@ -190,6 +190,7 @@ impl Collaborators {
         let cache = self.cache.clone();
         let cache_key = collaborators_key(&key.0, &key.1, &account);
         let client = self.session.read(cx).client_for_hosted(&key.0, &asked);
+        let since = super::logs::clears(cx);
         cx.spawn(async move |this, cx| {
             let reader = cache.clone();
             let read_key = cache_key.clone();
@@ -214,7 +215,10 @@ impl Collaborators {
                 },
                 None => None,
             };
-            if let Some(users) = &fetched {
+            // Not after signing out, which cleared the cache of what the account could see.
+            if let Some(users) = &fetched
+                && cx.update(|cx| super::logs::clears(cx) == since)
+            {
                 let stored: Vec<StoredUser> = users.iter().map(StoredUser::from).collect();
                 if let Ok(body) = serde_json::to_vec(&stored) {
                     cx.background_spawn(

@@ -320,6 +320,34 @@ fn signing_out_drops_the_logs_kept_in_memory(cx: &mut TestAppContext) {
     assert!(in_memory(&job(41, 1), cx).is_none());
 }
 
+/// Nor on disk: a log whose download was still running is not stored behind the clearing.
+#[gpui::test]
+fn a_log_downloaded_across_a_sign_out_is_not_stored(cx: &mut TestAppContext) {
+    let (_root, paths) = temp_paths();
+    let (context, _transport) = context(&paths, download(41, 400), cx);
+    let running = cx.update(|cx| load_job_log(&context, job(41, 1), cx));
+
+    let cache = context.cache.clone();
+    let signed_out = context.session.update(cx, |session, cx| {
+        session.sign_out(&AccountKey::new("github.com", "octocat"), Some(cache), cx)
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(signed_out);
+    assert!(cx.foreground_executor().block_test(running).is_ok());
+
+    let key = lycoris_store::JobLogKey {
+        host: "github.com".to_owned(),
+        owner: "octocat".to_owned(),
+        name: "Hello-World".to_owned(),
+        job_id: 41,
+        attempt: 1,
+    };
+    assert_eq!(
+        context.cache.job_log(&key, chrono::Utc::now()).unwrap(),
+        None
+    );
+}
+
 /// "Clear cache" (`clear_github_memory(None)`) drops every host's logs from memory.
 #[gpui::test]
 fn clearing_github_memory_drops_every_log(cx: &mut TestAppContext) {

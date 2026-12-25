@@ -154,7 +154,7 @@ impl RecentLogs {
 }
 
 /// The current [`RecentLogs::clears`], taken when a read starts.
-fn clears(cx: &mut App) -> u64 {
+pub(crate) fn clears(cx: &mut App) -> u64 {
     cx.default_global::<RecentLogs>().clears
 }
 
@@ -262,11 +262,12 @@ pub fn load_job_log(
         }
         let repo = RepoRef::new(&request.repo.owner, &request.repo.name);
         let downloaded = client.job_log(&repo, request.job_id).await?;
+        let keep = cx.update(|cx| clears(cx) == since);
         // The file is written from the transport's buffer, which then becomes the viewer's
         // copy and is freed: one copy of the log stays in memory.
         let text = cx
             .background_spawn(async move {
-                if let Err(error) = cache.store_job_log(&key, &downloaded, Utc::now()) {
+                if keep && let Err(error) = cache.store_job_log(&key, &downloaded, Utc::now()) {
                     tracing::warn!(%error, "cannot store a job log; it will be downloaded again");
                 }
                 Arc::<[u8]>::from(downloaded.as_ref())

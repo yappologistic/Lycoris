@@ -274,6 +274,7 @@ impl RepoList {
         self.set_state(RepoListState::Loading, cx);
         let cache = self.cache.clone();
         let key = repos_key(&self.host);
+        let since = logs::clears(cx);
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut fetched: Vec<RepoSummary> = Vec::new();
             let mut cursor = Some(PageCursor::first());
@@ -295,9 +296,12 @@ impl RepoList {
                     }
                 }
             }
-            let stored: Vec<StoredRepo> = fetched.iter().map(StoredRepo::from).collect();
-            cx.background_spawn(async move { write_cached_repos(&cache, &key, &stored) })
-                .await;
+            // Signing out meanwhile cleared the cache: this account's list stays out of it.
+            if cx.update(|cx| logs::clears(cx) == since) {
+                let stored: Vec<StoredRepo> = fetched.iter().map(StoredRepo::from).collect();
+                cx.background_spawn(async move { write_cached_repos(&cache, &key, &stored) })
+                    .await;
+            }
             let _ = this.update(cx, |list, cx| {
                 list.repos = fetched;
                 list.task = None;
