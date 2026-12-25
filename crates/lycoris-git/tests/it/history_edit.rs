@@ -260,7 +260,11 @@ fn the_root_commit_can_be_edited() {
 
 /// A clone of `LINEAR` (five commits) that fetched only the newest `depth`.
 fn shallow(depth: usize) -> TestRepo {
-    let origin = fixture(LINEAR);
+    shallow_of(&fixture(LINEAR), depth)
+}
+
+/// A clone of `origin`'s `main` that fetched only the newest `depth` commits.
+pub(crate) fn shallow_of(origin: &TestRepo, depth: usize) -> TestRepo {
     let clone = TestRepo::new();
     let url = format!("file://{}", origin.path().display());
     clone.git(&["fetch", "-q", &format!("--depth={depth}"), &url, "main"]);
@@ -271,9 +275,21 @@ fn shallow(depth: usize) -> TestRepo {
 /// Expects the refusal of a range that holds the commit a shallow clone is cut at.
 #[track_caller]
 fn assert_cut_off<T: std::fmt::Debug>(refused: &Result<T, PlanError>) {
+    let Err(PlanError::Git(error)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_refused_at_cut(error);
+}
+
+/// Expects `error` to be the refusal to write the commit a shallow clone is cut at anew.
+#[track_caller]
+pub(crate) fn assert_refused_at_cut(error: &GitError) {
+    let GitError::Refused { reason } = error else {
+        panic!("{error:?}");
+    };
     assert!(
-        matches!(refused, Err(PlanError::Git(GitError::NotFound { .. }))),
-        "{refused:?}"
+        reason.ends_with("Fetch the rest of the history first."),
+        "{reason}"
     );
 }
 
@@ -281,6 +297,11 @@ fn assert_cut_off<T: std::fmt::Debug>(refused: &Result<T, PlanError>) {
 fn a_shallow_clones_whole_history_is_not_planned() {
     let clone = shallow(3);
     assert_cut_off(&open(&clone).history_plan(None));
+    // A quick action on the oldest commit plans what is above the parent it names.
+    let repo = open(&clone);
+    let named = repo.commit(oid(&clone, "HEAD~2")).unwrap().parents;
+    assert_eq!(named.len(), 1);
+    assert_cut_off(&repo.history_plan(named.first().copied()));
 }
 
 #[test]
