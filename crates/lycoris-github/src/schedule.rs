@@ -21,7 +21,9 @@
 //!   way, since it is the host asking for quiet:
 //!   - `retry-after` on a 403 or 429: the whole host waits that long;
 //!   - `x-ratelimit-remaining: 0`: that budget waits for `x-ratelimit-reset` (a REST 403 or
-//!     429, or a GraphQL 200: the GraphQL primary limit answers 200 with an error);
+//!     429, or a GraphQL 200: the GraphQL primary limit answers 200 with an error). Budgets
+//!     belong to an account, so each token has its own: one account's spent budget does not
+//!     hold back the host's other accounts;
 //!   - otherwise a 403 or 429 about a secondary limit, or a GraphQL 200 whose error names one:
 //!     the host waits [`SECONDARY_FIRST_WAIT`],
 //!     doubling with each refusal in a row up to [`SECONDARY_MAX_WAIT`]; any answer that is
@@ -64,6 +66,7 @@
 //! `.await`. Dropping a request's future gives its place in the queue (or its slot) back.
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher as _, RandomState};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -72,6 +75,7 @@ use futures::FutureExt as _;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use http::StatusCode;
+use http::header::AUTHORIZATION;
 use parking_lot::Mutex;
 
 use crate::rate_limit::{self, RateLimit, RateResource, Refusal};
@@ -107,6 +111,8 @@ struct Shared {
     transport: Arc<dyn Transport>,
     clock: Arc<dyn Clock>,
     lanes: Mutex<HashMap<String, Lane>>,
+    /// Keys the hashes in [`Budget::token`].
+    token_hasher: RandomState,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -132,9 +138,17 @@ struct Lane {
     /// requests already on their way when the hold began count once, with the hold.
     secondary_refusals: u32,
     /// Budgets spent until their reset.
-    spent: HashMap<RateResource, DateTime<Utc>>,
+    spent: HashMap<Budget, DateTime<Utc>>,
     /// The latest rate limit seen per budget.
-    limits: HashMap<RateResource, RateLimit>,
+    limits: HashMap<Budget, RateLimit>,
+}
+
+/// One token's allowance of one resource: every account of a host has its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Budget {
+    /// A keyed hash of the token (the key is random per run), so no copy of it is kept here.
+    token: u64,
+    resource: RateResource,
 }
 
 struct Waiter {
@@ -152,6 +166,7 @@ impl Scheduler {
                 transport,
                 clock,
                 lanes: Mutex::new(HashMap::new()),
+                token_hasher: RandomState::new(),
             }),
         }
     }
@@ -236,14 +251,14 @@ impl Shared {
         let resource = resource_of(&request);
         let class = request.request_class();
         let priority = request.request_priority();
-        let budget = request.carries_token();
+        let budget = self.budget_of(&request, resource);
 
-        self.check_held(&host, resource, priority)?;
-        self.check_held(&lane, resource, priority)?;
+        self.check_held(&host, resource, budget, priority)?;
+        self.check_held(&lane, resource, budget, priority)?;
         let mut permit = self.clone().acquire(lane.clone(), class, priority).await;
         // A refusal may have arrived while this request waited for its turn.
-        self.check_held(&host, resource, priority)?;
-        self.check_held(&lane, resource, priority)?;
+        self.check_held(&host, resource, budget, priority)?;
+        self.check_held(&lane, resource, budget, priority)?;
         if class == RequestClass::Write
             && let Some(wait) = self.write_wait(&lane)
         {
@@ -275,11 +290,13 @@ impl Shared {
     }
 
     /// Fails with [`TransportError::Throttled`] when the host, the request's budget, or (for a
-    /// background request) a nearly spent budget holds it back.
+    /// background request) a nearly spent budget holds it back. A request without a token has
+    /// no budget here and waits for any account's of its `resource`.
     fn check_held(
         &self,
         lane: &str,
         resource: RateResource,
+        budget: Option<Budget>,
         priority: Priority,
     ) -> Result<(), TransportError> {
         let now = self.clock.now();
@@ -287,22 +304,38 @@ impl Shared {
         let Some(lane) = lanes.get(lane) else {
             return Ok(());
         };
-        let held = [lane.held_until, lane.spent.get(&resource).copied()]
-            .into_iter()
-            .flatten()
+        let concerns =
+            |of: &Budget| of.resource == resource && budget.is_none_or(|budget| budget == *of);
+        let spent = lane.spent.iter().filter(|(of, _)| concerns(of));
+        let held = spent
+            .map(|(_, until)| *until)
+            .chain(lane.held_until)
             .filter(|until| *until > now)
             .max();
-        let saving = (priority == Priority::Background)
-            .then(|| lane.limits.get(&resource))
-            .flatten()
-            .filter(|limit| {
-                limit.reset_at > now && u64::from(limit.remaining) * 10 < u64::from(limit.limit)
+        let saving = lane
+            .limits
+            .iter()
+            .filter(|(of, limit)| {
+                priority == Priority::Background
+                    && concerns(of)
+                    && limit.reset_at > now
+                    && u64::from(limit.remaining) * 10 < u64::from(limit.limit)
             })
-            .map(|limit| limit.reset_at);
+            .map(|(_, limit)| limit.reset_at)
+            .max();
         match held.max(saving) {
             Some(until) => Err(TransportError::Throttled { until }),
             None => Ok(()),
         }
+    }
+
+    /// The budget `request` draws on, or `None` without a token (module docs).
+    fn budget_of(&self, request: &Request, resource: RateResource) -> Option<Budget> {
+        let token = request.headers().get(AUTHORIZATION)?;
+        Some(Budget {
+            token: self.token_hasher.hash_one(token.as_bytes()),
+            resource,
+        })
     }
 
     fn shared_lanes(&self) -> parking_lot::MutexGuard<'_, HashMap<String, Lane>> {
@@ -359,15 +392,27 @@ impl Shared {
         (ready > now).then(|| (ready - now).to_std().unwrap_or_default())
     }
 
-    /// Records the response's rate limit and any hold it calls for. `budget` is whether the
-    /// request carried the token: only then do the answer's rate-limit headers describe the
-    /// account's budget (module docs).
-    fn observe(&self, lane: &str, resource: RateResource, budget: bool, response: &Response) {
+    /// Records the response's rate limit and any hold it calls for. `budget` is `None` when the
+    /// request carried no token: the answer's rate-limit headers then describe no account's
+    /// budget (module docs).
+    fn observe(
+        &self,
+        lane: &str,
+        resource: RateResource,
+        budget: Option<Budget>,
+        response: &Response,
+    ) {
         let now = self.clock.now();
         let mut lanes = self.lanes.lock();
         let state = lanes.entry(lane.to_owned()).or_default();
-        if budget && let Some(limit) = RateLimit::from_headers(&response.headers) {
-            state.limits.insert(limit.resource, limit);
+        // A renewed token starts new entries; those of the old one go once their window ended.
+        state.spent.retain(|_, until| *until > now);
+        state.limits.retain(|_, limit| limit.reset_at > now);
+        if let Some(budget) = budget
+            && let Some(limit) = RateLimit::from_headers(&response.headers)
+        {
+            let resource = limit.resource;
+            state.limits.insert(Budget { resource, ..budget }, limit);
         }
         // GraphQL refuses with a 200 whose error names the limit.
         let status = if resource == RateResource::Graphql
@@ -386,8 +431,9 @@ impl Shared {
                 resource: named,
                 reset_at,
             }) => {
-                if budget {
-                    state.spent.insert(named.unwrap_or(resource), reset_at);
+                if let Some(budget) = budget {
+                    let resource = named.unwrap_or(resource);
+                    state.spent.insert(Budget { resource, ..budget }, reset_at);
                 }
             }
             // Answers within a hold come from requests already on their way when it began: a
