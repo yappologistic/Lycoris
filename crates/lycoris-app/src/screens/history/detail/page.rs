@@ -58,7 +58,7 @@ pub(crate) fn commit_pulls(cx: &mut App) -> Entity<CommitPulls> {
         return global.0.clone();
     }
     let session = AppState::global(cx).session.clone();
-    let pulls = cx.new(|_| CommitPulls::new(session));
+    let pulls = cx.new(|cx| CommitPulls::new(session, cx));
     cx.set_global(CommitPullsGlobal(pulls.clone()));
     pulls
 }

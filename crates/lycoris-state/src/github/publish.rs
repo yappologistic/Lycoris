@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task};
 use lycoris_git::{GitError, PushOutcome, PushRequest, Repository};
 use lycoris_github::{ApiError, Client, NewRepo, Owner, Repo};
+use lycoris_store::AccountKey;
 
 use crate::jobs::{Job, JobError};
 use crate::repository::RepositoryModel;
@@ -113,7 +114,8 @@ pub fn publish(
     let Some(account) = session_state.account_for_host(&request.host) else {
         return Task::ready(Err(PublishError::NoAccount { host: request.host }));
     };
-    let access = session_state.git_access_for(&account.key);
+    let account = account.key.clone();
+    let access = session_state.git_access_for(&account);
     let Some(repository) = model.read(cx).repository().cloned() else {
         return Task::ready(Err(PublishError::Job(JobError::NotOpen)));
     };
@@ -130,7 +132,7 @@ pub fn publish(
                 remote: request.remote,
             });
         }
-        let repo = create(&client, &request, &session, cx).await?;
+        let repo = create(&client, &account, &request, &session, cx).await?;
         let job = push_job(&request, &repo, access);
         match model.update(cx, |model, cx| model.enqueue(job, cx)).await {
             Ok(pushed) => Ok(Published {
@@ -145,9 +147,10 @@ pub fn publish(
     })
 }
 
-/// Checks the name, then creates the repository.
+/// Checks the name, then creates the repository, with `account`'s client.
 async fn create(
     client: &Client,
+    account: &AccountKey,
     request: &PublishRequest,
     session: &Entity<Session>,
     cx: &mut AsyncApp,
@@ -170,7 +173,7 @@ async fn create(
             return Err(taken());
         }
         Ok(_) | Err(ApiError::NotFound) => {}
-        Err(error) => return Err(report(session, &request.host, error, cx)),
+        Err(error) => return Err(report(session, account, error, cx)),
     }
     match client.create_repo(&request.owner, &request.repo).await {
         Ok(repo) => Ok(repo),
@@ -182,24 +185,19 @@ async fn create(
             Err(taken())
         }
         Err(ApiError::Validation { messages }) => Err(PublishError::Refused { messages }),
-        Err(error) => Err(report(session, &request.host, error, cx)),
+        Err(error) => Err(report(session, account, error, cx)),
     }
 }
 
-/// Tells the session about a failed request (a 401 signs the account out) and wraps it.
+/// Tells the session about a failed request of `account` (a 401 signs it out) and wraps it.
 fn report(
     session: &Entity<Session>,
-    host: &str,
+    account: &AccountKey,
     error: ApiError,
     cx: &mut AsyncApp,
 ) -> PublishError {
     session.update(cx, |session, cx| {
-        if let Some(key) = session
-            .account_for_host(host)
-            .map(|account| account.key.clone())
-        {
-            session.report_error(&key, &error, cx);
-        }
+        session.report_error(account, &error, cx);
     });
     PublishError::Api(error)
 }

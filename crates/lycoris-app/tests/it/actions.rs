@@ -24,9 +24,10 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use lycoris_app::Screen;
 use lycoris_app::actions_screen::{ActionsScreen, OpenRun, RerunDialog};
 use lycoris_git::RemoteRepo;
-use lycoris_github::{ReplayTransport, RunFilter, RunState, StatusFilter};
+use lycoris_github::{Host, ReplayTransport, RunFilter, RunState, Secret, StatusFilter};
 use serde_json::{Value, json};
 
+use crate::bound_account::{BOUND_TOKEN, bound_viewer};
 use crate::issues::widgets;
 use crate::operations::dialog;
 use crate::pull_requests::{exchange, get};
@@ -1154,6 +1155,120 @@ fn actions_follow_a_repository_opened_while_hidden(cx: &mut TestAppContext) {
         screen(&app, cx).read_with(cx, |screen, _| screen.list().is_some()),
         "the runs list follows the new repository"
     );
+}
+
+/// The log of a private repository goes when its account signs out, and signing in again reads
+/// it again: neither the refusal in between nor an unfinished read stands in the way.
+#[gpui::test]
+fn a_shown_log_goes_with_its_account_and_comes_back_with_the_next(cx: &mut TestAppContext) {
+    let runs = [run(30, 5, "completed", Some("failure"))];
+    let mut exchanges = vec![runs_on_main(&runs), workflows(), repository_access(true)];
+    exchanges.extend(failed_run());
+    exchanges.extend(failed_job_log());
+    // The second sign-in, and the log read again after it.
+    exchanges.push(viewer());
+    exchanges.extend(failed_job_log());
+    let (app, transport, cx) = signed_in(exchanges, cx);
+    transport.allow_unmatched("the rest of the page is asked for again after the sign-in");
+    press("ctrl-5", cx);
+    let detail = screen(&app, cx)
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .unwrap();
+    let held = |cx: &mut VisualTestContext| detail.read_with(cx, |d, _| d.held_log_bytes());
+    assert!(held(cx) > 0, "the failed job's log is shown");
+
+    sign_out_first(cx);
+
+    assert_eq!(held(cx), 0, "the log went with its account");
+    let lines = |cx: &mut VisualTestContext| {
+        detail.read_with(cx, |detail, cx| detail.log().read(cx).document().len())
+    };
+    assert_eq!(lines(cx), 0, "nor is it still drawn");
+    assert_eq!(count(&transport, "GET", BLOB), 1);
+
+    sign_in(cx);
+    cx.run_until_parked();
+    assert_eq!(count(&transport, "GET", BLOB), 2, "asked for again");
+    assert!(held(cx) > 0 && lines(cx) > 0, "and shown again");
+}
+
+/// Signs out the account signed in first, as Settings does.
+fn sign_out_first(cx: &mut VisualTestContext) {
+    let (session, cache) = cx.update(|_, cx| {
+        let state = lycoris_app::AppState::global(cx);
+        (state.session.clone(), state.github.cache.clone())
+    });
+    session
+        .update(cx, |session, cx| {
+            let key = session.accounts()[0].key.clone();
+            session.sign_out(&key, Some(cache), cx)
+        })
+        .detach();
+    cx.run_until_parked();
+}
+
+/// Shows run 30 with its log as the first of two accounts on the host, signs that one out,
+/// and serves `next` to the second. Gives the bytes of log held after that and how often
+/// GitHub was asked for the log.
+fn log_after_the_next_account_takes_over(
+    next: Vec<String>,
+    cx: &mut TestAppContext,
+) -> (usize, usize) {
+    let runs = [run(30, 5, "completed", Some("failure"))];
+    let mut exchanges = vec![runs_on_main(&runs), workflows(), repository_access(true)];
+    exchanges.extend(failed_run());
+    exchanges.extend(failed_job_log());
+    exchanges.push(bound_viewer());
+    exchanges.extend(next);
+    let (app, transport, cx) = signed_in(exchanges, cx);
+    transport.allow_unmatched("the rest of the page is asked for again as the second account");
+    let session = cx.update(|_, cx| lycoris_app::AppState::global(cx).session.clone());
+    let second = session.update(cx, |session, cx| {
+        session.sign_in_with_token(
+            Host::new("github.com").unwrap(),
+            Secret::new(BOUND_TOKEN.to_owned()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(second).unwrap();
+    press("ctrl-5", cx);
+    let detail = screen(&app, cx)
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .unwrap();
+    let held = |cx: &mut VisualTestContext| detail.read_with(cx, |d, _| d.held_log_bytes());
+    assert!(held(cx) > 0, "the failed job's log is shown");
+
+    sign_out_first(cx);
+
+    let asked = count(&transport, "GET", &format!("{API}/actions/jobs/40/logs"));
+    (held(cx), asked)
+}
+
+/// The stored log is deleted a moment after the sign-out. The host's other account, which may
+/// not read the repository, is not shown it in between. Several orders of the two.
+#[gpui::test(iterations = 8)]
+fn a_log_does_not_come_back_for_an_account_without_access(cx: &mut TestAppContext) {
+    let refused = |path: &str| {
+        exchange(
+            json!({ "method": "GET", "url": format!("{API}/{path}") }),
+            404,
+            json!({ "message": "Not Found" }),
+        )
+    };
+    let next = vec![refused("actions/runs/30"), refused("actions/jobs/40/logs")];
+    let (held, _) = log_after_the_next_account_takes_over(next, cx);
+    assert_eq!(held, 0, "the first account's log");
+}
+
+/// An account that may read it is shown the log GitHub answers it with.
+#[gpui::test(iterations = 8)]
+fn the_next_account_is_shown_the_log_it_is_answered_with(cx: &mut TestAppContext) {
+    let mut next = failed_run();
+    next.extend(failed_job_log());
+    let (held, asked) = log_after_the_next_account_takes_over(next, cx);
+    assert!(held > 0, "shown");
+    assert_eq!(asked, 2, "asked for as the second account");
 }
 
 /// "Clear cache" in Settings also forgets what is kept in memory beside the database: a job

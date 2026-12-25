@@ -582,6 +582,9 @@ impl Session {
         self.dismiss_sign_in_notices(key, cx);
         // What the cache deletes below must not come back from memory.
         crate::github::clear_github_memory(Some(&key.host), cx);
+        if let Some(cache) = &cache {
+            cache.withhold_logs(&key.host);
+        }
         cx.emit(SessionEvent::AccountsChanged);
         cx.notify();
 
@@ -603,9 +606,14 @@ impl Session {
     /// Reacts to a failed API call made with `key`'s client: a 401 signs the account out
     /// unless the token can be recovered, a connection failure puts the session offline, and
     /// a rate limit is remembered with its reset time (the latest one, when several limits
-    /// were hit).
+    /// were hit). `key` names the account that asked: when it signed out meanwhile, its 401,
+    /// limits and single sign-on concern nobody, least of all the host's next account.
     pub fn report_error(&mut self, key: &AccountKey, error: &ApiError, cx: &mut Context<'_, Self>) {
         match error {
+            ApiError::Unauthorized
+            | ApiError::RateLimited { .. }
+            | ApiError::SsoRequired { .. }
+                if self.entry(key).is_none() => {}
             ApiError::Unauthorized => self.recover_or_sign_out(key, cx),
             ApiError::Transport(TransportError::Connect(_) | TransportError::Timeout(_)) => {
                 self.set_connectivity(Connectivity::Offline { since: Utc::now() }, cx);

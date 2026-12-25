@@ -16,7 +16,7 @@ use lycoris_store::{
     AccountKey, GITHUB_COM_CLIENT_ID, MemoryStore, SecretError, SecretStore, StoredToken,
 };
 
-use crate::repositories::quiet_inbox;
+use crate::repositories::{quiet_inbox, sign_in};
 use crate::support::{Dirs, test_services};
 
 /// A client ID `settings.toml` configures for github.com, in place of the built-in one.
@@ -609,7 +609,11 @@ fn the_prompt_sheet_brings_back_the_dialog_it_covered(cx: &mut TestAppContext) {
 /// is not a web page is never opened.
 #[gpui::test]
 fn the_single_sign_on_banner_opens_the_page_github_named(cx: &mut TestAppContext) {
-    let (_dirs, _shell, cx) = open(cx, None, |_| {});
+    let (_dirs, _shell, cx) = open(cx, None, |services| {
+        services.transport = Arc::new(viewer_and_quiet_inbox());
+    });
+    sign_in(cx);
+    assert!(token_source(cx).is_some(), "octocat is signed in");
     let refuse = |url: &str, cx: &mut VisualTestContext| {
         let error = lycoris_github::ApiError::SsoRequired {
             url: url.to_owned(),

@@ -594,6 +594,7 @@ fn single_sign_on_shows_one_banner_per_organisation_until_a_request_there_succee
 ) {
     let transport = replay(json!([
         viewer_exchange(FIRST, "octocat"),
+        viewer_exchange(SECOND, "hubot"),
         issue_text_sso(FIRST),
         issue_text_sso(FIRST),
         issue_text(FIRST, "authorized"),
@@ -605,6 +606,7 @@ fn single_sign_on_shows_one_banner_per_organisation_until_a_request_there_succee
         Arc::new(FakeGh::default()),
     );
     sign_in(cx, &session, FIRST, "octocat");
+    sign_in(cx, &session, SECOND, "hubot");
     let (_root, paths) = temp_paths();
     let context = GitHubContext {
         writes: cx

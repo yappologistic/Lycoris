@@ -45,6 +45,9 @@ mod write_queue;
 mod open_list_cache;
 #[cfg(test)]
 mod sso_refusal;
+// Requests that outlive the account they were made with.
+#[cfg(test)]
+mod account_changes;
 // Edge cases of the issue detail, job logs, run lists, scope retries and speed, and the
 // write queue, many of them written to catch mutants the other tests let survive.
 #[cfg(test)]

@@ -4,18 +4,19 @@
 //! and its pause while offline, a failed fetch, not stacking, and cancelling a slow fetch; and
 //! the status bar's note while GitHub is rate-limiting.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use lycoris_app::AppState;
 use lycoris_app::sync::{ForcePush, ForcePushDialog, PushGuardDialog, SyncController};
-use lycoris_github::{ApiError, TransportError};
+use lycoris_app::{AppState, Shell};
+use lycoris_github::{ApiError, ReplayTransport, TransportError};
 use lycoris_state::{Notice, NoticeAction, Session};
 use lycoris_store::AccountKey;
 use lycoris_testkit::TestRepo;
 
 use crate::operations::{banners, dialog, press as press_notice, refresh, toasts};
-use crate::support::TestApp;
+use crate::support::{Dirs, TestApp, test_services};
 
 /// A bare remote whose `main` holds one commit, the clone that pushed it (to move the remote
 /// behind the app's back), and a second clone for the app.
@@ -461,13 +462,34 @@ fn go_online(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Tells the session GitHub refused a request for its rate limit until `reset_at`.
+/// The app without a repository, signed in to github.com as ada.
+fn signed_in(cx: &mut TestAppContext) -> (TestApp, &mut VisualTestContext) {
+    let dirs = Dirs::new();
+    let answers = format!(
+        r#"{{ "exchanges": [{}, {}] }}"#,
+        crate::repositories::viewer(),
+        crate::repositories::quiet_inbox()
+    );
+    cx.update(|cx| {
+        let mut services = test_services(Some(dirs.paths.clone()), Some(&dirs.home()), cx);
+        services.transport = Arc::new(ReplayTransport::from_json(&answers).unwrap());
+        lycoris_app::init(services, cx);
+    });
+    let (shell, cx) = cx.add_window_view(Shell::new);
+    cx.run_until_parked();
+    crate::repositories::sign_in(cx);
+    cx.run_until_parked();
+    let repo = None;
+    (TestApp { dirs, repo, shell }, cx)
+}
+
+/// Tells the session GitHub refused a request of ada's for its rate limit until `reset_at`.
 fn hit_rate_limit(reset_at: i64, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         let session = AppState::global(cx).session.clone();
         let key = AccountKey {
             host: "github.com".into(),
-            login: "someone".into(),
+            login: "ada".into(),
         };
         let reset_at = chrono::DateTime::from_timestamp(reset_at, 0).unwrap();
         let error = ApiError::RateLimited { reset_at };
@@ -499,7 +521,7 @@ fn the_status_bar_notes_githubs_rate_limit_until_it_resets_or_a_request_succeeds
     lycoris_app::clock::pin(Some(NOW));
     let _release = Release;
     {
-        let (_app, cx) = TestApp::new(cx);
+        let (_app, cx) = signed_in(cx);
         assert!(!rate_limit_shown(cx), "nothing while GitHub answers");
 
         hit_rate_limit(NOW + 120, cx);

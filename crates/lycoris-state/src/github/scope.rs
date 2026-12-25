@@ -1300,7 +1300,7 @@ impl<S: GitHubScope> ScopeSync<S> {
             Ok(outcome) => {
                 // A success for a repository also clears its organisation's single sign-on
                 // banner for the account.
-                let account = scope_account(self.context.session.read(cx), &self.scope);
+                let account = self.asked_as.clone();
                 let repository = scope_repository(&self.scope);
                 self.context
                     .session
@@ -1361,7 +1361,8 @@ impl<S: GitHubScope> ScopeSync<S> {
                 capabilities.note(&host, feature, error, cx);
             });
         }
-        if let Some(key) = scope_account(self.context.session.read(cx), &self.scope) {
+        // The account that asked: a refusal of it is not one of the account there now.
+        if let Some(key) = self.asked_as.clone() {
             self.context
                 .session
                 .update(cx, |session, cx| session.report_error(&key, error, cx));
@@ -1476,6 +1477,20 @@ impl<S: GitHubScope> ScopeSync<S> {
         }
     }
 
+    /// The account that asked signed out and the host has no other: drop a fetch made with its
+    /// client. Its answer would be shown, and written back to the cache signing out clears.
+    fn account_gone(&mut self, cx: &mut Context<'_, Self>) {
+        self.fetch = None;
+        self.timer = None;
+        self.asked_as = None;
+        self.checked_at = None;
+        if std::mem::take(&mut self.retrying_quietly) {
+            // Nothing retries that request any more.
+            self.context.session.update(cx, Session::report_gave_up);
+        }
+        self.set_problem(Some(ScopeProblem::NoAccount), cx);
+    }
+
     fn on_session_event(&mut self, event: &SessionEvent, cx: &mut Context<'_, Self>) {
         match event {
             SessionEvent::SignedOut(key)
@@ -1486,10 +1501,14 @@ impl<S: GitHubScope> ScopeSync<S> {
                 self.set_problem(Some(ScopeProblem::SignedOut), cx);
             }
             SessionEvent::AccountsChanged => {
-                // The account that asked signed out and the host has another one.
                 let account = scope_account(self.context.session.read(cx), &self.scope);
-                if self.asked_as.is_some() && account.is_some() && account != self.asked_as {
-                    self.rebound(cx);
+                if self.asked_as.is_some() && account != self.asked_as {
+                    if account.is_some() {
+                        // The account that asked signed out and the host has another one.
+                        self.rebound(cx);
+                    } else {
+                        self.account_gone(cx);
+                    }
                     return;
                 }
                 let waiting = matches!(
