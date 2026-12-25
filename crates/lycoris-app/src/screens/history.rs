@@ -589,6 +589,11 @@ impl HistoryScreen {
         self.list.read(cx).times_drawn()
     }
 
+    /// The times of the commits on the screen as the list last wrote them (tests).
+    pub fn list_times_written(&self, cx: &App) -> Vec<SharedString> {
+        self.list.read(cx).times_written()
+    }
+
     /// The commits as the list shows them, top first: the loaded history, or a dropped
     /// move's new order until its rewrite lands (tests).
     pub fn shown_commits(&self, cx: &App) -> Vec<Oid> {

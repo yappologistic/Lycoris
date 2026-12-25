@@ -404,3 +404,60 @@ fn a_commit_arriving_in_parts_does_not_draw_the_commit_list_for_each(cx: &mut Te
     hover_down(1_000., 300., 8, cx);
     assert_eq!(drawn(cx), before, "the pointer over the commit's files");
 }
+
+/// Lets the clock run again when the test ends, whatever its outcome.
+struct Pinned;
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        lycoris_app::clock::pin(None);
+    }
+}
+
+/// The commit list draws its last frame again until it is told of a change, and a clock tells
+/// nobody. It looks at the clock itself, and an idle window still draws nothing.
+#[gpui::test]
+fn the_ages_in_the_commit_list_go_on_while_nothing_else_happens(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit First", cx);
+    let committed: i64 = app
+        .repo()
+        .git(&["log", "-1", "--format=%at"])
+        .trim()
+        .parse()
+        .unwrap();
+    let _pinned = Pinned;
+    lycoris_app::clock::pin(Some(committed + 20));
+    let history = open_screen::<HistoryScreen>(&app, Screen::History, cx);
+    let frames = count_frames(&app, cx);
+    let ages =
+        |cx: &mut VisualTestContext| history.read_with(cx, HistoryScreen::list_times_written);
+    let half_a_minute = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(30));
+        cx.run_until_parked();
+    };
+    assert_eq!(ages(cx), ["now"]);
+    for (later, age, drawn) in [
+        (50, "now", 0),
+        (80, "1m", 1),
+        (110, "1m", 0),
+        (140, "2m", 1),
+    ] {
+        frames.set(0);
+        lycoris_app::clock::pin(Some(committed + later));
+        half_a_minute(cx);
+        assert_eq!(ages(cx), [age], "{later} seconds after the commit");
+        assert_eq!(frames.get(), drawn, "{later} seconds after the commit");
+    }
+
+    // On another screen the list is not drawn, and does not ask for frames either.
+    app.shell.update_in(cx, |shell, window, cx| {
+        shell.navigate(Screen::Changes, window, cx);
+    });
+    cx.run_until_parked();
+    half_a_minute(cx);
+    lycoris_app::clock::pin(Some(committed + 7_200));
+    half_a_minute(cx);
+    frames.set(0);
+    half_a_minute(cx);
+    assert_eq!(frames.get(), 0);
+}
