@@ -2094,3 +2094,31 @@ fn a_diff_that_cannot_be_read_takes_the_last_commits_diff_away(cx: &mut TestAppC
     }));
     assert!(!shows(cx), "the last commit's diff is under the error");
 }
+
+/// With an arrow key held down and reads slower than it repeats, the first commit does not stay
+/// on the screen for as long as the key is held: the wait is one for all the commits passed over.
+#[gpui::test]
+fn the_page_does_not_stay_while_many_commits_are_passed_over(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(20), cx);
+    let history = open(&app, cx);
+    let clock = cx.cx.dispatcher.scheduler().clock();
+    let mut gave_way = false;
+    let mut step = |cx: &mut VisualTestContext| {
+        let more = cx.executor().tick();
+        gave_way |= history.read_with(cx, HistoryScreen::detail_files).is_none();
+        more
+    };
+    // Each commit comes before the wait of the one before it would end, and before it is read.
+    for next in ["HEAD~1", "HEAD~2", "HEAD~3"] {
+        let next = oid(&app, next);
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(next, window, cx));
+        });
+        for _ in 0..3 {
+            step(cx);
+        }
+        clock.advance(lycoris_theme::motion::LOADING_DELAY * 2 / 3);
+    }
+    while step(cx) {}
+    assert!(gave_way, "two waits long, the first commit was still shown");
+}

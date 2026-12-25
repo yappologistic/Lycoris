@@ -516,18 +516,22 @@ impl DiffPane {
             self.pending_context.clear();
             self.pending_line = None;
             self.new_side_task = None;
-            self.outstayed_task = Some(cx.spawn(async move |pane, cx| {
-                cx.background_executor().timer(motion::LOADING_DELAY).await;
-                pane.update(cx, |pane, cx| {
-                    if pane.load == Load::Loading {
-                        pane.view.update(cx, |view, cx| {
-                            view.set_media(None, cx);
-                            view.clear(cx);
-                        });
-                    }
-                })
-                .ok();
-            }));
+            // One wait for all the files stepped through, however many there are.
+            if self.outstayed_task.is_none() {
+                self.outstayed_task = Some(cx.spawn(async move |pane, cx| {
+                    cx.background_executor().timer(motion::LOADING_DELAY).await;
+                    pane.update(cx, |pane, cx| {
+                        pane.outstayed_task = None;
+                        if pane.load == Load::Loading {
+                            pane.view.update(cx, |view, cx| {
+                                view.set_media(None, cx);
+                                view.clear(cx);
+                            });
+                        }
+                    })
+                    .ok();
+                }));
+            }
         }
         self.model = Some(model.downgrade());
         self.file = Some(file);

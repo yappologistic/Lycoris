@@ -289,8 +289,8 @@ struct Incoming {
     files: Part<CommitFiles>,
     detail_task: Option<Task<()>>,
     files_task: Option<Task<()>>,
-    /// Shows it as it is once the wait has been long enough to notice.
-    _patience: Task<()>,
+    /// Shows it as it is once the page before it has waited long enough to notice.
+    patience: Task<()>,
 }
 
 impl EventEmitter<DetailEvent> for DetailPane {}
@@ -475,22 +475,24 @@ impl DetailPane {
         oid: Oid,
         cx: &mut Context<'_, Self>,
     ) {
-        let patience = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(motion::LOADING_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.incoming.as_ref().is_some_and(|next| next.oid == oid) {
-                    this.show_incoming(cx);
-                }
-            });
-        });
-        // The previous one's reads stop with it.
+        // The wait goes on from the commit passed over, whose reads stop here: with an arrow
+        // key held down, the page shown would otherwise stay for as long as the key does.
+        let patience = self.incoming.take().map_or_else(
+            || {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(motion::LOADING_DELAY).await;
+                    let _ = this.update(cx, |this, cx| this.show_incoming(cx));
+                })
+            },
+            |passed| passed.patience,
+        );
         self.incoming = Some(Incoming {
             oid,
             detail: Part::Loading,
             files: Part::Loading,
             detail_task: None,
             files_task: None,
-            _patience: patience,
+            patience,
         });
         self.read(model, oid, cx);
     }
