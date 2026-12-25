@@ -117,19 +117,21 @@ pub(crate) fn create_branch(
     })
 }
 
-/// Creates the local branch `name` at `HEAD` and switches to it with the changes there are, as
-/// one job, so that nothing asked for meanwhile lands on the branch that is left. When git does
-/// not switch, the branch is not kept. Quiet, as [`create_branch`] is.
+/// Creates the local branch `name` at `start` (`HEAD` when `None`) and switches to it with the
+/// changes there are. This is one job, so that nothing asked for meanwhile lands on the branch
+/// that is left. When git does not switch, the branch is not kept. Quiet, as [`create_branch`]
+/// is.
 pub(crate) fn create_and_switch(
     model: &Entity<RepositoryModel>,
     name: String,
+    start: Option<Oid>,
     cx: &mut App,
 ) -> Task<Result<(), SharedString>> {
     let target = CheckoutTarget::Branch(name.as_str().into());
     let scope = CaptureScope::checkout(&target, CarryChanges::Carry).with_branch(name.as_str());
     let job = Job::local(format!("Creating branch {name}"), move |job| {
         let repository = job.repository();
-        repository.create_branch(&name, None)?;
+        repository.create_branch(&name, start)?;
         let switched = match repository.checkout(&target, CarryChanges::Carry) {
             Ok(CheckoutOutcome::Switched) => return Ok(()),
             Ok(CheckoutOutcome::WouldOverwrite { .. }) => GitError::Refused {

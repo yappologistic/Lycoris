@@ -574,7 +574,7 @@ impl SwitcherPopover {
         };
         // Closing the popover meanwhile still switches: the next commit is meant for the new
         // branch.
-        let task = ops::create_and_switch(&model, name.clone(), cx);
+        let task = ops::create_and_switch(&model, name.clone(), None, cx);
         let window_handle = window.window_handle();
         self.busy = true;
         cx.spawn(async move |this, cx| {

@@ -2,7 +2,9 @@
 //! and set the upstream.
 //!
 //! Each dialog runs its job quietly and shows a failure under its field, so a name that
-//! exists or is not valid can be fixed in place.
+//! exists or is not valid can be fixed in place. Closing a dialog does not take back
+//! what git was asked, and a notice then says how it ended; but the remote is asked last, and
+//! only while the dialog is open.
 
 use bstr::ByteSlice as _;
 use gpui::{
@@ -11,7 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use lycoris_git::{BranchKind, CheckoutTarget, DeleteOutcome, Oid, Unmerged, UpstreamState};
-use lycoris_state::{RepoSnapshot, RepositoryModel};
+use lycoris_state::{NewNotice, RepoSnapshot, RepositoryModel};
 use lycoris_theme::ActiveTheme as _;
 use lycoris_ui::{
     Button, CheckState, Checkbox, Dialog, Select, StyledExt as _, Surface, TextInput,
@@ -22,7 +24,8 @@ use super::delete_current::{self, SwitchFirst};
 use super::ops;
 use super::sections::sanitize_branch_name;
 use super::switch;
-use crate::shell::{close_dialog, close_if_shown, dialog_handler};
+use crate::notices;
+use crate::shell::{close_dialog, close_if_shown, dialog_handler, is_open};
 use crate::sync::verb::{current_branch, name_on_remote, remote_of};
 
 /// A checkbox handler that sets a `bool` field of the dialog `V`.
@@ -38,6 +41,17 @@ fn toggle<V: 'static>(
         })
         .ok();
     }
+}
+
+/// Says how the work of a dialog ended that was closed meanwhile.
+fn tell(
+    model: &Entity<RepositoryModel>,
+    title: String,
+    detail: impl Into<SharedString>,
+    cx: &mut gpui::App,
+) {
+    let notice = NewNotice::warning(title).detail(detail);
+    notices::post(notice.scope(model.read(cx).id), cx);
 }
 
 /// Clears the field's error as soon as the user edits it.
@@ -161,25 +175,35 @@ impl CreateBranchDialog {
                 .update(cx, |input, cx| input.set_error(Some(refusal), cx));
             return;
         }
-        let task = ops::create_branch(&self.model, name.clone(), self.start, cx);
+        // With nothing to ask about the changes, the switch is part of the job.
+        let at_once = self.switch && self.carry;
+        let task = if at_once {
+            ops::create_and_switch(&self.model, name.clone(), self.start, cx)
+        } else {
+            ops::create_branch(&self.model, name.clone(), self.start, cx)
+        };
         let model = self.model.clone();
-        let switch_after = self.switch;
-        let carry = self.carry;
+        let switch_after = self.switch && !at_once;
         let window_handle = window.window_handle();
-        self.task = Some(cx.spawn(async move |this, cx| {
+        // Held until git is done, so that closing the dialog meanwhile leaves nothing unsaid.
+        let dialog = cx.entity();
+        self.task = Some(cx.spawn(async move |_, cx| {
             let result = task.await;
             cx.update_window(window_handle, |_, window, cx| {
-                this.update(cx, |this, cx| {
+                dialog.update(cx, |this, cx| {
                     this.task = None;
+                    let open = is_open(cx.entity_id(), cx);
                     match result {
                         Ok(()) => {
                             close_if_shown(cx.entity_id(), window, cx);
-                            let target = CheckoutTarget::Branch(name.into());
-                            if switch_after && carry {
-                                switch::run(&model, target, lycoris_git::CarryChanges::Carry, cx);
-                            } else if switch_after {
+                            if switch_after {
+                                let target = CheckoutTarget::Branch(name.into());
                                 switch::switch(&model, target, cx);
                             }
+                        }
+                        Err(error) if !open => {
+                            let title = format!("Couldn't create the branch {name}");
+                            tell(&model, title, error, cx);
                         }
                         Err(error) => {
                             this.name
@@ -187,8 +211,7 @@ impl CreateBranchDialog {
                         }
                     }
                     cx.notify();
-                })
-                .ok();
+                });
             })
             .ok();
         }));
@@ -314,23 +337,38 @@ impl RenameBranchDialog {
         }
         let task = ops::rename_branch(&self.model, self.from.clone(), to.clone(), cx);
         let model = self.model.clone();
+        let renamed = self.from.clone();
         let remote = self
             .upstream
             .clone()
             .filter(|_| self.on_remote)
             .map(|(remote, there)| (remote, there, to));
         let window_handle = window.window_handle();
-        self.task = Some(cx.spawn(async move |this, cx| {
+        // Held until git is done, so that closing the dialog meanwhile leaves nothing unsaid.
+        let dialog = cx.entity();
+        self.task = Some(cx.spawn(async move |_, cx| {
             let result = task.await;
             cx.update_window(window_handle, |_, window, cx| {
-                this.update(cx, |this, cx| {
+                dialog.update(cx, |this, cx| {
                     this.task = None;
+                    let open = is_open(cx.entity_id(), cx);
                     match result {
                         Ok(()) => {
                             close_if_shown(cx.entity_id(), window, cx);
-                            if let Some((remote, old, new)) = remote {
-                                ops::rename_on_remote(&model, &remote, old, &new, cx).detach();
+                            match remote {
+                                Some((remote, old, new)) if open => {
+                                    ops::rename_on_remote(&model, &remote, old, &new, cx).detach();
+                                }
+                                // Cancelled before the remote was asked.
+                                Some((remote, old, new)) => {
+                                    let here = format!("Only the branch here is now {new}.");
+                                    tell(&model, format!("{old} is still on {remote}"), here, cx);
+                                }
+                                None => {}
                             }
+                        }
+                        Err(error) if !open => {
+                            tell(&model, format!("Couldn't rename {renamed}"), error, cx);
                         }
                         Err(error) => {
                             this.name
@@ -338,8 +376,7 @@ impl RenameBranchDialog {
                         }
                     }
                     cx.notify();
-                })
-                .ok();
+                });
             })
             .ok();
         }));
@@ -494,26 +531,44 @@ impl DeleteBranchDialog {
             None => ops::delete_branch(&self.model, name, self.unmerged, cx),
         };
         let model = self.model.clone();
+        let deleted = self.name.clone();
         let remote = self.upstream.clone().filter(|_| self.on_remote);
         let window_handle = window.window_handle();
-        self.task = Some(cx.spawn(async move |this, cx| {
+        // Held until git is done, so that closing the dialog meanwhile leaves nothing unsaid.
+        let dialog = cx.entity();
+        self.task = Some(cx.spawn(async move |_, cx| {
             let result = task.await;
             cx.update_window(window_handle, |_, window, cx| {
-                this.update(cx, |this, cx| {
+                dialog.update(cx, |this, cx| {
                     this.task = None;
+                    let open = is_open(cx.entity_id(), cx);
                     match result {
                         Ok(DeleteOutcome::Deleted { .. }) => {
                             close_if_shown(cx.entity_id(), window, cx);
-                            if let Some((remote, there)) = remote {
-                                ops::delete_on_remote(&model, remote, there, cx).detach();
+                            match remote {
+                                Some((remote, there)) if open => {
+                                    ops::delete_on_remote(&model, remote, there, cx).detach();
+                                }
+                                // Cancelled before the remote was asked.
+                                Some((remote, there)) => {
+                                    let here = format!("Only {deleted} here was deleted.");
+                                    tell(&model, format!("{there} is still on {remote}"), here, cx);
+                                }
+                                None => {}
                             }
+                        }
+                        Ok(DeleteOutcome::NotMerged) if !open => {
+                            let why = "It has commits that are not merged.";
+                            tell(&model, format!("{deleted} was not deleted"), why, cx);
+                        }
+                        Err(error) if !open => {
+                            tell(&model, format!("Couldn't delete {deleted}"), error, cx);
                         }
                         Ok(DeleteOutcome::NotMerged) => this.unmerged = Unmerged::Delete,
                         Err(error) => this.error = Some(error),
                     }
                     cx.notify();
-                })
-                .ok();
+                });
             })
             .ok();
         }));
@@ -569,6 +624,7 @@ impl Render for DeleteBranchDialog {
                     .when_some(self.upstream.clone(), |column, (remote, there)| {
                         column.child(
                             div()
+                                .debug_selector(|| "delete-on-remote".into())
                                 .flex()
                                 .flex_col()
                                 .gap_1()
