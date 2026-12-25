@@ -40,8 +40,8 @@ use lycoris_github::{
     RepoPermission, RepoRef, StateChange, SubIssueProgress, TimelineItem, WriteRequest,
 };
 use lycoris_state::{
-    IssueDetailScope, IssueDetailValue, NewNotice, NewWrite, ScopeEvent, ScopeProblem, ScopeSync,
-    TaskToggle, WriteError, toggle_issue_task,
+    IssueDetailScope, IssueDetailValue, IssueListScope, NewNotice, NewWrite, ScopeEvent,
+    ScopeProblem, ScopeSync, TaskToggle, WriteError, toggle_issue_task,
 };
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::github::StatePill;
@@ -52,7 +52,7 @@ use lycoris_ui::{
 
 use super::actions::{
     Back, Close, CloseNotPlanned, Comment as CommentAction, CopyLink, CreateBranch, EditTitle,
-    OpenIssue, OpenOnGitHub, Reopen,
+    OpenIssue, OpenOnGitHub, Pin, Reopen, Unpin,
 };
 use super::branch::{BranchTarget, LinkTarget};
 use super::row::item_state;
@@ -564,6 +564,8 @@ impl IssueDetailView {
             composer.set_locked(lock, window, cx);
             composer.set_participants(participants(detail), cx);
         });
+        let viewer = crate::screens::pull_requests::detail::viewer_account(&self.repo, cx);
+        let myself = viewer.map(|(_, viewer)| viewer);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_metadata(
                 Metadata {
@@ -571,7 +573,9 @@ impl IssueDetailView {
                     labels: detail.labels.clone(),
                     milestone: detail.milestone.clone(),
                     linked: detail.linked_pulls.clone(),
+                    subscription: detail.subscription,
                     can_edit: detail.viewer.can_label || detail.viewer.can_assign,
+                    self_assignable: myself.filter(|_| detail.viewer.can_assign),
                     author: detail
                         .summary
                         .author
@@ -600,6 +604,18 @@ impl IssueDetailView {
         edit: impl Fn(&mut IssueDetail) + 'static,
         cx: &mut Context<'_, Self>,
     ) -> Option<Task<Result<(), WriteError>>> {
+        self.send_refreshing(label, request, None, edit, cx)
+    }
+
+    /// [`Self::send`]; `also` is the sync key of another scope the write changes.
+    fn send_refreshing(
+        &mut self,
+        label: String,
+        request: WriteRequest,
+        also: Option<String>,
+        edit: impl Fn(&mut IssueDetail) + 'static,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Task<Result<(), WriteError>>> {
         let Some(account) = AppState::global(cx)
             .session
             .read(cx)
@@ -612,7 +628,10 @@ impl IssueDetailView {
             return None;
         };
         self.error = None;
-        let write = NewWrite::new(account, label, request);
+        let mut write = NewWrite::new(account, label, request);
+        if let Some(key) = also {
+            write = write.refreshes(key);
+        }
         let task = self.sync.update(cx, |sync, cx| {
             sync.write(
                 write,
@@ -1095,7 +1114,22 @@ impl IssueDetailView {
                 },
                 cx,
             ),
-            // The issue's sidebar has no subscription, reviewers or draft state.
+            MetaSidebarEvent::Subscribe(state) => {
+                let Some(id) = self.detail(cx).map(|detail| detail.id.clone()) else {
+                    return;
+                };
+                let label = match state {
+                    lycoris_github::Subscription::Subscribed => format!("Subscribe to #{number}"),
+                    _ => format!("Unsubscribe from #{number}"),
+                };
+                self.send(
+                    label,
+                    WriteRequest::set_subscription(&id, state),
+                    move |detail| detail.subscription = Some(state),
+                    cx,
+                )
+            }
+            // The issue's sidebar has no reviewers or draft state.
             _ => None,
         };
         if let Some(task) = task {
@@ -1114,6 +1148,9 @@ impl IssueDetailView {
                 .shown_summary(cx)
                 .is_some_and(|summary| summary.state.is_open()))
         .then(|| cx.entity().downgrade());
+        let pin = self
+            .can_pin(cx)
+            .map(|pinned| (pinned, cx.entity().downgrade()));
         // Lock and Unlock for write access; `Some(locked)` when offered.
         let lock = self
             .detail(cx)
@@ -1137,18 +1174,30 @@ impl IssueDetailView {
             } else {
                 menu
             };
+            let menu = if pin.is_some() || lock.is_some() {
+                menu.separator()
+            } else {
+                menu
+            };
+            let menu = match pin {
+                Some((pinned, view)) => {
+                    let label = if pinned { "Unpin issue" } else { "Pin issue" };
+                    menu.entry(MenuEntry::new(label, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.set_pinned(!pinned, cx));
+                    }))
+                }
+                None => menu,
+            };
             let menu = match lock {
                 Some((true, view)) => {
-                    menu.separator()
-                        .entry(MenuEntry::new(lock::UNLOCK_ENTRY, move |_, cx| {
-                            let _ = view.update(cx, |view, cx| view.set_locked(None, cx));
-                        }))
+                    menu.entry(MenuEntry::new(lock::UNLOCK_ENTRY, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.set_locked(None, cx));
+                    }))
                 }
                 Some((false, view)) => {
-                    menu.separator()
-                        .entry(MenuEntry::new(lock::LOCK_ENTRY, move |window, cx| {
-                            let _ = view.update(cx, |view, cx| view.open_lock_dialog(window, cx));
-                        }))
+                    menu.entry(MenuEntry::new(lock::LOCK_ENTRY, move |window, cx| {
+                        let _ = view.update(cx, |view, cx| view.open_lock_dialog(window, cx));
+                    }))
                 }
                 None => menu,
             };
@@ -1206,6 +1255,48 @@ impl IssueDetailView {
         // The outcome shows through the scope (`WriteFailed` rolls the edit back).
         if let Some(task) = self.send(label, request, move |detail| detail.locked = locked, cx) {
             task.detach();
+        }
+    }
+
+    /// Whether the issue is pinned, when the viewer may change that (write access, as GitHub
+    /// asks for); `None` also on a server that does not say.
+    fn can_pin(&self, cx: &App) -> Option<bool> {
+        self.detail(cx)
+            .filter(|detail| lock::can_lock(detail.viewer.permission))
+            .and_then(|detail| detail.pinned)
+    }
+
+    /// Pins the issue above the repository's issue list, or unpins it. A refusal (GitHub keeps
+    /// at most three pinned) shows under the title.
+    pub(crate) fn set_pinned(&mut self, pinned: bool, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.detail(cx).map(|detail| detail.id.clone()) else {
+            return;
+        };
+        let (label, request) = if pinned {
+            (
+                format!("Pin #{}", self.number),
+                WriteRequest::pin_issue(&id),
+            )
+        } else {
+            (
+                format!("Unpin #{}", self.number),
+                WriteRequest::unpin_issue(&id),
+            )
+        };
+        let edit = move |detail: &mut IssueDetail| detail.pinned = Some(pinned);
+        // The pinned issues are read with the open ones, whoever shows them by then.
+        let list = IssueListScope::open_issues_key(&self.repo.host, self.repo_ref());
+        if let Some(task) = self.send_refreshing(label, request, Some(list), edit, cx) {
+            cx.spawn(async move |this, cx| {
+                if task.await.is_err() {
+                    // No answer, or a refusal because it is so already: ask what it is now.
+                    this.update(cx, |this, cx| {
+                        this.sync.update(cx, ScopeSync::refresh_after_write);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
     }
 
@@ -1500,6 +1591,7 @@ impl Render for IssueDetailView {
         // Close and reopen are handled only while the viewer may make that change, so the
         // palette offers exactly what the composer's buttons offer.
         let can = |change: StateChange| self.composer_changes.contains(&change);
+        let pin = self.can_pin(cx);
         let (close, close_not_planned, reopen) = (
             can(StateChange::CloseCompleted),
             can(StateChange::CloseNotPlanned),
@@ -1523,6 +1615,12 @@ impl Render for IssueDetailView {
             .on_action(cx.listener(|this, _: &EditTitle, window, cx| {
                 this.edit_title(window, cx);
             }))
+            .when(pin == Some(false), |detail| {
+                detail.on_action(cx.listener(|this, _: &Pin, _, cx| this.set_pinned(true, cx)))
+            })
+            .when(pin == Some(true), |detail| {
+                detail.on_action(cx.listener(|this, _: &Unpin, _, cx| this.set_pinned(false, cx)))
+            })
             .when(close, |detail| {
                 detail.on_action(cx.listener(|this, _: &Close, _, cx| {
                     this.change_state(StateChange::CloseCompleted, cx);

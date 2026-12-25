@@ -6,7 +6,8 @@
 //! write by what a second copy would do:
 //!
 //! - [`Resend::Safe`]: the write sets a state (`PUT`, `PATCH`, `DELETE`, adding labels or
-//!   reviewers, reactions, draft or ready). Making it twice is the same as once.
+//!   reviewers, reactions, draft or ready, pinning an issue). A second copy changes nothing
+//!   more; GitHub may refuse it.
 //! - [`Resend::Check`]: a new comment. [`Client::find_delivered`] looks for an identical
 //!   comment by the viewer made since the write was recorded; when there are too many
 //!   comments to read them all and none read matches, it cannot tell ([`Delivery::Unknown`]),
@@ -35,13 +36,15 @@ const MAX_COMMENT_PAGES: usize = 3;
 const COMMENTS_ROUTE: &str = "GET /repos/{owner}/{repo}/issues/{number}/comments";
 
 /// The GraphQL mutations whose second copy changes nothing more than the first: reactions
-/// (adding one the viewer has or removing one it lacks is a no-op), draft and ready, and the
-/// subscription state.
-const IDEMPOTENT_MUTATIONS: [&str; 5] = [
+/// (adding one the viewer has or removing one it lacks is a no-op), draft and ready, pinning and
+/// unpinning an issue, and the subscription state.
+const IDEMPOTENT_MUTATIONS: [&str; 7] = [
     "AddReaction",
     "RemoveReaction",
     "ConvertPullToDraft",
     "MarkPullReady",
+    "PinIssue",
+    "UnpinIssue",
     "UpdateSubscription",
 ];
 

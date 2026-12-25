@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use gpui::{AppContext as _, TestAppContext};
-use lycoris_github::{Host, ReplayTransport, RepoRef, Secret};
+use lycoris_github::{Host, ReplayTransport, RepoRef, Secret, Subscription};
 use lycoris_state::{
     Capabilities, GitHubContext, GitHubWrites, IssueDetailScope, IssueListScope, IssueTab,
     ScopeSync, WindowActivity,
@@ -121,6 +121,68 @@ fn an_unchanged_issue_is_probed_not_read_again(cx: &mut TestAppContext) {
     );
     assert_eq!(transport.unused(), Vec::<String>::new());
     assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// An issue kept by a version that did not ask whether the viewer follows it is read again
+/// although GitHub would answer "unchanged", and only once.
+#[gpui::test]
+fn an_issue_kept_without_the_newer_fields_is_read_again_once(cx: &mut TestAppContext) {
+    // The fixture was recorded without them: what an older version kept.
+    let mut with_fields = detail_exchanges();
+    for exchange in &mut with_fields {
+        let issue = &mut exchange["response"]["body"]["data"]["repository"]["issue"];
+        issue["viewerCanSubscribe"] = json!(true);
+        issue["viewerSubscription"] = json!("SUBSCRIBED");
+    }
+    let mut exchanges = vec![viewer_exchange(TOKEN, "octocat"), probe(None, "W/\"i1\"")];
+    exchanges.extend(detail_exchanges());
+    exchanges.push(probe(None, "W/\"i1\""));
+    exchanges.extend(with_fields);
+    exchanges.push(probe(Some("W/\"i1\""), "W/\"i1\""));
+    let transport = replay(Value::Array(exchanges));
+    let (_, session) = session(
+        cx,
+        Arc::new(MemoryStore::new()),
+        transport.clone(),
+        Arc::new(FakeGh::default()),
+    );
+    let task = session.update(cx, |session, cx| {
+        session.sign_in_with_token(
+            Host::new("github.com").unwrap(),
+            Secret::new(TOKEN.to_owned()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(task).unwrap();
+    let (_root, paths) = temp_paths();
+    let data = Arc::new(DataDb::open(&paths).unwrap());
+    let context = GitHubContext {
+        session: session.clone(),
+        cache: Arc::new(CacheDb::open(&paths).unwrap()),
+        writes: cx.new(|_| GitHubWrites::new(session.clone(), data)),
+        activity: cx.new(|_| WindowActivity::new()),
+        capabilities: cx.new(|_| Capabilities::new()),
+    };
+    // Each start of the app opens the issue from what the last one kept.
+    let mut open = || {
+        let scope = IssueDetailScope {
+            host: "github.com".to_owned(),
+            repo: RepoRef::new("octo-org", "hello-world"),
+            number: 231,
+        };
+        let detail = cx.new(|cx| ScopeSync::new(scope, context.clone(), cx));
+        detail.update(cx, |detail, cx| detail.set_shown(true, cx));
+        cx.run_until_parked();
+        detail.read_with(cx, |detail, _| {
+            detail.value().and_then(|value| value.detail.subscription)
+        })
+    };
+    assert_eq!(open(), None);
+    assert_eq!(open(), Some(Subscription::Subscribed));
+    assert_eq!(open(), Some(Subscription::Subscribed));
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    assert_eq!(transport.unused(), Vec::<String>::new());
 }
 
 /// A detail hidden and shown again within the minute its answer stays good asks nothing on
