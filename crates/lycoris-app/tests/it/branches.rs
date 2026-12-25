@@ -600,6 +600,26 @@ fn the_switcher_asks_in_place_and_enter_brings_the_changes(cx: &mut TestAppConte
     );
 }
 
+/// What is asked for right after a new branch lands on it, not on the one that is left.
+#[gpui::test]
+fn work_asked_for_behind_a_new_branch_lands_on_that_branch(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    cx.simulate_input("topic");
+    cx.run_until_parked();
+    let model = active_model(cx).unwrap();
+    let on = cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        let next = lycoris_state::Job::local("Asking where it runs", |job| job.repository().head());
+        model.update(cx, |model, cx| model.enqueue(next, cx))
+    });
+    cx.run_until_parked();
+    let head = cx.foreground_executor().block_test(on).unwrap().value;
+    let name = head.branch_name().map(ToString::to_string);
+    assert_eq!(name.as_deref(), Some("topic"));
+}
+
 /// Closing the switcher while git still makes the branch (it waits for a fetch, say) left the
 /// new branch unused: the next commit landed on the old one.
 #[gpui::test]

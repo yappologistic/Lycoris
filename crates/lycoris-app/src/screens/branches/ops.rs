@@ -117,6 +117,40 @@ pub(crate) fn create_branch(
     })
 }
 
+/// Creates the local branch `name` at `HEAD` and switches to it with the changes there are, as
+/// one job, so that nothing asked for meanwhile lands on the branch that is left. When git does
+/// not switch, the branch is not kept. Quiet, as [`create_branch`] is.
+pub(crate) fn create_and_switch(
+    model: &Entity<RepositoryModel>,
+    name: String,
+    cx: &mut App,
+) -> Task<Result<(), SharedString>> {
+    let target = CheckoutTarget::Branch(name.as_str().into());
+    let scope = CaptureScope::checkout(&target, CarryChanges::Carry).with_branch(name.as_str());
+    let job = Job::local(format!("Creating branch {name}"), move |job| {
+        let repository = job.repository();
+        repository.create_branch(&name, None)?;
+        let switched = match repository.checkout(&target, CarryChanges::Carry) {
+            Ok(CheckoutOutcome::Switched) => return Ok(()),
+            Ok(CheckoutOutcome::WouldOverwrite { .. }) => GitError::Refused {
+                reason: "Your changes are in the way of the new branch.".to_owned(),
+            },
+            Err(error) => error,
+        };
+        // Refused, as during a merge: without the branch, asking again later works.
+        repository.delete_branch(&name, Unmerged::Refuse)?;
+        Err(RefError::Git(switched))
+    })
+    .destructive(OpKind::Checkout, scope)
+    .quiet();
+    let task = model.update(cx, |model, cx| model.enqueue(job, cx));
+    cx.background_spawn(async move {
+        task.await
+            .map(|_| ())
+            .map_err(|error| ref_error_text(&error, "branch"))
+    })
+}
+
 /// Switches to `target`, doing `carry` with the changes. `None` when the job failed (the write
 /// queue has said why); a `WouldOverwrite` value lists the files in the way.
 ///
