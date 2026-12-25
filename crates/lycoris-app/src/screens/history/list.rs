@@ -113,6 +113,16 @@ const PREFETCH: usize = 200;
 /// never reads a whole long history looking for it.
 const RESTORE_SEARCH_ROWS: usize = 2 * PAGE;
 
+/// What a reload keeps in place on the screen.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    /// The commit whose row was at the top, its row, and how far the list was scrolled;
+    /// `None` when the list was at its top.
+    top: Option<(Oid, usize, Pixels)>,
+    /// Whether the cursor's row was on the screen. One the user scrolled away from stays away.
+    cursor_shown: bool,
+}
+
 /// What changed in the list, for the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CommitListEvent {
@@ -346,6 +356,8 @@ pub(crate) struct CommitList {
     /// ([`RESTORE_SEARCH_ROWS`]); those rows are then selected again. `None` for any other
     /// reveal, which reads to the end of the history.
     restoring: Option<(Selection, usize)>,
+    /// What a reload keeps in place on the screen, until its rows are read again.
+    place: Option<Place>,
     /// Where to open the context menu once the list has rows and the reveal is done.
     pending_menu: Option<Point<Pixels>>,
     /// ↑/↓ pressed while the rows they would reach were still loading (down positive),
@@ -469,6 +481,7 @@ impl CommitList {
             pending: None,
             reveal: None,
             restoring: None,
+            place: None,
             pending_menu: None,
             pending_steps: 0,
             show_task: None,
@@ -985,6 +998,7 @@ impl CommitList {
 
     /// Reads the history again from the first page; what is shown stays until it arrives.
     fn reload(&mut self, snapshot: &RepoSnapshot, cx: &mut Context<'_, Self>) {
+        self.place = self.place(cx).or(self.place.take());
         self.restore = self.selection.and_then(|selection| {
             let (top, bottom) = (*selection.rows().start(), *selection.rows().end());
             let anchor = if selection.cursor() == top {
@@ -1080,6 +1094,7 @@ impl CommitList {
         if first {
             self.restore_selection(cx);
         }
+        self.keep_place(cx);
         self.apply_pending_steps(cx);
         self.try_reveal(cx);
         self.remember_loaded(cx);
@@ -1139,15 +1154,73 @@ impl CommitList {
         self.restore = None;
         self.selection = selection;
         if let Some(selection) = selection {
-            self.scroll
-                .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
-            // A refresh that keeps the same commit selected keeps the gutter's sideways
-            // scroll too; another commit brings its lane into view.
-            if self.cursor_row().map(|row| row.commit.oid) != selected_before {
+            // A refresh that keeps the same commit selected keeps what is on the screen, and
+            // the gutter's sideways scroll; another commit comes into view with its lane.
+            let same = self.cursor_row().map(|row| row.commit.oid) == selected_before;
+            if !same {
+                self.place = None;
                 self.reveal_cursor_lane();
+            }
+            if self.place.as_ref().is_none_or(|place| place.cursor_shown) {
+                self.scroll
+                    .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
             }
         }
         cx.emit(CommitListEvent::SelectionChanged);
+    }
+
+    /// What is on the screen now; `None` while no rows are.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "a row index, never negative and far below f32's exact integer range"
+    )]
+    fn place(&self, cx: &App) -> Option<Place> {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (scrolled, height) = (-handle.offset().y, handle.bounds().size.height);
+        if self.load != Load::Ready || self.shown_len() == 0 || height <= Pixels::ZERO {
+            return None;
+        }
+        let row_height = cx.theme().commit_row_height();
+        let row = (scrolled / row_height).floor().max(0.0) as usize;
+        let cursor_shown = self.selection.is_some_and(|selection| {
+            let top = row_height * selection.cursor() as f32;
+            top + row_height > scrolled && top < scrolled + height
+        });
+        Some(Place {
+            // At its top the list stays there, and shows what was added above.
+            top: (row > 0)
+                .then(|| self.shown_row(row).map(|shown| shown.commit.oid))
+                .flatten()
+                .map(|oid| (oid, row, scrolled)),
+            cursor_shown,
+        })
+    }
+
+    /// Scrolls so that the commit that was at the top of the screen before a reload is there
+    /// again, whatever was added above it. A commit further down than what is read is waited
+    /// for as far as a selection is ([`RESTORE_SEARCH_ROWS`]).
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "row indices stay far below f32's exact integer range in practice"
+    )]
+    fn keep_place(&mut self, cx: &App) {
+        let Some((oid, row, scrolled)) = self.place.as_ref().and_then(|place| place.top) else {
+            self.place = None;
+            return;
+        };
+        if let Some(now) = self.shown_position(oid) {
+            let moved = cx.theme().commit_row_height() * (now as f32 - row as f32);
+            let handle = self.scroll.0.borrow().base_handle.clone();
+            handle.set_offset(gpui::point(handle.offset().x, -(scrolled + moved)));
+            self.place = None;
+        } else if self.search.active()
+            || !self.log.has_more()
+            || self.log.len() >= row.saturating_add(RESTORE_SEARCH_ROWS)
+        {
+            self.place = None;
+        }
     }
 
     /// Reads the next page when the shown rows near the end of what is loaded, or always
@@ -1158,7 +1231,7 @@ impl CommitList {
             return;
         }
         let near_end = self.wanted + PREFETCH >= self.shown_len();
-        if near_end || self.reveal.is_some() {
+        if near_end || self.reveal.is_some() || self.place.is_some() {
             self.load_more(cx);
         }
     }

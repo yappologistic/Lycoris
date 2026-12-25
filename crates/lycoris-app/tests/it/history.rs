@@ -1909,3 +1909,57 @@ fn a_tagged_commits_menu_copies_and_deletes_its_tag(cx: &mut TestAppContext) {
         "{labels:?}"
     );
 }
+
+/// A refresh that finds new commits leaves the rows on the screen where they are: a list
+/// scrolled away from its selection does not go back to it, and the commits added above do not
+/// push down what is being read. At its top the list stays at its top and shows them.
+#[gpui::test]
+fn a_refresh_with_new_commits_keeps_the_rows_on_the_screen(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(900), cx);
+    let history = open(&app, cx);
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    let selected = history.read_with(cx, HistoryScreen::selected_commits);
+    let top = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        history.read_with(cx, HistoryScreen::list_scroll_top)
+    };
+    let commit = |cx: &mut VisualTestContext| {
+        app.repo()
+            .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+        cx.dispatch_action(lycoris_app::Refresh);
+        cx.run_until_parked();
+        assert_eq!(
+            history.read_with(cx, HistoryScreen::selected_commits),
+            selected,
+            "the same commit stays selected"
+        );
+    };
+    commit(cx);
+    assert_eq!(top(cx), gpui::px(0.), "at the top the new commit shows");
+
+    let list = drawn(cx, "history-rows-area").center();
+    let wheel = |by: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    wheel(-3_010., cx);
+    let read = top(cx);
+    assert_eq!(read, gpui::px(3_010.));
+    commit(cx);
+    assert_eq!(top(cx), read + row_height, "one commit was added above");
+
+    // Past the first page: the rows are read again as far as that.
+    wheel(-100_000., cx);
+    wheel(-100_000., cx);
+    let read = top(cx);
+    assert!(read > row_height * 510., "on the second page: {read:?}");
+    commit(cx);
+    assert_eq!(top(cx), read + row_height);
+}
