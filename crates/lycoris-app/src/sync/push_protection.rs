@@ -404,7 +404,9 @@ impl BypassDialog {
             .collect();
         let repo = self.repo;
         let window_handle = window.window_handle();
-        self.task = Some(cx.spawn(async move |this, cx| {
+        // What was sent holds even when the dialog closes, and how it ended is still said.
+        let this = cx.entity();
+        self.task = Some(cx.spawn(async move |_, cx| {
             let mut failure = None;
             for write in sent {
                 if let Err(error) = write.result.await {
@@ -415,6 +417,14 @@ impl BypassDialog {
                 this.update(cx, |this, cx| {
                     this.task = None;
                     if let Some(error) = failure {
+                        if !crate::repositories::is_showing(cx.entity_id(), cx) {
+                            notices::post(
+                                NewNotice::error("GitHub didn't let the secret through")
+                                    .caused_by(&error)
+                                    .scope(repo),
+                                cx,
+                            );
+                        }
                         this.error = Some(error.to_string().into());
                     } else {
                         // Only this dialog: a prompt sheet covering it stays.
@@ -429,8 +439,7 @@ impl BypassDialog {
                         );
                     }
                     cx.notify();
-                })
-                .ok();
+                });
             })
             .ok();
         }));
