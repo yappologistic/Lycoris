@@ -17,9 +17,9 @@ use lycoris_github::{
     TransportError,
 };
 use lycoris_state::{
-    BranchRulesCache, BranchTarget, Capabilities, Collaborators, FetchContext, GitHubContext,
-    GitHubScope, GitHubWrites, OpenPullsState, RepoList, RepositoryBinding, ScopeAnswer,
-    ScopeProblem, ScopeSync, Session, SyncService, WindowActivity,
+    AccountStatus, BranchRulesCache, BranchTarget, Capabilities, Collaborators, FetchContext,
+    GitHubContext, GitHubScope, GitHubWrites, OpenPullsState, RepoList, RepoListState,
+    RepositoryBinding, ScopeAnswer, ScopeProblem, ScopeSync, Session, SyncService, WindowActivity,
 };
 use lycoris_store::{AccountKey, CacheDb, CachedDetail, DataDb, MemoryStore, StoreError};
 use parking_lot::Mutex;
@@ -476,7 +476,8 @@ fn lists_read_across_a_sign_out_are_not_cached(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     fixture.sign_out("octocat", cx);
-    assert_eq!(fixture.gate.release(), 2, "both were still out");
+    // The list gave its request up with its account.
+    assert_eq!(fixture.gate.release(), 1, "the people's was still out");
     cx.run_until_parked();
     cx.foreground_executor().block_test(asked);
 
@@ -539,4 +540,114 @@ fn branch_rules_read_across_a_sign_out_are_not_cached(cx: &mut TestAppContext) {
         assert_eq!(shown, None, "{branch}");
     }
     fixture.assert_finished();
+}
+
+/// The repositories `token`'s account can see: only `login/name`, a private one.
+fn repositories(token: &str, login: &str, name: &str) -> Value {
+    json!({
+        "request": {
+            "method": "GET",
+            "url": "https://api.github.com/user/repos?per_page=100&sort=pushed",
+            "headers": { "authorization": format!("Bearer {token}") }
+        },
+        "response": { "status": 200, "body": [{
+            "name": name, "owner": { "login": login }, "description": null, "private": true,
+            "fork": false, "archived": false, "pushed_at": "2026-12-01T09:00:00Z",
+            "clone_url": format!("https://github.com/{login}/{name}.git"),
+            "ssh_url": format!("git@github.com:{login}/{name}.git")
+        }] }
+    })
+}
+
+/// github.com's repository list, as the clone dialog keeps it for the whole run.
+fn repository_list(fixture: &Fixture, cx: &mut TestAppContext) -> Entity<RepoList> {
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let list = cx.new(|cx| RepoList::new("github.com".to_owned(), session, cache, cx));
+    cx.run_until_parked();
+    list
+}
+
+fn names(list: &Entity<RepoList>, cx: &mut TestAppContext) -> Vec<String> {
+    list.read_with(cx, |list, _| {
+        let names = list.repos().iter().map(|repo| repo.full_name.to_string());
+        names.collect()
+    })
+}
+
+#[gpui::test]
+fn repositories_that_arrive_after_signing_out_are_not_listed(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat")],
+        [repositories(FIRST, "octocat", "plans")],
+    );
+    let list = repository_list(&fixture, cx);
+    fixture.gate.hold();
+    list.update(cx, RepoList::refresh);
+    cx.run_until_parked();
+
+    fixture.sign_out("octocat", cx);
+    fixture.gate.release();
+    cx.run_until_parked();
+
+    assert_eq!(names(&list, cx), Vec::<String>::new());
+    list.read_with(cx, |list, _| {
+        assert_eq!(list.state(), &RepoListState::Cached);
+    });
+}
+
+/// The list is kept for the whole run and read once: signing out empties it, and whoever
+/// speaks for the host next gets their own.
+#[gpui::test]
+fn a_listed_repository_does_not_outlive_its_account(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [
+            repositories(FIRST, "octocat", "plans"),
+            repositories(SECOND, "hubot", "robots"),
+        ],
+    );
+    let list = repository_list(&fixture, cx);
+    list.update(cx, RepoList::refresh);
+    cx.run_until_parked();
+    assert_eq!(names(&list, cx), ["octocat/plans"]);
+
+    fixture.sign_out("octocat", cx);
+    assert_eq!(names(&list, cx), ["hubot/robots"]);
+
+    fixture.sign_out("hubot", cx);
+    assert_eq!(names(&list, cx), Vec::<String>::new());
+    fixture.assert_finished();
+}
+
+/// A 401 for the account that just signed out says nothing about the next one.
+#[gpui::test]
+fn a_late_refusal_of_a_signed_out_account_leaves_the_next_one_signed_in(cx: &mut TestAppContext) {
+    let refused = json!({
+        "request": {
+            "method": "GET",
+            "url": "https://api.github.com/user/repos?per_page=100&sort=pushed",
+            "headers": { "authorization": format!("Bearer {FIRST}") }
+        },
+        "response": { "status": 401, "body": { "message": "Bad credentials" } }
+    });
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [refused, repositories(SECOND, "hubot", "robots")],
+    );
+    let list = repository_list(&fixture, cx);
+    fixture.gate.hold();
+    list.update(cx, RepoList::refresh);
+    cx.run_until_parked();
+
+    fixture.sign_out("octocat", cx);
+    fixture.gate.release();
+    cx.run_until_parked();
+
+    fixture.session.read_with(cx, |session, _| {
+        let hubot = session.account(&AccountKey::new("github.com", "hubot"));
+        assert_eq!(hubot.unwrap().status, AccountStatus::Active);
+    });
 }

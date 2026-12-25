@@ -35,10 +35,10 @@ mod writes;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use gpui::{AppContext as _, Context, Entity, EventEmitter, Task};
+use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use lycoris_git::{Remote, RemoteRepo, parse_remote_url};
 use lycoris_github::{ApiError, PageCursor, RepoRef, RepoSummary};
-use lycoris_store::{CacheDb, CachedRepo, CachedRepoId, CachedResponse, StoreError};
+use lycoris_store::{AccountKey, CacheDb, CachedRepo, CachedRepoId, CachedResponse, StoreError};
 use serde::{Deserialize, Serialize};
 
 pub use collaborators::Collaborators;
@@ -122,7 +122,7 @@ pub use search::{
     SearchResults,
 };
 
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use crate::sync::api_root;
 
 /// The GitHub repository a local repository belongs to, read from its remotes: `origin`
@@ -163,6 +163,9 @@ pub enum RepoListState {
 
 /// The user's repositories on one host: cached, refreshed page by page, and
 /// filtered by name as they stream in.
+///
+/// The list belongs to one account. When that account signs out, the list is emptied, private
+/// repositories and all, and the host's next account gets its own.
 pub struct RepoList {
     host: String,
     session: Entity<Session>,
@@ -170,6 +173,11 @@ pub struct RepoList {
     repos: Vec<RepoSummary>,
     state: RepoListState,
     task: Option<Task<()>>,
+    /// The account the list belongs to.
+    account: Option<AccountKey>,
+    /// Whether anyone asked for a refresh yet: then another account's list is read at once.
+    wanted: bool,
+    _session_events: Subscription,
 }
 
 impl EventEmitter<RepoListState> for RepoList {}
@@ -206,13 +214,47 @@ impl RepoList {
                 list.task = None;
             });
         });
-        RepoList {
+        let subscription = cx.subscribe(&session, |list, _, event, cx| {
+            if matches!(event, SessionEvent::AccountsChanged) {
+                list.follow_account(cx);
+            }
+        });
+        let mut list = RepoList {
             host,
             session,
             cache,
             repos: Vec::new(),
             state: RepoListState::Cached,
             task: Some(task),
+            account: None,
+            wanted: false,
+            _session_events: subscription,
+        };
+        list.account = list.host_account(cx);
+        list
+    }
+
+    /// The account the host's requests use.
+    fn host_account(&self, cx: &Context<'_, Self>) -> Option<AccountKey> {
+        let account = self.session.read(cx).account_for_host(&self.host)?;
+        Some(account.key.clone())
+    }
+
+    /// Drops the list, and a read of it that is still out, once its account no longer speaks
+    /// for the host; the next account's is read when anyone asked for the list before.
+    fn follow_account(&mut self, cx: &mut Context<'_, Self>) {
+        let account = self.host_account(cx);
+        if account == self.account {
+            return;
+        }
+        if self.account.is_some() {
+            self.task = None;
+            self.repos = Vec::new();
+            self.set_state(RepoListState::Cached, cx);
+        }
+        self.account = account;
+        if self.account.is_some() && self.wanted {
+            self.refresh(cx);
         }
     }
 
@@ -261,6 +303,7 @@ impl RepoList {
     /// seen yet stay listed from before; when the last page arrives the list is exactly what
     /// GitHub returned, and it is cached.
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        self.wanted = true;
         let Some(client) = self.session.read(cx).client_for(&self.host) else {
             self.set_state(
                 RepoListState::Failed(format!(
@@ -326,12 +369,8 @@ impl RepoList {
 
     fn failed(&mut self, error: &ApiError, cx: &mut Context<'_, Self>) {
         self.task = None;
-        if let Some(key) = self
-            .session
-            .read(cx)
-            .account_for_host(&self.host)
-            .map(|account| account.key.clone())
-        {
+        // The account that asked, which another one may have replaced since.
+        if let Some(key) = self.account.clone() {
             self.session
                 .update(cx, |session, cx| session.report_error(&key, error, cx));
         }
