@@ -101,15 +101,7 @@ fn fixture(
         Arc::new(FakeGh::default()),
     );
     for (token, _) in accounts {
-        let task = session.update(cx, |session, cx| {
-            session.sign_in_with_token(
-                Host::new("github.com").unwrap(),
-                Secret::new((*token).to_owned()),
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        cx.foreground_executor().block_test(task).unwrap();
+        sign_in(&session, token, cx);
     }
     let (root, paths) = temp_paths();
     Fixture {
@@ -119,6 +111,18 @@ fn fixture(
         data: Arc::new(DataDb::open(&paths).unwrap()),
         root,
     }
+}
+
+fn sign_in(session: &Entity<Session>, token: &str, cx: &mut TestAppContext) {
+    let task = session.update(cx, |session, cx| {
+        session.sign_in_with_token(
+            Host::new("github.com").unwrap(),
+            Secret::new(token.to_owned()),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(task).unwrap();
 }
 
 impl Fixture {
@@ -402,6 +406,68 @@ fn signing_out_the_default_account_rereads_the_pull_requests_with_the_other_one(
     fixture.sign_out("octocat", cx);
 
     assert_eq!(numbers(&sync, cx), (Some(2), vec![2]));
+    fixture.assert_finished();
+}
+
+/// The list a repository opens with comes from the cache. `#` completion and the palette read
+/// it without asking, so another account's list is read at once, and only then.
+#[gpui::test]
+fn a_cached_list_is_read_again_as_the_new_account(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [open_pulls(FIRST, 1), open_pulls(SECOND, 2)],
+    );
+    let earlier = sync_service(&fixture, cx);
+    earlier.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    drop(earlier);
+    let sync = sync_service(&fixture, cx);
+    assert_eq!(numbers(&sync, cx).1, [1], "shown from the cache");
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(numbers(&sync, cx).1, [2]);
+    fixture.assert_finished();
+}
+
+/// The same when the repository was opened before the accounts were known, as at the start.
+#[gpui::test]
+fn a_list_cached_before_the_accounts_were_known_is_read_again(cx: &mut TestAppContext) {
+    let before = fixture(cx, &[(FIRST, "octocat")], [open_pulls(FIRST, 1)]);
+    let earlier = sync_service(&before, cx);
+    earlier.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    let mut fixture = fixture(
+        cx,
+        &[],
+        [
+            viewer_exchange(FIRST, "octocat"),
+            viewer_exchange(SECOND, "hubot"),
+            open_pulls(SECOND, 2),
+        ],
+    );
+    fixture.cache = before.cache.clone();
+    let sync = sync_service(&fixture, cx);
+    sign_in(&fixture.session, FIRST, cx);
+    sign_in(&fixture.session, SECOND, cx);
+    assert_eq!(numbers(&sync, cx).1, [1], "shown from the cache");
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(numbers(&sync, cx).1, [2]);
+    fixture.assert_finished();
+}
+
+/// Without a cached list there is nothing of the old account to replace: nothing is asked.
+#[gpui::test]
+fn an_empty_cached_list_asks_nothing_when_the_account_changes(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, &[(FIRST, "octocat"), (SECOND, "hubot")], []);
+    let sync = sync_service(&fixture, cx);
+
+    fixture.bind("hubot", cx);
+
+    assert!(numbers(&sync, cx).1.is_empty());
     fixture.assert_finished();
 }
 

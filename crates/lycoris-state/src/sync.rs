@@ -1014,6 +1014,9 @@ impl SyncService {
     /// Another account in its place asks for everything again, finished checks included. What
     /// is shown stays until that answers when the old account is still signed in, and goes at
     /// once when it is not.
+    ///
+    /// A list of open pull requests that only came from the cache is asked for again as well
+    /// when it holds any: `#` completion and the command palette read it and never ask.
     fn follow_accounts(&mut self, cx: &mut Context<'_, Self>) {
         let mut recent = std::mem::take(&mut self.recent);
         recent.retain(|target, (read_as, _)| self.account_for(&target.remote(), cx) == *read_as);
@@ -1051,8 +1054,13 @@ impl SyncService {
             && account.as_ref() != Some(before)
         {
             let gone = self.session.read(cx).account(before).is_none();
-            let asked = self.open_pulls.state != OpenPullsState::Cached;
+            let cached = self.open_pulls.state == OpenPullsState::Cached;
+            let asked = !cached || !self.open_pulls.pulls.is_empty();
             self.open_pulls_as = account;
+            if cached {
+                // The old account's list may still be on its way from the cache.
+                self.open_pulls_task = None;
+            }
             if self.open_pulls.state == OpenPullsState::Retrying {
                 // Nothing retries that request any more.
                 self.session.update(cx, Session::report_gave_up);
@@ -1060,7 +1068,7 @@ impl SyncService {
             if gone {
                 self.open_pulls = OpenPullList::default();
             }
-            if gone || asked {
+            if asked {
                 self.open_pulls_task = None;
                 self.set_open_pulls_state(OpenPullsState::Cached, cx);
                 self.refresh_open_pulls(cx);
@@ -1074,6 +1082,13 @@ impl SyncService {
             SessionEvent::AccountsChanged | SessionEvent::BindingsChanged(_)
         ) {
             self.follow_accounts(cx);
+        }
+        if matches!(event, SessionEvent::AccountsChanged)
+            && self.open_pulls_as.is_none()
+            && let Some((host, repo)) = &self.open_pulls_for
+        {
+            // The repository was opened before its account was known.
+            self.open_pulls_as = self.account_for(&remote(host, repo), cx);
         }
         let Some(target) = &self.target else {
             return;
