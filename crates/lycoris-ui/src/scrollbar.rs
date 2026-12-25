@@ -1,7 +1,7 @@
 //! Overlay scrollbars.
 
 use gpui::{
-    Animation, AnimationExt as _, App, DispatchPhase, ElementId, InteractiveElement as _,
+    Animation, AnimationExt as _, App, Context, DispatchPhase, ElementId, InteractiveElement as _,
     IntoElement, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement as _, Pixels, RenderOnce, ScrollHandle, Styled as _, Task, Window, canvas, div,
     point, prelude::FluentBuilder as _,
@@ -19,11 +19,30 @@ struct ScrollbarState {
     scrolls: usize,
     /// Whether the last scroll was long enough ago for the bar to fade out.
     fading: bool,
-    /// Starts the fade, and with it the next frame; replaced by the next scroll.
+    /// Starts the fade, and with it the next frame; replaced by the next scroll or the end of
+    /// a drag.
     hold: Option<Task<()>>,
     /// A thumb drag in progress: the pointer's y and the thumb's top in the track when it
     /// started.
     drag: Option<(Pixels, Pixels)>,
+}
+
+impl ScrollbarState {
+    /// Keeps the bar as it is for [`motion::SCROLLBAR_FADE`] from now, then lets it fade.
+    /// Nothing moves until the fade starts, so nothing needs a frame.
+    fn wait_to_fade(&mut self, cx: &mut Context<'_, Self>) {
+        self.fading = false;
+        self.hold = Some(cx.spawn(async move |state, cx| {
+            let hold = cx.background_executor().timer(motion::SCROLLBAR_FADE);
+            hold.await;
+            state
+                .update(cx, |state, cx| {
+                    state.fading = true;
+                    cx.notify();
+                })
+                .ok();
+        }));
+    }
 }
 
 /// The geometry of the thumb inside the track, all relative to the track's top.
@@ -211,18 +230,7 @@ impl RenderOnce for ScrollbarOverlay {
         let (scrolls, fading, drag) = state.update(cx, |state, cx| {
             if state.last_offset.is_some_and(|last| last != scrolled) {
                 state.scrolls += 1;
-                state.fading = false;
-                // Nothing moves until the fade starts, so nothing needs a frame.
-                state.hold = Some(cx.spawn(async move |state, cx| {
-                    let hold = cx.background_executor().timer(motion::SCROLLBAR_FADE);
-                    hold.await;
-                    state
-                        .update(cx, |state, cx| {
-                            state.fading = true;
-                            cx.notify();
-                        })
-                        .ok();
-                }));
+                state.wait_to_fade(cx);
             }
             state.last_offset = Some(scrolled);
             (state.scrolls, state.fading, state.drag)
@@ -323,6 +331,7 @@ impl RenderOnce for ScrollbarOverlay {
                             source.drag_ended();
                             ending.update(cx, |state, cx| {
                                 state.drag = None;
+                                state.wait_to_fade(cx);
                                 cx.notify();
                             });
                         }
@@ -359,8 +368,8 @@ mod tests {
     use std::time::Duration;
 
     use gpui::{
-        Context, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, TestAppContext,
-        VisualTestContext, px, size,
+        Modifiers, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
+        TestAppContext, VisualTestContext, px, size,
     };
 
     use super::*;
@@ -438,5 +447,16 @@ mod tests {
         let fading = run(320, cx);
         assert!((8..=16).contains(&fading), "{fading} frames of the fade");
         assert_eq!(run(1_600, cx), 0, "gone");
+
+        // A thumb held still for longer than the wait: the wait starts when it is let go.
+        let thumb = cx.debug_bounds("bar").unwrap().origin + point(px(6.), px(8.));
+        cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+        let beside = thumb + point(px(-100.), px(20.));
+        cx.simulate_mouse_move(beside, MouseButton::Left, Modifiers::default());
+        run(1_600, cx);
+        cx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::default());
+        assert!(run(640, cx) <= 1, "the bar waits after a drag too");
+        let fading = run(480, cx);
+        assert!((8..=16).contains(&fading), "{fading} frames of the fade");
     }
 }
