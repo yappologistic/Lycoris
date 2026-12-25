@@ -13,7 +13,7 @@ use lycoris_theme::ActiveTheme as _;
 use lycoris_ui::{Button, Dialog, StyledExt as _, Surface, TextArea, TextInput, TextInputEvent};
 
 use super::ops::{self, CreateError};
-use crate::shell::{close_dialog, dialog_handler};
+use crate::shell::{close_dialog, close_if_shown, dialog_handler};
 
 /// The create-tag dialog.
 pub struct CreateTagDialog {
@@ -111,7 +111,7 @@ impl CreateTagDialog {
                 this.update(cx, |this, cx| {
                     this.task = None;
                     match result {
-                        Ok(()) => close_dialog(window, cx),
+                        Ok(()) => close_if_shown(cx.entity_id(), window, cx),
                         Err(CreateError::Name(error)) => {
                             this.name
                                 .update(cx, |input, cx| input.set_error(Some(error), cx));

@@ -748,6 +748,73 @@ fn the_main_worktree_and_the_current_one_cannot_be_removed(cx: &mut TestAppConte
     assert_eq!(git_worktrees(app.repo()), before);
 }
 
+/// Closing a dialog while git works does not stop git, so what follows still happens: a new
+/// worktree is announced (and nothing switches), and a moved one keeps its list entry.
+#[gpui::test]
+fn closing_a_worktree_dialog_while_git_works_loses_nothing(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    let (main, topic) = (app.repo().path().to_owned(), beside(&app, "wt-topic"));
+
+    cx.simulate_keystrokes("ctrl-shift-w");
+    cx.simulate_input("feature/login");
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+    let added = beside(&app, "repo-worktrees").join("feature/login");
+    assert!(git_worktrees(app.repo()).contains(&(added, Some("feature/login".to_owned()))));
+    assert_eq!(active_path(cx), main, "nobody waited for it");
+    let titles = notice_titles(cx);
+    assert!(
+        titles.contains(&"Added worktree login".to_owned()),
+        "{titles:?}"
+    );
+
+    cx.update(|_, cx| worktrees::switch_to(&topic, cx));
+    cx.run_until_parked();
+    let topic_id = active_model(cx).unwrap().read_with(cx, |model, _| model.id);
+    cx.update(|_, cx| worktrees::switch_to(&main, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-alt-w");
+    cx.simulate_input("topic");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    switcher.update(cx, WorktreeSwitcher::move_highlighted);
+    cx.run_until_parked();
+    let moving = dialog::<MoveWorktreeDialog>(&app, cx);
+    moving.update(cx, |moving, cx| {
+        moving
+            .field()
+            .update(cx, |field, cx| field.set_text("moved/topic", cx));
+    });
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+    let moved = beside(&app, "moved").join("topic");
+    assert!(moved.exists());
+    let listed_at = app_state(cx, |state, cx| {
+        let workspace = state.workspace.read(cx);
+        workspace
+            .repository(topic_id, cx)
+            .map(|model| model.read(cx).path().to_owned())
+    });
+    assert_eq!(listed_at, Some(moved), "the list entry followed the folder");
+}
+
+/// What git refused after the dialog was closed is said with its reason in the title, the only
+/// part of a notice a toast draws.
+#[gpui::test]
+fn a_worktree_refused_after_its_dialog_closed_says_why(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-shift-w");
+    cx.simulate_input("feature/login");
+    let taken = beside(&app, "repo-worktrees").join("feature/login");
+    std::fs::create_dir_all(&taken).unwrap();
+    std::fs::write(taken.join("mine.txt"), "mine").unwrap();
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+
+    let titles = notice_titles(cx);
+    let refused = "The worktree wasn't added: That folder already exists and isn't empty";
+    assert!(titles.contains(&refused.to_owned()), "{titles:?}");
+}
+
 #[gpui::test]
 fn moving_a_worktree_keeps_its_entry_and_pruning_forgets_missing_ones(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(WORKTREES, cx);

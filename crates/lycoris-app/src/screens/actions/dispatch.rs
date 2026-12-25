@@ -489,7 +489,7 @@ impl DispatchDialog {
                 match result {
                     Ok(Some(run)) => {
                         // Only this dialog: a prompt sheet covering it stays.
-                        crate::file_history::close_if_shown(cx.entity_id(), window, cx);
+                        crate::shell::close_if_shown(cx.entity_id(), window, cx);
                         window.dispatch_action(
                             Box::new(OpenRun {
                                 repo,
@@ -500,7 +500,7 @@ impl DispatchDialog {
                         );
                     }
                     Ok(None) => {
-                        crate::file_history::close_if_shown(cx.entity_id(), window, cx);
+                        crate::shell::close_if_shown(cx.entity_id(), window, cx);
                         this.list
                             .update(cx, RunListView::refresh_after_dispatch)
                             .ok();

@@ -1593,7 +1593,7 @@ type Held = (
 /// A replay transport that can hold requests: while held, nothing is answered, so a test can
 /// look at what a page draws before GitHub answers; [`Gate::release`] answers what waits.
 pub(crate) struct Gate {
-    replay: Arc<ReplayTransport>,
+    pub(crate) replay: Arc<ReplayTransport>,
     held: parking_lot::Mutex<bool>,
     waiting: parking_lot::Mutex<Vec<Held>>,
 }
@@ -1635,6 +1635,13 @@ impl Gate {
     pub(crate) fn waiting(&self) -> usize {
         self.waiting.lock().len()
     }
+
+    /// Whether a `method` request to an address that ends in `path` waits.
+    pub(crate) fn holds(&self, method: &str, path: &str) -> bool {
+        self.waiting.lock().iter().any(|(request, _)| {
+            request.method().as_str() == method && request.url().as_str().ends_with(path)
+        })
+    }
 }
 
 impl lycoris_github::Transport for Gate {
@@ -1675,6 +1682,15 @@ pub(crate) fn gated_over(
     exchanges: Vec<String>,
     cx: &mut TestAppContext,
 ) -> (TestApp, Arc<Gate>, &mut VisualTestContext) {
+    gated_in(widgets(), exchanges, cx)
+}
+
+/// [`gated_over`] with `repo` open.
+pub(crate) fn gated_in(
+    repo: lycoris_testkit::TestRepo,
+    exchanges: Vec<String>,
+    cx: &mut TestAppContext,
+) -> (TestApp, Arc<Gate>, &mut VisualTestContext) {
     let mut all = vec![viewer(), crate::repositories::quiet_inbox()];
     all.extend(exchanges);
     let replay = Arc::new(
@@ -1686,7 +1702,6 @@ pub(crate) fn gated_over(
         waiting: parking_lot::Mutex::new(Vec::new()),
     });
     let dirs = crate::support::Dirs::new();
-    let repo = widgets();
     crate::repositories::identity(repo.home());
     let paths = dirs.paths.clone();
     let home = repo.home().to_owned();

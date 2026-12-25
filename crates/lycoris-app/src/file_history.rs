@@ -199,20 +199,6 @@ pub(crate) fn resolve(
     Some((repository, at))
 }
 
-/// Closes the dialog layer only while it shows `sheet`: a dialog that replaced it stays.
-pub(crate) fn close_if_shown(sheet: gpui::EntityId, window: &mut Window, cx: &mut App) {
-    let Some(shell) = AppState::global(cx).shell() else {
-        return;
-    };
-    let shown = shell
-        .read(cx)
-        .dialog()
-        .is_some_and(|view| view.entity_id() == sheet);
-    if shown {
-        shell.update(cx, |shell, cx| shell.close_dialog(window, cx));
-    }
-}
-
 /// Opens the history of `path` (relative to the working directory) of the active
 /// repository, walking back from `at` (`HEAD` when `None`) and following renames. Returns
 /// `false` when there is nothing to open it on. Safe from global handlers.
@@ -567,7 +553,7 @@ impl FileHistorySheet {
     /// Closes the sheet. The walk stops here, not when the view is finally dropped.
     fn shut(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.stream = None;
-        close_if_shown(cx.entity_id(), window, cx);
+        crate::shell::close_if_shown(cx.entity_id(), window, cx);
     }
 
     fn title(&self) -> String {

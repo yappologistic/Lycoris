@@ -66,7 +66,7 @@ use crate::conversation::{
 use crate::github_status;
 use crate::inline_text::TitleText;
 use crate::panes::Pane;
-use crate::shell::{Shell, close_dialog, dialog_handler};
+use crate::shell::{Shell, close_dialog, close_if_shown, dialog_handler};
 
 /// What the detail asks its screen to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1769,7 +1769,7 @@ impl DuplicateDialog {
                         let _ = view.update(cx, |view, cx| {
                             view.change_state(StateChange::CloseDuplicate { duplicate_of: id }, cx);
                         });
-                        close_dialog(window, cx);
+                        close_if_shown(cx.entity_id(), window, cx);
                     }
                     Ok(None) => this.error = Some("GitHub didn't give that issue's id.".into()),
                     Err(lycoris_github::ApiError::NotFound) => {
