@@ -66,8 +66,8 @@ use bstr::{BString, ByteSlice as _};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
+    Pixels, Render, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
 use lycoris_diff::{Content, FileDiff, FileStatus, LineSelection, PatchMode, selection_patch};
@@ -1477,6 +1477,15 @@ impl Render for DiffPane {
             lycoris_ui::Banner::new("diff-bidi-warning", lycoris_ui::Tone::Warning, BIDI_WARNING)
         });
         let watcher = self.width_watcher(cx);
+        // The diff is the costliest part of most frames (a run of text per token of every line
+        // on screen), and most frames change something else: the pointer over a list, a menu, a
+        // key in the composer. GPUI then draws the view's last frame again.
+        let view = if self.view.read(cx).draws_only_itself() {
+            let fill = StyleRefinement::default().size_full();
+            self.view.clone().cached(fill).into_any_element()
+        } else {
+            self.view.clone().into_any_element()
+        };
         div()
             .id("diff-pane")
             .relative()
@@ -1514,7 +1523,7 @@ impl Render for DiffPane {
             .children(find)
             .children(bidi)
             .children(state)
-            .child(div().flex_1().min_h_0().child(self.view.clone()))
+            .child(div().flex_1().min_h_0().child(view))
             .children(
                 self.context_menu
                     .as_ref()

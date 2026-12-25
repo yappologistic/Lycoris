@@ -215,6 +215,7 @@ impl LogWalk {
                 shared: Arc::new(ReaderShared {
                     mailmap: self.mailmap,
                     decorations: self.decorations,
+                    shallow: self.objects.shallow,
                 }),
             },
         )
@@ -268,21 +269,24 @@ pub(crate) struct CommitReader {
 struct ReaderShared {
     mailmap: gix::mailmap::Snapshot,
     decorations: HashMap<Oid, Vec<RefLabel>>,
+    /// As [`WalkObjects::shallow`].
+    shallow: Option<Vec<gix::ObjectId>>,
 }
 
 impl CommitReader {
     /// A reader over `refs`' labels without a walk, for commits named by something else (the
     /// ids `git log` prints for a path or a pickaxe search, the two sides of a comparison).
-    pub(crate) fn new(repository: &Repository, refs: LogRefs) -> CommitReader {
+    pub(crate) fn new(repository: &Repository, refs: LogRefs) -> Result<CommitReader, GitError> {
         let repo = repository.gix();
-        CommitReader {
+        Ok(CommitReader {
             odb: repo.objects.clone(),
             object_hash: repo.object_hash(),
             shared: Arc::new(ReaderShared {
                 mailmap: repo.open_mailmap(),
                 decorations: refs.labels,
+                shallow: shallow_boundary(&repo)?,
             }),
-        }
+        })
     }
 
     /// Another reader of the same walk for another thread, with an object database handle
@@ -332,6 +336,18 @@ impl CommitReader {
     /// `raw` as the rows show a person: after `.mailmap`.
     pub(crate) fn person(&self, raw: gix::actor::SignatureRef<'_>) -> Signature {
         signature(&self.shared.mailmap, raw)
+    }
+
+    /// [`CommitReader::summary`] of a commit no walk gave the parents of: those it names, none
+    /// where a shallow clone's history is cut.
+    pub(crate) fn summary_of(
+        &self,
+        oid: Oid,
+        commit: &gix::objs::CommitRef<'_>,
+    ) -> Result<CommitSummary, GitError> {
+        let cut = is_boundary(self.shared.shallow.as_deref(), &oid.into());
+        let parents = commit.parents().filter(|_| !cut).map(Oid::from).collect();
+        self.summary(oid, parents, commit)
     }
 
     /// What a history row shows of `commit`, read as `oid` with `parents`.
@@ -387,6 +403,23 @@ fn check(interrupt: &Interrupt) -> Result<(), GitError> {
     Ok(())
 }
 
+/// The commits a shallow clone's history is cut at, sorted; `None` in any other repository.
+fn shallow_boundary(repo: &gix::Repository) -> Result<Option<Vec<gix::ObjectId>>, GitError> {
+    let boundary = repo
+        .shallow_commits()
+        .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?;
+    Ok(boundary.map(|commits| {
+        let mut commits: Vec<gix::ObjectId> = commits.iter().copied().collect();
+        commits.sort_unstable();
+        commits
+    }))
+}
+
+/// Whether `id` is one of `boundary`, from [`shallow_boundary`].
+fn is_boundary(boundary: Option<&[gix::ObjectId]>, id: &gix::ObjectId) -> bool {
+    boundary.is_some_and(|commits| commits.binary_search(id).is_ok())
+}
+
 /// The object database as a walk reads it: an owned handle, with the commits at a shallow
 /// clone's boundary read as roots (their parents are missing), as git does.
 #[derive(Clone)]
@@ -398,17 +431,9 @@ struct WalkObjects {
 
 impl WalkObjects {
     fn new(repo: &gix::Repository) -> Result<WalkObjects, GitError> {
-        let shallow = repo
-            .shallow_commits()
-            .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?
-            .map(|commits| {
-                let mut commits: Vec<gix::ObjectId> = commits.iter().copied().collect();
-                commits.sort_unstable();
-                commits
-            });
         Ok(WalkObjects {
             odb: repo.objects.clone(),
-            shallow,
+            shallow: shallow_boundary(repo)?,
         })
     }
 }
@@ -419,11 +444,7 @@ impl gix::objs::Find for WalkObjects {
         id: &gix::hash::oid,
         buffer: &'a mut Vec<u8>,
     ) -> gix::Result<Option<gix::objs::Data<'a>>> {
-        let at_boundary = self
-            .shallow
-            .as_ref()
-            .is_some_and(|commits| commits.binary_search(&id.to_owned()).is_ok());
-        if !at_boundary {
+        if !is_boundary(self.shallow.as_deref(), &id.to_owned()) {
             return self.odb.try_find(id, buffer);
         }
         let Some(data) = self.odb.try_find(id, buffer)? else {

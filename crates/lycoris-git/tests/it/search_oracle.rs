@@ -778,17 +778,21 @@ fn shallow_and_replaced_histories_match_git() {
         repo.git(&["commit-graph", "write", "--reachable", "--changed-paths"]);
         let opened = open(repo);
         for scope in [LogScope::Head, LogScope::All] {
-            let (rows, _) = engine(&opened, "", &scope).unwrap();
+            let (all, _) = engine(&opened, "", &scope).unwrap();
             let mut args = vec!["log", "--topo-order", "--format=%H"];
             args.extend(scope_args(&scope));
             let with_graph: Vec<String> = repo.git(&args).lines().map(str::to_owned).collect();
-            assert_eq!(ids(&rows), with_graph, "{label} graph {scope:?}");
+            assert_eq!(ids(&all), with_graph, "{label} graph {scope:?}");
             for path in ["a.txt", "d", "d/e/y.txt"] {
                 let (rows, _) = engine(&opened, &format!("path:{path}"), &scope).unwrap();
                 let mut args = args.clone();
                 args.extend(["--", path]);
                 let expected: Vec<String> = repo.git(&args).lines().map(str::to_owned).collect();
                 assert_eq!(ids(&rows), expected, "{label} path:{path} {scope:?}");
+                // The rows are History's, parents included: none at the boundary.
+                for row in &rows {
+                    assert!(all.contains(row), "{label} path:{path}: {row:?}");
+                }
             }
         }
     };
