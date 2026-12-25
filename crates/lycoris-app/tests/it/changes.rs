@@ -937,7 +937,7 @@ fn the_way_past_a_hook_never_commits_elsewhere_after_the_size_check(cx: &mut Tes
         .update(|_, cx| cx.build_action("changes::StageAll", None))
         .unwrap();
     cx.update(|window, cx| window.dispatch_action(stage, cx));
-    while !screen.read_with(cx, |screen, cx| screen.is_measuring_staged_files(cx)) {
+    while !screen.read_with(cx, lycoris_app::changes::Changes::is_measuring_staged_files) {
         assert!(cx.executor().tick(), "the staged files are measured");
     }
     press_behind_a_switch_to_main(cx);
