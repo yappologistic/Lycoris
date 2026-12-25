@@ -91,10 +91,13 @@ mod github_status;
 pub mod maintenance;
 // `[git] hidden_refs` applied to every repository.
 mod hidden_refs;
-// Running without a window, starting at login; the desktop's power saver.
+// Running without a window, starting at login; the desktop's power saver and its "reduce
+// motion" setting.
 pub mod background;
 mod power_saver;
 pub use power_saver::{PowerSaver, watch_power_saver};
+mod reduced_motion;
+pub use reduced_motion::watch_reduced_motion;
 pub mod goto;
 mod hovercards;
 // The Search screen.

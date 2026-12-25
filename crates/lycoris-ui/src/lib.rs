@@ -116,7 +116,7 @@ pub use image_cache::BoundedImageCache;
 pub use interaction::{Interaction, Surface};
 pub use keycaps::{KeyHint, Keycaps};
 pub use list::{ListHeader, ListRow, RowHeight, RowSelection, row_menu_anchor};
-pub use loading::{LoadingGate, Spinner};
+pub use loading::{LoadingGate, Spinner, loading_shows};
 pub use log_view::{LogBody, LogContent, LogSection, LogView};
 pub use menu::{Menu, MenuEntry};
 pub use nav::{NavLabel, NavRow};
