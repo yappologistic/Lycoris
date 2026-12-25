@@ -167,6 +167,7 @@ mod ignored;
 mod index;
 mod init;
 mod lookup;
+mod many_paths;
 mod merge;
 mod merge_tool;
 mod oid;

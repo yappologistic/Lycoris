@@ -14,13 +14,12 @@
 //! files with no way back.
 
 use std::collections::HashSet;
-use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::Path;
 
 use bstr::{BStr, BString, ByteSlice as _};
 
-use crate::oplog::paths::{Store, changed_paths, expand_paths};
+use crate::many_paths::TreeEntries;
+use crate::oplog::paths::{MODE_GITLINK, Store, changed_paths, expand_paths};
 use crate::{
     Change, GitError, Interrupt, PatchTarget, PathSnapshot, PathState, Repository, Snapshot,
     WorktreeState,
@@ -123,6 +122,7 @@ impl Repository {
                         self.remove_file(path.as_ref())?;
                     }
                 }
+                let submodules = states.iter().any(holds_submodule);
                 if !placeholders.is_empty() {
                     self.with_pathspecs(
                         ["rm", "--cached", "--force", "--quiet", "--ignore-unmatch"],
@@ -134,7 +134,10 @@ impl Repository {
                         self.remove_file(path.as_ref())?;
                     }
                 }
-                if !to_index.is_empty() {
+                if !submodules && self.may_check_out_list(to_index.len())? {
+                    self.check_out_list(&to_index)?;
+                    self.refresh_index()?;
+                } else if !to_index.is_empty() {
                     self.with_pathspecs(["restore", "--worktree"], &to_index)
                         .run(&Interrupt::new())?
                         .ensure_success()?;
@@ -148,36 +151,26 @@ impl Repository {
     /// removed from both.
     fn discard_to_head(&self, paths: &[BString], states: &[PathState]) -> Result<(), GitError> {
         let repo = self.gix();
-        let head_tree = match self.head()?.oid() {
-            Some(oid) => Some(
-                repo.find_commit(gix::ObjectId::from(oid))
-                    .and_then(|commit| commit.tree())
-                    .map_err(|error| GitError::gix("cannot read the HEAD tree", error))?,
-            ),
-            None => None,
-        };
-        // `None` when `HEAD` lacks the path, else whether its entry is a submodule (gitlink).
-        let in_head = |path: &BStr| -> Result<Option<bool>, GitError> {
-            let Some(tree) = &head_tree else {
-                return Ok(None);
-            };
-            tree.lookup_entry_by_path(Path::new(OsStr::from_bytes(path)))
-                .map(|entry| entry.map(|entry| entry.mode().is_commit()))
-                .map_err(|error| GitError::gix(format!("cannot look up {path} in HEAD"), error))
-        };
+        let mut head = self.head_tree()?.map(|tree| TreeEntries::new(&repo, tree));
         let mut restore = Vec::new();
+        let mut restored = Vec::new();
         let mut unindex = Vec::new();
         let mut delete = Vec::new();
         // Tracked files a directory replaced; the directory goes once its files are deleted.
         let mut in_the_way = Vec::new();
         for (path, state) in paths.iter().zip(states) {
-            if let Some(submodule) = in_head(path.as_ref())? {
+            let in_head = match &mut head {
+                Some(head) => head.get(path.as_bstr())?,
+                None => None,
+            };
+            if let Some(entry) = in_head {
                 // A submodule's folder is its own working tree, not a folder in a file's place:
                 // `git restore` resets its pointer and never touches the files inside.
-                if state.worktree == WorktreeState::Directory && !submodule {
+                if state.worktree == WorktreeState::Directory && !entry.is_submodule() {
                     in_the_way.push(path.clone());
                 }
                 restore.push(path.clone());
+                restored.push(entry);
             } else {
                 if !state.index.is_empty() {
                     unindex.push(path.clone());
@@ -199,7 +192,15 @@ impl Repository {
                 });
             }
         }
-        if !unindex.is_empty() {
+        // One list for both, so that few files go git's own way beside many.
+        let plain = !states.iter().any(holds_submodule)
+            && !restored
+                .iter()
+                .any(|entry| entry.is_directory() || entry.is_submodule());
+        let listed = plain && self.may_check_out_list(restore.len().max(unindex.len()))?;
+        if listed {
+            self.write_index_list(unindex.iter().map(|path| (path, None)))?;
+        } else if !unindex.is_empty() {
             // Forced: a new file edited after it was staged has other content in the index than
             // on disk, which git refuses to drop. Both are recorded, and only the index changes.
             self.with_pathspecs(
@@ -223,7 +224,12 @@ impl Repository {
         for path in &in_the_way {
             self.remove_empty_directories(path.as_bstr())?;
         }
-        if !restore.is_empty() {
+        if listed {
+            let entries = restored.into_iter().map(Some);
+            self.write_index_list(restore.iter().zip(entries))?;
+            self.check_out_list(&restore)?;
+            self.refresh_index()?;
+        } else if !restore.is_empty() {
             self.with_pathspecs(
                 ["restore", "--source=HEAD", "--staged", "--worktree"],
                 &restore,
@@ -292,4 +298,9 @@ impl Repository {
         }
         Ok(())
     }
+}
+
+/// Whether the index has a submodule at the path of `state`.
+fn holds_submodule(state: &PathState) -> bool {
+    state.index.iter().any(|entry| entry.mode == MODE_GITLINK)
 }
