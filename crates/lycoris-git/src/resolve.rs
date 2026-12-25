@@ -619,8 +619,9 @@ fn read_regular_file(full: &std::path::Path, limit: u64) -> Result<RegularFile, 
 }
 
 /// Replaces the regular file at `full` with `contents`: written to a new file in the same
-/// directory with the old file's permissions, flushed, then renamed over it.
-fn replace_file(full: &std::path::Path, contents: &[u8]) -> Result<(), GitError> {
+/// directory with the old file's permissions, flushed, then renamed over it. When that fails,
+/// for one because the disk is full, `full` is as it was.
+pub(crate) fn replace_file(full: &std::path::Path, contents: &[u8]) -> Result<(), GitError> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     use std::os::unix::fs::PermissionsExt as _;
@@ -642,6 +643,8 @@ fn replace_file(full: &std::path::Path, contents: &[u8]) -> Result<(), GitError>
         .open(&staging)
         .and_then(|mut file| {
             file.write_all(contents)?;
+            // The mode it was created with had the umask taken off.
+            file.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))?;
             file.sync_all()
         });
     if let Err(source) = written {

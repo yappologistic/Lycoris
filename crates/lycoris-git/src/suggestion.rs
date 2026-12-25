@@ -24,6 +24,7 @@ use std::path::{Component, Path};
 
 use bstr::ByteSlice as _;
 
+use crate::resolve::replace_file;
 use crate::{CoAuthor, GitError, Interrupt, Oid, Repository};
 
 /// The info string that marks a suggestion block.
@@ -260,10 +261,16 @@ impl Repository {
         if !regular {
             return Ok(SuggestionOutcome::LinesGone);
         }
-        let write_error = |source| GitError::WriteFile {
-            path: file.clone(),
-            source,
-        };
+        // Git does not see a link in the place of a file it was told to take for unchanged
+        // (`update-index --assume-unchanged`), and would commit the link instead of the change.
+        if std::fs::symlink_metadata(&file).is_ok_and(|file| file.is_symlink()) {
+            return Err(GitError::Refused {
+                reason: format!(
+                    "{} is a symbolic link here, so the suggestion can't be committed.",
+                    suggestion.path
+                ),
+            });
+        }
         let before = std::fs::read(&file).map_err(|source| GitError::ReadFile {
             path: file.clone(),
             source,
@@ -271,7 +278,8 @@ impl Repository {
         let Some(after) = apply_to_text(&before, suggestion) else {
             return Ok(SuggestionOutcome::LinesGone);
         };
-        std::fs::write(&file, &after).map_err(write_error)?;
+        // Whole or not at all: a full disk must not leave the file cut off.
+        replace_file(&file, &after)?;
         let mut command = self.git().args([
             "--literal-pathspecs",
             "commit",
@@ -297,7 +305,7 @@ impl Repository {
             Ok(output) => output,
             Err(error) => {
                 // Cancelled or never run: nothing was committed, so the file goes back too.
-                std::fs::write(&file, &before).map_err(write_error)?;
+                replace_file(&file, &before)?;
                 return Err(error);
             }
         };
@@ -308,7 +316,7 @@ impl Repository {
             return Ok(SuggestionOutcome::Committed { oid });
         }
         // Nothing was committed: the file goes back to what `HEAD` has.
-        std::fs::write(&file, &before).map_err(write_error)?;
+        replace_file(&file, &before)?;
         let stderr = String::from_utf8_lossy(&output.stderr)
             .trim_end()
             .to_owned();
