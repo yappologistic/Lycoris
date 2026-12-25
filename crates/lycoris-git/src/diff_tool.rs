@@ -16,6 +16,7 @@ use bstr::{BStr, BString, ByteSlice};
 
 use crate::diff::EMPTY_TREE;
 use crate::merge_tool::is_tool_name;
+use crate::sparse_index::UNFOLDED;
 use crate::{DiffTarget, GitError, Interrupt, Repository};
 
 /// How a diff tool run ended.
@@ -80,8 +81,8 @@ impl Repository {
         };
         let output = self
             .literal_git()
-            // As in `diff`: git finds nothing at a path in a folded folder otherwise.
-            .args(["-c", "index.sparse=false", "difftool", "--no-prompt"])
+            .args(UNFOLDED)
+            .args(["difftool", "--no-prompt"])
             .arg(format!("--tool={tool}"))
             .args(sides)
             .arg("--")

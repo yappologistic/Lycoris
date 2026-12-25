@@ -12,6 +12,7 @@
 
 use bstr::{BStr, ByteSlice as _};
 
+use crate::sparse_index::UNFOLDED;
 use crate::{GitError, Interrupt, Oid, Repository};
 
 /// How [`Repository::restore_path`] ended.
@@ -36,6 +37,7 @@ impl Repository {
             return Ok(RestoreOutcome::NotInCommit);
         }
         self.literal_git()
+            .args(UNFOLDED)
             .args(["restore", "--staged", "--worktree"])
             .arg(format!("--source={commit}"))
             .arg("--")

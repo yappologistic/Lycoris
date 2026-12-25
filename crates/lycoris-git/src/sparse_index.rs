@@ -21,6 +21,11 @@ use crate::many_paths::{DistinctPaths, TreeEntries, TreeEntry, index_mode};
 use crate::oplog::paths::self_and_parents;
 use crate::{GitError, Interrupt, Oid, Repository};
 
+/// Options that have a git command read the index with every folder written out as its files.
+/// `git diff` and `git restore` do not find a file inside a folder held as one entry (`restore`
+/// since a git between 2.43 and 2.56).
+pub(crate) const UNFOLDED: [&str; 2] = ["-c", "index.sparse=false"];
+
 /// The folders an index holds as one entry, and what their trees have at some paths.
 pub(crate) struct FoldedFolders<'a> {
     repo: &'a gix::Repository,

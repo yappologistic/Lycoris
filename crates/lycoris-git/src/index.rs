@@ -13,6 +13,7 @@ use std::io::Write as _;
 use bstr::{BStr, BString, ByteSlice as _};
 
 use crate::many_paths::DistinctPaths;
+use crate::sparse_index::UNFOLDED;
 use crate::{GitCommand, GitError, Interrupt, Repository};
 
 /// Where [`Repository::apply_patch`] applies a patch, matching the diff it was built from.
@@ -92,7 +93,8 @@ impl Repository {
         // forced to; `--cached` leaves the file itself alone.
         let command = if head.is_some() {
             // Without the option git does not find a new file that a sparse checkout leaves out.
-            self.with_pathspecs(["restore", "--staged", "--ignore-skip-worktree-bits"], &all)
+            let restore = ["restore", "--staged", "--ignore-skip-worktree-bits"];
+            self.with_pathspecs(UNFOLDED.into_iter().chain(restore), &all)
         } else {
             self.with_pathspecs(
                 [

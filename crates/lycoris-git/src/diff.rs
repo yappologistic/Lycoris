@@ -13,6 +13,7 @@
 
 use bstr::BString;
 
+use crate::sparse_index::UNFOLDED;
 use crate::{GitError, Interrupt, Oid, Repository};
 
 /// git's id of the empty tree, the "parent" of a root commit.
@@ -116,8 +117,7 @@ impl Repository {
     ) -> Result<lycoris_diff::Diff, GitError> {
         let mut args: Vec<String> = Vec::new();
         if request.target == DiffTarget::Staged {
-            // git finds nothing at a path inside a folder that the index holds as one entry.
-            args.extend(["-c".into(), "index.sparse=false".into()]);
+            args.extend(UNFOLDED.map(String::from));
         }
         args.extend([
             "diff".into(),
