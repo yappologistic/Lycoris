@@ -1070,7 +1070,9 @@ impl SyncService {
         {
             let gone = gone || self.session.read(cx).account(before).is_none();
             let cached = self.open_pulls.state == OpenPullsState::Cached;
-            let asked = !cached || !self.open_pulls.pulls.is_empty();
+            // A sign-out ends a read of the cache still under way, which may have found some.
+            let reading = gone && self.open_pulls_task.is_some();
+            let asked = !cached || reading || !self.open_pulls.pulls.is_empty();
             self.open_pulls_as = account;
             if cached && gone {
                 // Its list may still be on its way from the cache.

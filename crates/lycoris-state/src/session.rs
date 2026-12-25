@@ -588,7 +588,7 @@ impl Session {
         // What the cache deletes below must not come back from memory.
         crate::github::clear_github_memory(Some(&key.host), cx);
         if let Some(cache) = &cache {
-            cache.withhold_logs(&key.host);
+            cache.withhold(&key.host);
         }
         cx.emit(SessionEvent::AccountRemoved(key.clone()));
         cx.emit(SessionEvent::AccountsChanged);

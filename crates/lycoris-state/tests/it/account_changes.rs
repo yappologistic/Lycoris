@@ -454,6 +454,29 @@ fn a_list_still_read_from_the_cache_is_read_again_as_the_new_account(cx: &mut Te
     fixture.assert_finished();
 }
 
+/// The same when the account signs out while the cache is still being read.
+#[gpui::test]
+fn a_list_still_read_from_the_cache_at_a_sign_out_is_read_again(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [open_pulls(FIRST, 1), open_pulls(SECOND, 2)],
+    );
+    let earlier = sync_service(&fixture, cx);
+    earlier.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    drop(earlier);
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let sync = cx.new(|cx| SyncService::new(session, cache, cx));
+    let repository = ("github.com".to_owned(), RepoRef::new("octo", "widgets"));
+    sync.update(cx, |sync, cx| sync.set_repository(Some(repository), cx));
+
+    fixture.sign_out("octocat", cx);
+
+    assert_eq!(numbers(&sync, cx).1, [2]);
+    fixture.assert_finished();
+}
+
 /// What an account saw stays while the one that replaced it asks, and goes when it signs out,
 /// also when the new account got no answer.
 #[gpui::test]
