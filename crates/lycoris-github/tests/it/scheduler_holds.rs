@@ -19,8 +19,8 @@ use futures::future::BoxFuture;
 use futures::task::LocalSpawnExt as _;
 use http::{HeaderMap, HeaderValue, StatusCode};
 use lycoris_github::{
-    ApiError, Client, Host, MAX_READS_IN_FLIGHT, ManualClock, ReplayTransport, Request, Response,
-    Scheduler, Secret, Transport, TransportError,
+    ApiError, Client, Host, MAX_READS_IN_FLIGHT, ManualClock, ReplayTransport, RepoRef, Request,
+    Response, Scheduler, Secret, Transport, TransportError,
 };
 use parking_lot::Mutex;
 
@@ -356,6 +356,16 @@ fn refused_with(
     scripted: &Scripted,
     headers: &[(&'static str, String)],
 ) -> ApiError {
+    refused_later(client, scripted, headers, || {})
+}
+
+/// [`refused_with`], after `meanwhile` ran between the request and its answer.
+fn refused_later(
+    client: &Client,
+    scripted: &Scripted,
+    headers: &[(&'static str, String)],
+    meanwhile: impl FnOnce(),
+) -> ApiError {
     let mut pool = LocalPool::new();
     let result = Arc::new(Mutex::new(None));
     let (client, sink) = (client.clone(), result.clone());
@@ -365,6 +375,7 @@ fn refused_with(
         })
         .unwrap();
     pool.run_until_stalled();
+    meanwhile();
     let headers: Vec<(&'static str, &str)> = headers
         .iter()
         .map(|(name, value)| (*name, value.as_str()))
@@ -416,6 +427,60 @@ fn a_clock_behind_github_does_not_wait_longer_than_the_reset() {
         "sent, and waiting for its answer"
     );
     assert_eq!(scripted.sent().len(), 2);
+}
+
+/// An answer that was long on its way (a slow line, a computer that slept meanwhile) carries an
+/// old `Date`. That is no wrong clock, and its reset must not move by the time it took; on a
+/// clock that is wrong too it moves by the difference alone.
+#[test]
+fn a_slow_answer_does_not_move_the_reset() {
+    for (ahead, date) in [
+        (TimeDelta::zero(), "Fri, 04 Dec 2026 06:30:00 GMT"),
+        (TimeDelta::hours(2), "Fri, 04 Dec 2026 04:30:00 GMT"),
+    ] {
+        let (client, scheduler, scripted, clock) = scripted();
+        let expected = start() + TimeDelta::minutes(30);
+        let refused = refused_later(&client, &scripted, &spent(date, expected - ahead), || {
+            clock.advance(Duration::from_mins(5));
+        });
+        assert!(
+            matches!(refused, ApiError::RateLimited { reset_at } if reset_at == expected),
+            "{ahead}: {refused:?}"
+        );
+        assert_eq!(scheduler.held_until(HOST), None, "one budget, not the host");
+    }
+}
+
+/// A refused download is as short as any refusal, so its reset is read like any other.
+#[test]
+fn a_refused_download_waits_for_the_reset_on_a_clock_ahead_of_github() {
+    let (client, _, scripted, _) = scripted();
+    let expected = start() + TimeDelta::minutes(30);
+    let headers = spent(
+        "Fri, 04 Dec 2026 04:30:00 GMT",
+        expected - TimeDelta::hours(2),
+    );
+    let mut pool = LocalPool::new();
+    let refused = pool
+        .spawner()
+        .spawn_local_with_handle(async move {
+            let sink = Box::new(|_: &[u8]| Ok(()));
+            client
+                .download_artifact(&RepoRef::new("cli", "cli"), 7, sink, Box::new(|_| {}))
+                .await
+        })
+        .unwrap();
+    pool.run_until_stalled();
+    let headers: Vec<(&'static str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    scripted.answer_next(response(403, &headers, "{}"));
+    let refused = pool.run_until(refused);
+    assert!(
+        matches!(refused, Err(ApiError::RateLimited { reset_at }) if reset_at == expected),
+        "{refused:?}"
+    );
 }
 
 /// A GraphQL answer refused by a rate limit comes with status 200 (docs.github.com, "Rate

@@ -193,19 +193,23 @@ fn names_rate_limit(text: &str) -> bool {
 }
 
 /// The clock difference below which a server's times are taken as they are: `Date` has whole
-/// seconds and is read after the answer travelled.
+/// seconds, and no clock is exact.
 const CLOCK_TOLERANCE: TimeDelta = TimeDelta::minutes(1);
 
 /// Rewrites the times in an answer's headers (`Date`, `x-ratelimit-reset`) from the server's
-/// clock to this computer's, which reads `now`, when the two are more than
-/// [`CLOCK_TOLERANCE`] apart. Everything after compares those times with the local clock: on a
-/// computer two hours ahead the reset would look long gone, so nothing would wait for it, and
-/// on one two hours behind everything would wait two hours too long.
-pub(crate) fn to_local_clock(headers: &mut HeaderMap, now: DateTime<Utc>) {
+/// clock to this computer's, when the two are more than [`CLOCK_TOLERANCE`] apart. Everything
+/// after compares those times with the local clock: on a computer two hours ahead the reset
+/// would look long gone, so nothing would wait for it, and on one two hours behind everything
+/// would wait two hours too long.
+///
+/// By this computer's clock the request left at `sent` and its answer was whole at `now`, so
+/// the server wrote `Date` in between: one within that span shows no difference, however long
+/// the answer took, and one outside it shows at least the difference to the nearer end.
+pub(crate) fn to_local_clock(headers: &mut HeaderMap, sent: DateTime<Utc>, now: DateTime<Utc>) {
     let Some(date) = header_date(headers, "date") else {
         return;
     };
-    let ahead = now - date;
+    let ahead = date.clamp(sent.min(now), now) - date;
     if ahead.abs() < CLOCK_TOLERANCE {
         return;
     }
@@ -221,8 +225,8 @@ pub(crate) fn to_local_clock(headers: &mut HeaderMap, now: DateTime<Utc>) {
     {
         headers.insert("retry-after", retry);
     }
-    if let Some(now) = http_date(now) {
-        headers.insert(DATE, now);
+    if let Some(date) = date.checked_add_signed(ahead).and_then(http_date) {
+        headers.insert(DATE, date);
     }
 }
 

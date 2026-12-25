@@ -250,7 +250,7 @@ impl Shared {
             self.clock.sleep(wait).await;
         }
         permit.sent = true;
-        let streamed = matches!(payload, Payload::Download(..));
+        let sent = self.clock.now();
         let response = match payload {
             Payload::Plain => self.transport.send(request).await,
             Payload::Download(sink, progress) => {
@@ -263,10 +263,7 @@ impl Shared {
             }
         };
         let response = response.map(|mut response| {
-            // A download's answer is as old as its body is long, so its `Date` says nothing.
-            if !streamed {
-                rate_limit::to_local_clock(&mut response.headers, self.clock.now());
-            }
+            rate_limit::to_local_clock(&mut response.headers, sent, self.clock.now());
             self.observe(&lane, resource, budget, &response);
             response
         });
