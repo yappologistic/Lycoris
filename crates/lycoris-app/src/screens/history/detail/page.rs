@@ -318,6 +318,7 @@ impl DetailPane {
                         if open { "Hide checks" } else { "Show checks" },
                     )
                     .ghost()
+                    .flush()
                     .size(ButtonSize::Sm)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_checks(window, cx)))
                     .into_any_element(),
@@ -328,6 +329,7 @@ impl DetailPane {
         let contained = match &self.page.contained {
             Contained::Hidden => Button::new("commit-contained-show", "Show branches and tags")
                 .ghost()
+                .flush()
                 .size(ButtonSize::Sm)
                 .on_click(cx.listener(|this, _, _, cx| this.show_containment(cx)))
                 .into_any_element(),

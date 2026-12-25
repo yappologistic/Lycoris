@@ -1071,7 +1071,8 @@ impl CodeScreen {
                             .debug_selector(|| "code-crumb-current".into())
                             .min_w_0()
                             .truncate()
-                            .px_1()
+                            // As far from its slash as the folders' buttons are from theirs.
+                            .px_2()
                             .type_style(typography.md_medium())
                             .text_color(colors.text_primary)
                             .child(label)
