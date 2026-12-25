@@ -2216,7 +2216,8 @@ fn a_refresh_does_not_undo_scrolling_or_a_jump_made_while_it_reads(cx: &mut Test
     wheel(-3_010., cx);
     assert_eq!(top(cx), gpui::px(3_010.));
 
-    // Scrolled a little between any two steps of the refresh.
+    // Scrolled a little between any two steps of the refresh, for longer than one takes: each
+    // scroll can add a step of its own, and the list has an end.
     let commit = |cx: &mut VisualTestContext| {
         app.repo()
             .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
@@ -2224,9 +2225,13 @@ fn a_refresh_does_not_undo_scrolling_or_a_jump_made_while_it_reads(cx: &mut Test
     };
     commit(cx);
     let mut scrolled = gpui::px(3_010.);
+    let mut steps = 0;
     while cx.executor().tick() {
-        wheel(-2., cx);
-        scrolled += gpui::px(2.);
+        if steps < 200 {
+            wheel(-2., cx);
+            scrolled += gpui::px(2.);
+        }
+        steps += 1;
     }
     assert_eq!(top(cx), scrolled + row_height, "one commit was added above");
 
