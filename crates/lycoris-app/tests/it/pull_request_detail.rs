@@ -576,6 +576,23 @@ fn close_with_comment_comments_first_then_closes(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(transport.unmatched(), Vec::<String>::new());
+    // When the close is sent before the conversation read after the comment ends, that read is
+    // dropped, and the one after the close brings the threads for both.
+    let unused = transport.unused();
+    let threads = "POST https://api.github.com/graphql";
+    assert!(
+        unused.is_empty() || unused == [threads; 2],
+        "at most one read of the threads (two pages) is saved: {unused:?}"
+    );
+    transport.allow_unused("the threads are read once or twice, as asserted above");
+    let read_after_closing = transport
+        .requests()
+        .into_iter()
+        .skip_while(|request| request.method().as_str() != "PATCH")
+        .filter(|request| request.url().path() == "/graphql")
+        .filter_map(|request| serde_json::from_slice::<Value>(request.body_bytes()).ok())
+        .any(|body| body["operationName"] == "ReviewThreads");
+    assert!(read_after_closing, "the threads are read after the close");
 }
 
 /// The author of an open pull request from a fork has "Allow edits from maintainers" in the
@@ -879,6 +896,88 @@ fn the_label_picker_adds_a_label_with_the_documented_request(cx: &mut TestAppCon
             })
     });
     assert!(labels.contains(&"ui".to_owned()), "{labels:?}");
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// The list of a picker follows the highlight: ↑ from the first of forty labels goes to the
+/// last, which is then in view.
+#[gpui::test]
+fn the_label_picker_scrolls_to_the_highlighted_label(cx: &mut TestAppContext) {
+    let labels: Vec<Value> = (1..=40)
+        .map(|label| json!({ "name": format!("area-{label:02}"), "color": "0e8a16", "description": null }))
+        .collect();
+    let mut rest = conversation();
+    rest.push(get(
+        "https://api.github.com/repos/octocat/Hello-World/labels?per_page=100",
+        json!(labels),
+    ));
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    click("meta-labels-edit", cx);
+    let in_view = |label: &'static str, cx: &mut VisualTestContext| {
+        redraw(cx);
+        let list = cx.debug_bounds("picker-rows").expect("the list is drawn");
+        let row = cx.debug_bounds(label).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(
+        !in_view("label-area-40", cx),
+        "the last label needs a scroll"
+    );
+    cx.simulate_keystrokes("up");
+    assert!(
+        in_view("label-area-40", cx),
+        "the highlighted label is seen"
+    );
+    cx.simulate_keystrokes("down");
+    assert!(!in_view("label-area-40", cx) && in_view("label-area-02", cx));
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// Typing in the milestone picker and pressing Enter picks the milestone typed: "No
+/// milestone" is a row like the others, not one that stays first whatever was typed.
+#[gpui::test]
+fn enter_in_the_milestone_picker_picks_what_was_typed(cx: &mut TestAppContext) {
+    let next = json!({
+        "number": 5, "title": "v1.3", "due_on": null, "state": "open", "description": null
+    });
+    let mut rest = conversation();
+    rest.push(get(
+        "https://api.github.com/repos/octocat/Hello-World/milestones?state=open&sort=due_on&direction=asc&per_page=100",
+        json!([
+            { "number": 4, "title": "v1.2", "due_on": "2026-12-20T08:00:00Z",
+              "state": "open", "description": null },
+            next
+        ]),
+    ));
+    rest.push(exchange(
+        json!({
+            "method": "PATCH",
+            "url": "https://api.github.com/repos/octocat/Hello-World/issues/1347",
+            "body": { "milestone": 5 }
+        }),
+        200,
+        json!({ "number": 1347, "milestone": next }),
+    ));
+    rest.extend(conversation_with(|pull| {
+        pull["milestone"] = json!({ "number": 5, "title": "v1.3", "dueOn": null });
+    }));
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    click("meta-milestone-edit", cx);
+    assert!(drawn("milestone-none", cx) && drawn("milestone-5", cx));
+    cx.simulate_input("1.3");
+    redraw(cx);
+    assert!(!drawn("milestone-none", cx) && !drawn("milestone-4", cx));
+    cx.dispatch_action(lycoris_ui::text_actions::Confirm);
+    redraw(cx);
+    assert_eq!(
+        writes(&transport)
+            .into_iter()
+            .map(|(_, _, body)| body)
+            .collect::<Vec<_>>(),
+        [json!({ "milestone": 5 })]
+    );
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
@@ -1494,7 +1593,7 @@ type Held = (
 /// A replay transport that can hold requests: while held, nothing is answered, so a test can
 /// look at what a page draws before GitHub answers; [`Gate::release`] answers what waits.
 pub(crate) struct Gate {
-    replay: Arc<ReplayTransport>,
+    pub(crate) replay: Arc<ReplayTransport>,
     held: parking_lot::Mutex<bool>,
     waiting: parking_lot::Mutex<Vec<Held>>,
 }
@@ -1508,19 +1607,40 @@ impl Gate {
     /// Stops holding and answers every waiting request.
     pub(crate) fn release(&self) {
         *self.held.lock() = false;
-        for (request, answer) in std::mem::take(&mut *self.waiting.lock()) {
-            let replay = self.replay.clone();
-            let response = futures::FutureExt::now_or_never(lycoris_github::Transport::send(
-                &*replay, request,
-            ))
-            .unwrap_or_else(|| Err(lycoris_github::TransportError::Other("not ready".into())));
-            let _ = answer.send(response);
+        for held in std::mem::take(&mut *self.waiting.lock()) {
+            self.answer(held);
         }
+    }
+
+    /// Answers the request that waits longest and keeps holding the others.
+    pub(crate) fn release_one(&self) {
+        let first = {
+            let mut waiting = self.waiting.lock();
+            assert!(!waiting.is_empty(), "no request waits");
+            waiting.remove(0)
+        };
+        self.answer(first);
+    }
+
+    fn answer(&self, (request, answer): Held) {
+        let response = futures::FutureExt::now_or_never(lycoris_github::Transport::send(
+            &*self.replay,
+            request,
+        ))
+        .unwrap_or_else(|| Err(lycoris_github::TransportError::Other("not ready".into())));
+        let _ = answer.send(response);
     }
 
     /// How many requests wait.
     pub(crate) fn waiting(&self) -> usize {
         self.waiting.lock().len()
+    }
+
+    /// Whether a `method` request to an address that ends in `path` waits.
+    pub(crate) fn holds(&self, method: &str, path: &str) -> bool {
+        self.waiting.lock().iter().any(|(request, _)| {
+            request.method().as_str() == method && request.url().as_str().ends_with(path)
+        })
     }
 }
 
@@ -1562,6 +1682,15 @@ pub(crate) fn gated_over(
     exchanges: Vec<String>,
     cx: &mut TestAppContext,
 ) -> (TestApp, Arc<Gate>, &mut VisualTestContext) {
+    gated_in(widgets(), exchanges, cx)
+}
+
+/// [`gated_over`] with `repo` open.
+pub(crate) fn gated_in(
+    repo: lycoris_testkit::TestRepo,
+    exchanges: Vec<String>,
+    cx: &mut TestAppContext,
+) -> (TestApp, Arc<Gate>, &mut VisualTestContext) {
     let mut all = vec![viewer(), crate::repositories::quiet_inbox()];
     all.extend(exchanges);
     let replay = Arc::new(
@@ -1573,7 +1702,6 @@ pub(crate) fn gated_over(
         waiting: parking_lot::Mutex::new(Vec::new()),
     });
     let dirs = crate::support::Dirs::new();
-    let repo = widgets();
     crate::repositories::identity(repo.home());
     let paths = dirs.paths.clone();
     let home = repo.home().to_owned();
@@ -1900,6 +2028,65 @@ fn the_commits_tab_draws_only_the_commits_in_view(cx: &mut TestAppContext) {
     );
     assert!(!drawn("pull-commit-0", cx));
     assert_eq!(transport.unmatched(), Vec::<String>::new());
+}
+
+/// A new answer about the commits (a check finished, a commit was pushed) leaves the list where
+/// it was scrolled to.
+#[gpui::test]
+fn the_commits_tab_keeps_its_place_when_a_check_finishes(cx: &mut TestAppContext) {
+    let answer = |count: usize, state: &'static str| {
+        fixture(COMMITS, move |exchange| {
+            let commits =
+                &mut exchange["response"]["body"]["data"]["repository"]["pullRequest"]["commits"];
+            let first = commits["nodes"][0].clone();
+            let nodes: Vec<Value> = (0..count)
+                .map(|index| {
+                    let mut node = first.clone();
+                    node["commit"]["oid"] = json!(format!("{index:040x}"));
+                    node["commit"]["messageHeadline"] = json!(format!("Commit {index}"));
+                    node["commit"]["statusCheckRollup"] = json!({ "state": state });
+                    node
+                })
+                .collect();
+            commits["totalCount"] = json!(count);
+            commits["nodes"] = Value::Array(nodes);
+        })
+    };
+    let mut rest = vec![probe_pull_tagged()];
+    rest.extend(fixture(CONVERSATION, |_| {}));
+    rest.extend(review_thread_pages());
+    rest.extend(answer(100, "PENDING"));
+    rest.extend(answer(101, "SUCCESS"));
+    // F5 also asks for the pull request and its threads again.
+    rest.push(probe_pull_unchanged());
+    rest.extend(review_thread_pages());
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    press("alt-2", cx);
+    let list = cx.debug_bounds("pull-commits").expect("the list is drawn");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1500.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| -> Vec<(usize, gpui::Pixels)> {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        (0..101)
+            .filter_map(|index| {
+                let name = Box::leak(format!("pull-commit-{index}").into_boxed_str());
+                Some((index, cx.debug_bounds(name)?.top()))
+            })
+            .collect()
+    };
+    let before = shown(cx);
+    assert!(before[0].0 > 0, "scrolled down: {before:?}");
+
+    press("f5", cx);
+    cx.run_until_parked();
+    assert_eq!(graphql_count(&transport, "PullCommits"), 2);
+    assert_eq!(shown(cx), before, "the list jumped");
 }
 
 // ---------------------------------------------------------------------------------------

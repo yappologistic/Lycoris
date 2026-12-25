@@ -19,9 +19,8 @@ fn sent_body(replay: &lycoris_github::ReplayTransport) -> Value {
 #[test]
 fn a_filtered_pull_page_comes_with_its_open_and_closed_counts_in_one_request() {
     let (client, replay) = client("filtered_search_pulls");
-    let filter = |state: &str| {
-        format!("is:pr repo:octo-org/hello {state} label:\"good first issue\" archived:false")
-    };
+    let filter =
+        |state: &str| format!("is:pr repo:octo-org/hello {state} label:\"good first issue\"");
     let queries = FilteredQueries {
         rows: format!("{} sort:updated-desc", filter("is:open")),
         open: filter("is:open"),

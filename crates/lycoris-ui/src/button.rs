@@ -25,7 +25,7 @@ use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, Colors, metrics};
 
 use crate::{
-    Icon, Interaction, Spinner, StyledExt as _, Surface, Tooltip,
+    HoverFill as _, Icon, Interaction, Spinner, StyledExt as _, Surface, Tooltip, TooltipExt as _,
     interaction::{component_focus, focus_ring, is_focus_visible, keep_focus_on_press},
 };
 
@@ -78,7 +78,7 @@ impl Look {
         Self { fill, border, text }
     }
 
-    /// Applies this look to a hover or active style refinement.
+    /// Applies this look to an active style refinement.
     fn apply(self, style: StyleRefinement) -> StyleRefinement {
         let style = style.text_color(self.text);
         let style = match self.fill {
@@ -155,7 +155,7 @@ impl Looks {
 #[derive(IntoElement)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent builder switches: disabled, loading, full width, flush"
+    reason = "independent builder switches: disabled, loading, full width, flush, picture"
 )]
 pub struct Button {
     id: ElementId,
@@ -167,6 +167,8 @@ pub struct Button {
     loading: bool,
     full_width: bool,
     flush: bool,
+    /// Drawn as it rests, for the eye alone.
+    picture: bool,
     tooltip: Option<Tooltip>,
     interaction: Option<Interaction>,
     surface: Surface,
@@ -186,6 +188,7 @@ impl Button {
             loading: false,
             full_width: false,
             flush: false,
+            picture: false,
             tooltip: None,
             interaction: None,
             surface: Surface::Panel,
@@ -266,6 +269,14 @@ impl Button {
         self
     }
 
+    /// Draws the button as it rests and nothing more: no click, no hover, no focus. For one on
+    /// its way out.
+    #[must_use]
+    pub(crate) fn picture(mut self, picture: bool) -> Self {
+        self.picture = picture;
+        self
+    }
+
     /// Shows a tooltip, for when the label alone does not say enough.
     #[must_use]
     pub fn tooltip(
@@ -320,13 +331,14 @@ impl RenderOnce for Button {
         let theme = cx.theme();
         let colors = theme.colors;
         let inert = self.disabled || self.loading;
+        let acts = !inert && !self.picture;
         let looks = Looks::of(self.variant, self.surface, inert, &colors);
         let look = match self.interaction {
             Some(Interaction::Hovered) => looks.hover,
             Some(Interaction::Pressed) => looks.pressed,
             Some(Interaction::FocusVisible) | None => looks.rest,
         };
-        let ring = !inert
+        let ring = acts
             && (self.interaction == Some(Interaction::FocusVisible)
                 || is_focus_visible(&focus, window));
         let (height, type_style) = match self.size {
@@ -374,11 +386,13 @@ impl RenderOnce for Button {
             .text_color(look.text)
             .type_style(type_style)
             .whitespace_nowrap()
-            .when(!inert, |button| {
+            .when(acts, |button| {
                 keep_focus_on_press(button)
                     .track_focus(&focus)
-                    .hover(move |style| hover.apply(style))
                     .active(move |style| pressed.apply(style))
+            })
+            .hover_fill_with(hover.fill.filter(|_| acts), move |style| {
+                style.text_color(hover.text)
             })
             .when_some(self.icon, |button, icon| {
                 button.child(Icon::new(icon).size(metrics::ICON_SM).color(look.text))
@@ -390,10 +404,8 @@ impl RenderOnce for Button {
             .when(ring, |button| {
                 button.child(focus_ring(metrics::RADIUS_MD, metrics::HAIRLINE, &colors))
             })
-            .when_some(self.tooltip, |button, tooltip| {
-                button.tooltip(tooltip.into_builder())
-            })
-            .when_some(self.on_click.filter(|_| !inert), |button, handler| {
+            .when_some(self.tooltip, |button, tooltip| button.hint(tooltip, cx))
+            .when_some(self.on_click.filter(|_| acts), |button, handler| {
                 button.on_click(handler)
             })
     }
@@ -572,9 +584,9 @@ impl RenderOnce for IconButton {
             .when(!self.disabled, |button| {
                 keep_focus_on_press(button)
                     .track_focus(&focus)
-                    .hover(move |style| style.bg(hover))
                     .active(move |style| style.bg(colors.pressed))
             })
+            .hover_fill((!self.disabled).then_some(hover))
             .child(
                 svg()
                     .path(self.icon.path())
@@ -590,9 +602,7 @@ impl RenderOnce for IconButton {
             .when(ring, |button| {
                 button.child(focus_ring(metrics::RADIUS_MD, Pixels::ZERO, &colors))
             })
-            .when_some(self.tooltip, |button, tooltip| {
-                button.tooltip(tooltip.into_builder())
-            })
+            .when_some(self.tooltip, |button, tooltip| button.hint(tooltip, cx))
             .when_some(
                 self.on_click.filter(|_| !self.disabled),
                 |button, handler| button.on_click(handler),
@@ -709,7 +719,7 @@ impl RenderOnce for ToolbarButton {
             .whitespace_nowrap()
             .when_some(fill, gpui::Styled::bg)
             .track_focus(&focus)
-            .hover(move |style| style.bg(colors.hover_app))
+            .hover_fill(colors.hover_app)
             .active(move |style| style.bg(colors.pressed))
             .when_some(self.icon, |button, icon| button.child(Icon::new(icon)))
             .child(self.label)
@@ -719,9 +729,7 @@ impl RenderOnce for ToolbarButton {
             .when(ring, |button| {
                 button.child(focus_ring(metrics::RADIUS_MD, Pixels::ZERO, &colors))
             })
-            .when_some(self.tooltip, |button, tooltip| {
-                button.tooltip(tooltip.into_builder())
-            })
+            .when_some(self.tooltip, |button, tooltip| button.hint(tooltip, cx))
             .when_some(self.on_click, |button, handler| button.on_click(handler))
     }
 }

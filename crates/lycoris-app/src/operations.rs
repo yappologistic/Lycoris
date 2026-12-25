@@ -47,6 +47,7 @@ mod update_from_default;
 use std::rc::Rc;
 
 use gpui::{App, Window};
+use lycoris_git::{GitError, Repository};
 use lycoris_state::{Notice, NoticeAction, RepositoryModel};
 
 pub use actions::{Abort, Continue, MergeIntoCurrent, Skip};
@@ -74,6 +75,28 @@ use crate::commands::{Availability, Category, Command, CommandRegistry};
 use crate::navigation::in_main_window;
 use crate::notices::{self, HandlerKind};
 use crate::{AppState, navigate, screens};
+
+/// Refuses a job meant for `branch` (`None`: a detached `HEAD`) when something else is checked
+/// out by the time it runs: the user switched while a fetch ran, or a terminal did. `done` is
+/// what did not happen to anything ("reset"). For jobs that change whatever `HEAD` is on.
+pub(crate) fn still_checked_out(
+    repository: &Repository,
+    branch: Option<&str>,
+    done: &str,
+) -> Result<(), GitError> {
+    let head = repository.head()?;
+    let now = head.branch_name().map(ToString::to_string);
+    if now.as_deref() == branch {
+        return Ok(());
+    }
+    Err(GitError::Refused {
+        reason: format!(
+            "{} is no longer checked out ({} is). Nothing was {done}.",
+            branch.unwrap_or("A detached HEAD"),
+            now.as_deref().unwrap_or("a detached HEAD")
+        ),
+    })
+}
 
 /// Registers the actions' handlers, the banner buttons and the palette commands, and starts
 /// the operation tracker. Called from [`crate::init`] before the keymap loads.

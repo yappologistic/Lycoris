@@ -27,7 +27,9 @@ use lycoris_github::{
 use lycoris_state::{NewWrite, ScopeProblem, WriteError};
 use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, Colors, metrics};
-use lycoris_ui::{Button, ButtonSize, Dialog, Icon, StyledExt as _, Surface, menu_actions};
+use lycoris_ui::{
+    Button, ButtonSize, Dialog, HoverFill as _, Icon, StyledExt as _, Surface, menu_actions,
+};
 
 use super::{cache_put, cached_for};
 use crate::accounts::SignIn;
@@ -385,11 +387,9 @@ impl WatchDialog {
             .py_2()
             .rounded(metrics::RADIUS_MD)
             .when_some(fill, gpui::Styled::bg)
+            .hover_fill((!disabled && fill.is_none()).then(|| Surface::Raised.hover(&colors)))
             .when(!disabled, |row| {
                 row.cursor_pointer()
-                    .when(fill.is_none(), |row| {
-                        row.hover(|style| style.bg(Surface::Raised.hover(&colors)))
-                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(state, cx)))
             })
             .child(

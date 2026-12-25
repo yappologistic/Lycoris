@@ -23,7 +23,7 @@ use lycoris_assets::IconName;
 use lycoris_github::{CheckRollup, PullState, PullSummary, ReviewDecision, RollupState};
 use lycoris_state::{RefreshScope, SyncService};
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Icon, PopoverAnchor, StateTone, StyledExt as _, Tooltip};
+use lycoris_ui::{HoverFill as _, Icon, PopoverAnchor, StateTone, StyledExt as _, Tooltip};
 
 use super::actions::{Create, OpenPullRequest};
 use super::checks::{ChecksPopover, rollup_icon, summary};
@@ -189,7 +189,7 @@ impl Render for PullRequestIndicator {
                 .type_style(typography.md_medium())
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .hover(move |style| style.bg(colors.hover_app))
+                .hover_fill(colors.hover_app)
         };
         let checks = branch
             .checks

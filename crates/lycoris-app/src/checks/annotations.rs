@@ -17,7 +17,9 @@ use lycoris_git::RemoteRepo;
 use lycoris_github::{Annotation, AnnotationLevel};
 use lycoris_state::NewNotice;
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Icon, IconButton, IconButtonSize, StateTone, StyledExt as _, Surface};
+use lycoris_ui::{
+    HoverFill as _, Icon, IconButton, IconButtonSize, StateTone, StyledExt as _, Surface,
+};
 
 use crate::{AppState, active_github_repository, integrations, notices};
 
@@ -89,7 +91,7 @@ pub(crate) fn annotation_row(
         .px_2()
         .rounded(metrics::RADIUS_SM)
         .cursor_pointer()
-        .hover(|row| row.bg(colors.hover_panel))
+        .hover_fill(colors.hover_panel)
         .on_click(on_click)
         .child(
             Icon::new(icon)

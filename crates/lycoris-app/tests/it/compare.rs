@@ -345,6 +345,34 @@ fn a_comparison_is_read_again_when_a_side_moves(cx: &mut TestAppContext) {
     );
 }
 
+/// Another branch at the same commit is checked out, and the compared one goes: no commit
+/// moved, but the sheet names what is there now.
+#[gpui::test]
+fn a_comparison_names_the_branch_checked_out_now(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(FORKED, cx);
+    let sheet = compare(&app, "feature", cx);
+    app.repo().run("branch twin\nswitch twin");
+    let refresh = |cx: &mut VisualTestContext| {
+        let model = active_model(cx).unwrap();
+        model.update(cx, |model, cx| {
+            model.refresh(lycoris_state::RefreshScope::ALL, cx);
+        });
+        settle(cx);
+    };
+    refresh(cx);
+    assert_eq!(
+        sheet.read_with(cx, |sheet, _| sheet.current().to_string()),
+        "twin"
+    );
+    assert!(sheet.read_with(cx, |sheet, _| sheet.can_merge()));
+    app.repo().git(&["branch", "-D", "feature"]);
+    refresh(cx);
+    assert!(
+        !sheet.read_with(cx, |sheet, _| sheet.can_merge()),
+        "a branch that is gone can't be merged"
+    );
+}
+
 /// A line of five commits, then a merge of a side branch that forked at the third.
 const MERGED: &str = "write a.txt 1\ncommit one
 write a.txt 2\nwrite b.txt b\ncommit two

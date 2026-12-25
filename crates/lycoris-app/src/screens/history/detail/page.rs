@@ -34,7 +34,7 @@ use gpui::{
 use lycoris_git::{CommitDetail, Containment, Oid, RemoteRepo};
 use lycoris_state::{CommitPulls, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Button, ButtonSize, Tooltip};
+use lycoris_ui::{Button, ButtonSize, HoverFill as _, Tooltip};
 
 use super::DetailPane;
 use crate::AppState;
@@ -273,7 +273,7 @@ impl DetailPane {
                 .bg(colors.chip_fill)
                 .text_color(colors.accent_text)
                 .cursor_pointer()
-                .hover(move |style| style.bg(colors.hover_panel))
+                .hover_fill(colors.hover_panel)
                 .when_some(title, |chip, title| {
                     chip.tooltip(Tooltip::builder(title, None))
                 })
@@ -318,6 +318,7 @@ impl DetailPane {
                         if open { "Hide checks" } else { "Show checks" },
                     )
                     .ghost()
+                    .flush()
                     .size(ButtonSize::Sm)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_checks(window, cx)))
                     .into_any_element(),
@@ -328,6 +329,7 @@ impl DetailPane {
         let contained = match &self.page.contained {
             Contained::Hidden => Button::new("commit-contained-show", "Show branches and tags")
                 .ghost()
+                .flush()
                 .size(ButtonSize::Sm)
                 .on_click(cx.listener(|this, _, _, cx| this.show_containment(cx)))
                 .into_any_element(),

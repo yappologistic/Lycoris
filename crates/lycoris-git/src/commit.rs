@@ -106,7 +106,8 @@ impl Repository {
     /// Without a name or an email to commit with (`user.name`, `user.email`), git makes no
     /// commit; that is [`GitError::Refused`] with a sentence saying where to set them.
     /// So is an amend that would leave the commit empty (the staged changes undo all of its
-    /// own) without [`CommitRequest::allow_empty`].
+    /// own) without [`CommitRequest::allow_empty`], and an amend of the commit a shallow
+    /// clone's history is cut at.
     ///
     /// Not destructive; the write queue records [`OpKind::Commit`] or [`OpKind::Amend`]
     /// first so the commit can be undone.
@@ -137,6 +138,11 @@ impl Repository {
         mut on_line: impl FnMut(&str),
     ) -> Result<CommitOutcome, GitError> {
         let head_before = self.head()?.oid();
+        if request.amend
+            && let Some(head) = head_before
+        {
+            self.refuse_at_cut(head)?;
+        }
         let index_before = IndexFile::read(self)?;
         let mut pending: Vec<u8> = Vec::new();
         let mut command = self

@@ -319,7 +319,7 @@ impl CleanupDialog {
                     match result {
                         // Only this dialog: a prompt sheet covering it stays.
                         Ok(DeleteBranchesOutcome::Deleted) => {
-                            crate::file_history::close_if_shown(cx.entity_id(), window, cx);
+                            crate::shell::close_if_shown(cx.entity_id(), window, cx);
                         }
                         Ok(outcome) => this.error = refusal(&outcome),
                         Err(error) => this.error = Some(error),

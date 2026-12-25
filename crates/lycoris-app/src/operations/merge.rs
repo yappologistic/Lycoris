@@ -397,9 +397,11 @@ impl Render for MergePicker {
                     .into_any_element()
             })
             .footer(
-                Button::new("merge-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("merge-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("merge-confirm", merge_label)

@@ -72,8 +72,8 @@ use crate::diff_actions::{NextMatch, PreviousMatch};
 use crate::row_list::{RowHints, reveal_row};
 use crate::text_actions::Copy;
 use crate::{
-    Icon, IconButton, IconButtonSize, ScrollbarOverlay, Spinner, StateTone, StyledExt as _,
-    Surface, TextInput, TextInputEvent,
+    HoverFill as _, Icon, IconButton, IconButtonSize, ScrollbarOverlay, Spinner, StateTone,
+    StyledExt as _, Surface, TextInput, TextInputEvent,
 };
 use outline::{Outline, Row};
 
@@ -882,7 +882,7 @@ impl LogView {
             .border_t(metrics::HAIRLINE)
             .border_color(colors.border_subtle)
             .cursor_pointer()
-            .hover(|row| row.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.toggle_section(index, cx);
             }))
@@ -1161,7 +1161,7 @@ impl LogView {
                     .px_2()
                     .rounded(metrics::RADIUS_MD)
                     .cursor_pointer()
-                    .hover(|chip| chip.bg(colors.hover_panel))
+                    .hover_fill(colors.hover_panel)
                     .type_style(theme.typography.sm())
                     .text_color(colors.text_secondary)
                     .child(

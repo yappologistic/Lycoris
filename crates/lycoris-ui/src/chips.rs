@@ -5,14 +5,14 @@
 //! glyph, a letter or a word that says the same thing.
 
 use gpui::{
-    App, Entity, Hsla, ImageSource, IntoElement, ParentElement as _, RenderOnce, Resource,
-    SharedString, Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _,
-    relative,
+    App, ElementId, Entity, Hsla, ImageSource, IntoElement, ParentElement as _, RenderOnce,
+    Resource, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    prelude::FluentBuilder as _, relative,
 };
 use lycoris_assets::IconName;
-use lycoris_theme::{ActiveTheme as _, Colors, Typography, metrics};
+use lycoris_theme::{ActiveTheme as _, Colors, Typography, metrics, motion};
 
-use crate::{BoundedImageCache, Icon, StyledExt as _, avatar_url};
+use crate::{BoundedImageCache, Icon, StyledExt as _, avatar_url, motion::ease_unless};
 
 /// The meaning a coloured indicator carries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -545,16 +545,22 @@ fn at_drawn_size(image: ImageSource, side: gpui::Pixels, window: &Window) -> Ima
 
 /// A determinate progress bar, neutral rather than the accent (progress is not a selection),
 /// with an optional label above it ("Receiving objects 1,204 of 3,118").
+///
+/// The bar eases to each new fraction. It never runs backwards: a lower fraction is the next
+/// phase of the work starting over, and shows at once. So does a step too small to see, which
+/// keeps long work that creeps forward from drawing the window at the display's full rate.
 #[derive(Clone, Debug, IntoElement)]
 pub struct ProgressBar {
+    id: ElementId,
     fraction: f32,
     label: Option<SharedString>,
 }
 
 impl ProgressBar {
-    /// A bar filled to `fraction` (clamped to 0–1).
-    pub fn new(fraction: f32) -> Self {
+    /// A bar filled to `fraction` (clamped to 0–1). Keep the same `id` while the work runs.
+    pub fn new(id: impl Into<ElementId>, fraction: f32) -> Self {
         Self {
+            id: id.into(),
             fraction: fraction.clamp(0.0, 1.0),
             label: None,
         }
@@ -568,8 +574,21 @@ impl ProgressBar {
     }
 }
 
+/// The least a progress bar moves by easing: two pixels of a bar in a dialog.
+const PROGRESS_MIN_STEP: f32 = 0.005;
+
 impl RenderOnce for ProgressBar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fraction = self.fraction;
+        let drawn = ease_unless(
+            self.id,
+            fraction,
+            |last, arrived| fraction < last || (arrived && fraction - last < PROGRESS_MIN_STEP),
+            motion::PROGRESS,
+            motion::ease_out,
+            window,
+            cx,
+        );
         let theme = cx.theme();
         let colors = theme.colors;
         div()
@@ -594,7 +613,7 @@ impl RenderOnce for ProgressBar {
                     .child(
                         div()
                             .h_full()
-                            .w(relative(self.fraction))
+                            .w(relative(drawn))
                             .rounded(metrics::RADIUS_XS)
                             .bg(colors.text_secondary),
                     ),

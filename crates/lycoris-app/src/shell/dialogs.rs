@@ -13,7 +13,8 @@
 //! ([`PromptSheet`]), a dialog opened meanwhile waits behind it and shows once it is answered.
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Render, Window,
+    AnyView, App, AppContext as _, Context, Entity, EntityId, FocusHandle, Focusable, Render,
+    Window,
 };
 
 use super::{OpenDialog, Shell};
@@ -134,6 +135,37 @@ pub(crate) fn close_dialog(window: &mut Window, cx: &mut App) {
     if let Some(shell) = AppState::global(cx).shell() {
         shell.update(cx, |shell, cx| shell.close_dialog(window, cx));
     }
+}
+
+/// Closes `dialog`, whose work has ended, wherever it is: on screen, or waiting behind git's
+/// credential question. A dialog that took its place stays, and so does the question, which
+/// git waits for.
+pub(crate) fn close_if_shown(dialog: EntityId, window: &mut Window, cx: &mut App) {
+    let Some(shell) = AppState::global(cx).shell() else {
+        return;
+    };
+    let Some(shown) = shell.read(cx).dialog().cloned() else {
+        return;
+    };
+    if shown.entity_id() == dialog {
+        shell.update(cx, |shell, cx| shell.close_dialog(window, cx));
+    } else if let Ok(sheet) = shown.downcast::<PromptSheet>() {
+        sheet.update(cx, |sheet, _| sheet.uncover(dialog));
+    }
+}
+
+/// Whether `dialog` is still open: on screen, or waiting behind git's credential question.
+pub(crate) fn is_open(dialog: EntityId, cx: &App) -> bool {
+    let Some(shell) = AppState::global(cx).shell() else {
+        return false;
+    };
+    let Some(shown) = shell.read(cx).dialog().cloned() else {
+        return false;
+    };
+    shown.entity_id() == dialog
+        || shown
+            .downcast::<PromptSheet>()
+            .is_ok_and(|sheet| sheet.read(cx).covers(dialog))
 }
 
 /// A `lycoris_ui::Dialog` confirm or cancel handler that runs `f` on the dialog's view, for

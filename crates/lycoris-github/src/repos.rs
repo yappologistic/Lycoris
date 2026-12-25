@@ -3,6 +3,7 @@
 //! repository can be created under ([`Owner`]) and creates it ([`NewRepo`]).
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, Utc};
 use http::{Method, StatusCode};
@@ -13,13 +14,36 @@ use crate::error::{self, ApiError};
 use crate::pagination::{Page, PageCursor};
 use crate::{Client, Fetched};
 
-/// `owner/name` of a repository on the client's host.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// `owner/name` of a repository on the client's host. Two that differ only in case are equal:
+/// they are the same repository.
+#[derive(Debug, Clone)]
 pub struct RepoRef {
     /// The owning user or organisation.
     pub owner: String,
     /// The repository name.
     pub name: String,
+}
+
+/// GitHub's names ignore ASCII case: `git clone` of `Ada/Widgets` works for `ada/widgets`, and
+/// GitHub's answers spell the name its own way.
+impl PartialEq for RepoRef {
+    fn eq(&self, other: &RepoRef) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+}
+
+impl Eq for RepoRef {}
+
+impl Hash for RepoRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for part in [&self.owner, &self.name] {
+            for byte in part.bytes() {
+                state.write_u8(byte.to_ascii_lowercase());
+            }
+            // No name holds this byte, so where one ends counts too.
+            state.write_u8(0xff);
+        }
+    }
 }
 
 impl RepoRef {
@@ -368,6 +392,16 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_differ_only_in_case_are_one_repository() {
+        let typed = RepoRef::new("Ada", "Widgets");
+        assert_eq!(typed, RepoRef::new("ada", "widgets"));
+        assert_ne!(typed, RepoRef::new("ada", "widget"));
+        assert_ne!(RepoRef::new("ab", "c"), RepoRef::new("a", "bc"));
+        let known = std::collections::HashSet::from([typed]);
+        assert!(known.contains(&RepoRef::new("ada", "WIDGETS")));
+    }
 
     #[test]
     fn a_new_repo_without_a_description_sends_no_description_key() {

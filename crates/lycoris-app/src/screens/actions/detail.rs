@@ -59,9 +59,9 @@ use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::menu_actions::{Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
 use lycoris_ui::{
-    Banner, Button, ButtonSize, EmptyState, Icon, IconButton, IconButtonSize, LogBody, LogContent,
-    LogSection, LogView, Placeholder, ScrollbarOverlay, Spinner, StateChip, StyledExt as _,
-    Surface, Tone, log_view::SectionClock,
+    Banner, Button, ButtonSize, EmptyState, HoverFill as _, Icon, IconButton, IconButtonSize,
+    LogBody, LogContent, LogSection, LogView, Placeholder, ScrollbarOverlay, Spinner, StateChip,
+    StyledExt as _, Surface, Tone, log_view::SectionClock,
 };
 
 use super::access::{RepoAccess, repo_access};
@@ -1001,13 +1001,20 @@ impl RunDetailView {
                 ))
         });
         let workflow_file = run.workflow_file_url().is_some().then(|| {
-            Button::new("actions-workflow-file", "Workflow file")
+            let button = Button::new("actions-workflow-file", "Workflow file")
                 .ghost()
                 .size(ButtonSize::Sm)
                 .icon(IconName::ExternalLink)
                 .tooltip("Open the workflow file at this commit on GitHub", None)
-                .on_click(cx.listener(|this, _, _, cx| this.open_workflow_file(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.open_workflow_file(cx)));
+            // The first link lines up with the title above.
+            if picker.is_none() {
+                button.flush()
+            } else {
+                button
+            }
         });
+        let summary_leads = picker.is_none() && workflow_file.is_none();
         // The form starts on this run's workflow; the screen has the workflows to offer.
         let run_workflow = (writes && !elsewhere).then(|| {
             Button::new("actions-run-workflow", "Run workflow…")
@@ -1030,6 +1037,7 @@ impl RunDetailView {
             .child(
                 Button::new("actions-summary", "Summary on GitHub")
                     .ghost()
+                    .when(summary_leads, Button::flush)
                     .size(ButtonSize::Sm)
                     .icon(IconName::ExternalLink)
                     .tooltip("Open the run's summary page on GitHub", None)
@@ -1166,7 +1174,7 @@ impl RunDetailView {
             .px_2()
             .rounded(metrics::RADIUS_SM)
             .cursor_pointer()
-            .hover(|row| row.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.annotations_folded = !this.annotations_folded;
                 cx.notify();
@@ -1297,7 +1305,7 @@ impl RunDetailView {
                 .rounded(metrics::RADIUS_MD)
                 .cursor_pointer()
                 .when(selected, |row| row.bg(selected_fill))
-                .when(!selected, |row| row.hover(|row| row.bg(colors.hover_panel)))
+                .hover_fill((!selected).then_some(colors.hover_panel))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_job(id, cx)))
                 .child(icon)
                 .child(

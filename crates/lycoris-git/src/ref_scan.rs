@@ -27,12 +27,28 @@
 //! Grafts (`info/grafts`) change parents only, never what an object is or its committer time,
 //! so they do not matter here.
 //!
+//! # Refs packed while they are listed
+//!
+//! `git pack-refs` (which `git gc` runs in the background) writes the loose refs into
+//! `packed-refs` and then deletes their files. gix reads `packed-refs` first and the files
+//! after, so a listing that overlaps it can miss a ref in both places, or fail on a file that
+//! is gone. [`present`] looks a ref whose file is gone up again, as git does, and
+//! [`Repository::list_refs`] lists again when `packed-refs` changed on the way.
+//!
 //! # Threading
 //!
 //! Blocking reads of the repository's files; build one [`RefTargets`] per listing, on the
 //! thread that lists.
 
-use crate::Repository;
+use std::io::ErrorKind;
+use std::time::SystemTime;
+
+use bstr::ByteSlice as _;
+
+use crate::{GitError, Repository};
+
+/// How often a listing starts again because the refs were packed under it.
+const LISTING_TRIES: usize = 4;
 
 /// Resolves refs to commits for one listing, from the commit-graph where it can (module docs).
 pub(crate) struct RefTargets<'repo> {
@@ -118,4 +134,70 @@ impl<'repo> RefTargets<'repo> {
         }
         i64::try_from(commit.committer_timestamp()).ok()
     }
+}
+
+/// One ref of a listing. When its file is gone since the directory was read (module docs), the
+/// ref is looked up again: `None` if it was deleted, else where it is now.
+pub(crate) fn present<'repo>(
+    repo: &'repo gix::Repository,
+    listed: gix::Result<gix::Reference<'repo>>,
+) -> Option<gix::Result<gix::Reference<'repo>>> {
+    let error = match listed {
+        Err(error) if is_file_not_found(&error) => error,
+        other => return Some(other),
+    };
+    let path = error
+        .metadata()
+        .find_map(|values| match values.get("path") {
+            Some(gix::error::MetadataValue::Path(path)) => Some(path.as_path()),
+            _ => None,
+        });
+    let Some(name) = path.and_then(|path| {
+        let relative = path
+            .strip_prefix(repo.git_dir())
+            .or_else(|_| path.strip_prefix(repo.common_dir()))
+            .ok()?;
+        gix::refs::FullName::try_from(relative.as_os_str().as_encoded_bytes().as_bstr()).ok()
+    }) else {
+        return Some(Err(error));
+    };
+    match repo.try_find_reference(name.as_ref()) {
+        Ok(found) => found.filter(|found| found.name() == name.as_ref()).map(Ok),
+        Err(error) => Some(Err(error)),
+    }
+}
+
+impl Repository {
+    /// The listing `read` makes of the refs, made again when they were packed (or a ref was
+    /// deleted) while it ran (module docs). A listing that never finds the refs at rest gives
+    /// its last answer: the change that disturbed it makes the watcher read them again.
+    pub(crate) fn list_refs<T>(
+        &self,
+        mut read: impl FnMut() -> Result<T, GitError>,
+    ) -> Result<T, GitError> {
+        for _ in 1..LISTING_TRIES {
+            let before = self.packed_refs_stamp();
+            let listed = read();
+            let gone =
+                matches!(&listed, Err(GitError::Gix { source, .. }) if is_file_not_found(source));
+            if !gone && self.packed_refs_stamp() == before {
+                return listed;
+            }
+        }
+        read()
+    }
+
+    /// What changes when `packed-refs` is replaced: it is only ever renamed into place.
+    fn packed_refs_stamp(&self) -> Option<(u64, u64, SystemTime)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let file = std::fs::metadata(self.layout().common_dir.join("packed-refs")).ok()?;
+        Some((file.ino(), file.len(), file.modified().ok()?))
+    }
+}
+
+/// Whether a read failed on a file that is not there (or no longer).
+fn is_file_not_found(error: &gix::Error) -> bool {
+    error
+        .downcast_any_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == ErrorKind::NotFound)
 }

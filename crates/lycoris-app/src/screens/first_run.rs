@@ -29,7 +29,7 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_state::{AccountStatus, RepoList};
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Button, Icon, StyledExt as _};
+use lycoris_ui::{Button, HoverFill as _, Icon, StyledExt as _};
 
 use crate::accounts::SignIn;
 use crate::repositories::cloning::{CloneRequest, Clones};
@@ -402,12 +402,11 @@ impl FirstRun {
                         ),
                 )
                 .children(keycaps)
+                .hover_fill(enabled.then_some(hover))
                 .when(enabled, |row| {
-                    row.cursor_pointer()
-                        .hover(move |style| style.bg(hover))
-                        .on_click(move |_, window, cx| {
-                            window.dispatch_action(action.boxed_clone(), cx);
-                        })
+                    row.cursor_pointer().on_click(move |_, window, cx| {
+                        window.dispatch_action(action.boxed_clone(), cx);
+                    })
                 })
         });
         let note = if enabled {

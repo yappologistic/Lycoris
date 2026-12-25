@@ -1,0 +1,8 @@
+# Pins an issue above the repository's issue list. GitHub keeps at most three and refuses a
+# fourth. Needs write access to the repository.
+# docs.github.com/en/graphql/reference/mutations#pinissue
+mutation PinIssue($id: ID!) {
+  pinIssue(input: { issueId: $id }) {
+    issue { isPinned }
+  }
+}

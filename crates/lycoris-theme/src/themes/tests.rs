@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use gpui::Hsla;
 
-use super::derive::{self, Diffs, over};
+use super::derive::{self, over};
 use super::*;
 use crate::colors::{contrast_ratio, hex};
 use crate::{Accent, AccentColor, Theme};
@@ -976,6 +976,20 @@ fn theme_colours_are_resolved_once_into_static_tables() {
         assert!(std::ptr::eq(id.colorblind_colors(), id.colorblind_colors()));
         assert_eq!(Theme::of(id).colors, *id.colors());
     }
+}
+
+/// Speed: the first window waits for the theme it shows, not for all of them.
+#[test]
+fn asking_for_a_theme_resolves_that_one_alone() {
+    let table = Table::new();
+    for _ in 0..2 {
+        let colors = table.get(ThemeId::Dracula, Diffs::RedGreen);
+        assert_eq!(colors, ThemeId::Dracula.colors());
+        assert_eq!(table.len(), 1);
+    }
+    let colorblind = table.get(ThemeId::Dracula, Diffs::BlueOrange);
+    assert_eq!(colorblind, ThemeId::Dracula.colorblind_colors());
+    assert_eq!(table.len(), 2);
 }
 
 #[test]

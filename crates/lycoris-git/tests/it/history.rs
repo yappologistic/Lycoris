@@ -657,6 +657,27 @@ fn a_large_history_without_a_commit_graph_asks_for_one() {
     assert!(!first_page(&small).needs_commit_graph(), "a small history");
 }
 
+/// A commit-graph file that was cut short or garbled (a full disk, a crash) is ignored, as
+/// git ignores it: History still lists everything.
+#[test]
+fn a_damaged_commit_graph_does_not_stop_history() {
+    let repo = fixture(120);
+    let expected = git_log(&repo, &["--all"]);
+    let path = repo.path().join(".git/objects/info/commit-graph");
+    let whole = std::fs::read(&path).unwrap();
+    let garbled = vec![0x5a; whole.len()];
+    for (label, bytes) in [
+        ("cut in half", &whole[..whole.len() / 2]),
+        ("without its last byte", &whole[..whole.len() - 1]),
+        ("empty", &[]),
+        ("garbled", &garbled),
+    ] {
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(walked_log(&repo, &LogScope::All, 50), expected, "{label}");
+    }
+}
+
 /// Repeated tips (a branch and its tags on one commit, given again) start
 /// one walk over the commit-graph, each commit once, in git's order.
 #[test]

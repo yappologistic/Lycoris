@@ -71,7 +71,7 @@ use gpui::{App, Entity, EntityId, Window};
 use lycoris_state::{NewNotice, Workspace, github_remote};
 
 use crate::commands::{Availability, Category, Command, CommandRegistry};
-use crate::shell::close_dialog;
+use crate::shell::close_if_shown;
 use crate::{AppState, Shell, notices};
 
 pub use actions::{
@@ -126,6 +126,7 @@ pub(crate) fn init(cx: &mut App) {
         }
     });
     submodules::init(cx);
+    cloning::init(cx);
     cx.on_action(|_: &PublishRepository, cx| publish_dialog::open(cx));
 
     let with_repository = || {
@@ -254,14 +255,11 @@ pub(crate) fn is_showing(dialog: EntityId, cx: &App) -> bool {
 /// Closes `dialog` when the main window still shows it; a dialog the user opened since stays
 /// open.
 pub(crate) fn close_if_showing(dialog: EntityId, cx: &mut App) {
-    if !is_showing(dialog, cx) {
-        return;
-    }
     let Some(handle) = AppState::global(cx).main_window() else {
         return;
     };
     // The window may have closed meanwhile; then there is nothing to close.
-    let _ = handle.update(cx, |_, window, cx| close_dialog(window, cx));
+    let _ = handle.update(cx, |_, window, cx| close_if_shown(dialog, window, cx));
 }
 
 /// Resolves to whether `model` opened: `true` once it is open, `false` when it ends up

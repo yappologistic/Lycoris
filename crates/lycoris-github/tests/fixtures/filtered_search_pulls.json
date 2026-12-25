@@ -9,9 +9,9 @@
         "body": {
           "operationName": "FilteredPullRequests",
           "variables": {
-            "search": "is:pr repo:octo-org/hello is:open label:\"good first issue\" archived:false sort:updated-desc",
-            "open": "is:pr repo:octo-org/hello is:open label:\"good first issue\" archived:false",
-            "closed": "is:pr repo:octo-org/hello is:closed label:\"good first issue\" archived:false"
+            "search": "is:pr repo:octo-org/hello is:open label:\"good first issue\" sort:updated-desc",
+            "open": "is:pr repo:octo-org/hello is:open label:\"good first issue\"",
+            "closed": "is:pr repo:octo-org/hello is:closed label:\"good first issue\""
           }
         }
       },

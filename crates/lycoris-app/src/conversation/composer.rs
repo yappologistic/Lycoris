@@ -54,8 +54,8 @@ use lycoris_ui::{
 };
 
 use super::completion::{
-    self, Candidate, PersonCandidate, Query, ReferenceCandidate, Trigger, query_at, replacement,
-    utf16_range,
+    self, Candidate, PersonCandidate, Query, ReferenceCandidate, Trigger, cached_references,
+    query_at, replacement, utf16_range,
 };
 use super::{AcceptCompletion, DismissCompletion, NextCompletion, PreviousCompletion, Submit};
 
@@ -450,39 +450,12 @@ impl Composer {
             return Task::ready(());
         };
         let repo = repo.clone();
-        let read = cx.background_spawn(async move {
-            let Ok(Some(id)) = cache.repo_id(&repo.host, &repo.owner, &repo.name) else {
-                return Vec::new();
-            };
-            let mut found: Vec<(chrono::DateTime<chrono::Utc>, ReferenceCandidate)> = Vec::new();
-            for pull in cache.pulls(id, None).unwrap_or_default() {
-                found.push((
-                    pull.updated_at,
-                    ReferenceCandidate {
-                        number: u64::from(pull.number),
-                        title: pull.title,
-                        is_pull: true,
-                    },
-                ));
-            }
-            for issue in cache.issues(id, None).unwrap_or_default() {
-                found.push((
-                    issue.updated_at,
-                    ReferenceCandidate {
-                        number: u64::from(issue.number),
-                        title: issue.title,
-                        is_pull: false,
-                    },
-                ));
-            }
-            found.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
-            found.into_iter().map(|(_, reference)| reference).collect()
-        });
+        let read = cx.background_spawn(async move { cached_references(&cache, &repo) });
         cx.spawn(async move |this, cx| {
             let references = read.await;
             this.update(cx, |this, cx| {
                 this.references = references;
-                cx.notify();
+                this.offer_references(cx);
             })
             .ok();
         })
@@ -554,6 +527,18 @@ impl Composer {
         self.query = query;
         self.highlighted = 0;
         cx.notify();
+    }
+
+    /// Fills the list of a `#` typed before the references were read. A list closed with Esc
+    /// has no query left, and one for `@` keeps its highlighted row.
+    fn offer_references(&mut self, cx: &mut Context<'_, Self>) {
+        let editor = self.editor.read(cx);
+        let at_caret = query_at(editor.text(), editor.selection().end);
+        if at_caret.is_some_and(|query| {
+            query.trigger == Trigger::Reference && self.query.as_ref() == Some(&query)
+        }) {
+            self.update_completion(cx);
+        }
     }
 
     fn close_completion(&mut self, cx: &mut Context<'_, Self>) {
@@ -881,6 +866,14 @@ impl Render for Composer {
             .when(self.cancellable, |composer| {
                 composer.on_action(cx.listener(Self::on_cancel))
             })
+            // Esc before the list has anything to show closes it too, and goes on to the text.
+            .capture_action(
+                cx.listener(|this, _: &lycoris_ui::text_actions::Cancel, _, _| {
+                    if !this.completing() {
+                        this.query = None;
+                    }
+                }),
+            )
             .on_action(cx.listener(Self::next_completion))
             .on_action(cx.listener(Self::previous_completion))
             .on_action(cx.listener(Self::accept_completion))

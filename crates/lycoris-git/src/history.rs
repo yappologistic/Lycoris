@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bstr::{BString, ByteSlice as _};
 
-use crate::ref_scan::RefTargets;
+use crate::ref_scan::{RefTargets, present};
 use crate::{Branch, BranchKind, GitError, Head, Interrupt, Oid, Repository, Tag};
 
 mod topo;
@@ -559,9 +559,12 @@ impl Repository {
         let repo = self.gix();
         let tips: Vec<gix::ObjectId> = refs.tips(scope).into_iter().map(Into::into).collect();
         let objects = WalkObjects::new(&repo)?;
-        let commit_graph = repo
-            .commit_graph_if_enabled()
-            .map_err(|error| GitError::gix("cannot read the commit-graph", error))?;
+        // A file git cannot use as a commit-graph (cut short, garbled) is ignored, as git
+        // ignores it.
+        let commit_graph = repo.commit_graph_if_enabled().unwrap_or_else(|error| {
+            tracing::debug!(%error, "cannot read the commit-graph; walking without it");
+            None
+        });
         let order = match commit_graph {
             Some(graph) if GraphTopo::covers(&graph, &tips) => {
                 Order::Graph(Box::new(GraphTopo::new(Some(graph), &objects, &tips)?))
@@ -617,6 +620,10 @@ impl Repository {
     /// remote-tracking branch and tag (dangling refs and refs to non-commits left out) and
     /// `HEAD`. Refs to commits the commit-graph lists are resolved without reading objects.
     pub fn log_refs(&self) -> Result<LogRefs, GitError> {
+        self.list_refs(|| self.read_log_refs())
+    }
+
+    fn read_log_refs(&self) -> Result<LogRefs, GitError> {
         let repo = self.gix();
         let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
         let head = self.head()?;
@@ -637,7 +644,7 @@ impl Repository {
             .all()
             .map_err(|error| GitError::gix("cannot list refs", error))?;
         let targets = RefTargets::new(self, &repo);
-        for reference in iter {
+        for reference in iter.filter_map(|listed| present(&repo, listed)) {
             let mut reference = match reference {
                 Ok(reference) => reference,
                 // An undecodable ref file decorates nothing, as git ignores a broken ref;
@@ -702,6 +709,15 @@ impl Repository {
         wanted: &std::collections::HashSet<Oid>,
         graph: &gix::commitgraph::Graph,
     ) -> Result<LogRefs, GitError> {
+        self.list_refs(|| self.read_log_refs_for_commits(head, wanted, graph))
+    }
+
+    fn read_log_refs_for_commits(
+        &self,
+        head: &Head,
+        wanted: &std::collections::HashSet<Oid>,
+        graph: &gix::commitgraph::Graph,
+    ) -> Result<LogRefs, GitError> {
         let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
         if wanted.is_empty() {
             return Ok(LogRefs {
@@ -729,7 +745,7 @@ impl Repository {
             .all()
             .map_err(|error| GitError::gix("cannot list refs", error))?;
         let packed = repo.refs.cached_packed_buffer().ok().flatten();
-        for reference in iter {
+        for reference in iter.filter_map(|listed| present(&repo, listed)) {
             let mut reference = match reference {
                 Ok(reference) => reference,
                 Err(error) if crate::UnreadableRef::undecodable(&error).is_some() => continue,

@@ -464,7 +464,7 @@ fn step() -> impl Strategy<Value = Step> {
     let status = prop_oneof![Just(403u16), Just(429u16)];
     let reply = prop_oneof![
         3 => Just(Reply::Ok),
-        2 => (status.clone(), 0u32..600).prop_map(|(status, seconds)| Reply::RetryAfter { status, seconds }),
+        2 => (status.clone(), prop_oneof![1 => Just(0u32), 9 => 1u32..600]).prop_map(|(status, seconds)| Reply::RetryAfter { status, seconds }),
         2 => status.prop_map(|status| Reply::Secondary { status }),
         1 => Just(Reply::Forbidden),
         1 => (prop_oneof![Just(200u16), Just(403u16)], 1u32..900).prop_map(|(status, reset_in)| Reply::Exhausted { status, reset_in }),
@@ -539,11 +539,15 @@ impl Model {
     /// Answers within a host hold come from requests already on their way when it began
     /// (`schedule.rs` `observe`): a secondary refusal among them is the same burst and a success
     /// predates the hold, so neither moves the doubling. A spent budget is a refusal (even on a
-    /// 200: GraphQL's primary limit answers so) and never ends the doubling.
+    /// 200: GraphQL's primary limit answers so) and never ends the doubling. A `retry-after` of
+    /// 0 is a refusal that gives no wait, as a secondary one without the header.
     fn observe(&mut self, reply: Reply, now: DateTime<Utc>) {
         let held = self.host_hold.is_some_and(|until| until > now);
         match reply {
-            Reply::RetryAfter { seconds, .. } => {
+            Reply::RetryAfter {
+                seconds: seconds @ 1..,
+                ..
+            } => {
                 self.hold(now + TimeDelta::seconds(i64::from(seconds)));
             }
             Reply::Exhausted { reset_in, .. } => {
@@ -551,8 +555,9 @@ impl Model {
                 let reset = now + TimeDelta::seconds(i64::from(reset_in));
                 self.core_spent = DateTime::from_timestamp(reset.timestamp(), 0);
             }
-            Reply::Secondary { .. } | Reply::Ok | Reply::Forbidden if held => {}
-            Reply::Secondary { .. } => {
+            Reply::RetryAfter { .. } | Reply::Secondary { .. } | Reply::Ok | Reply::Forbidden
+                if held => {}
+            Reply::RetryAfter { .. } | Reply::Secondary { .. } => {
                 let wait = SECONDARY_FIRST_WAIT
                     .saturating_mul(1 << self.secondary_streak.min(4))
                     .min(SECONDARY_MAX_WAIT);

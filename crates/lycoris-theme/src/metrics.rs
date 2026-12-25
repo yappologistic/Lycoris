@@ -152,7 +152,7 @@ pub const DIALOG_WIDTH_SM: Pixels = px(480.);
 pub const DIALOG_WIDTH_MD: Pixels = px(560.);
 /// Large form dialog width.
 pub const DIALOG_WIDTH_LG: Pixels = px(720.);
-/// Toast height.
+/// Height of a toast whose message fits on one line.
 pub const TOAST_HEIGHT: Pixels = px(40.);
 /// Widest toast.
 pub const TOAST_MAX_WIDTH: Pixels = px(420.);
@@ -512,9 +512,10 @@ pub const STASH_TITLE_MIN_WIDTH: Pixels = px(160.);
 /// Narrowest a run's jobs column gets ([`RUN_JOBS_WIDTH`] otherwise) when the log beside it
 /// needs the room: the runs list keeps its width for its one row of filters, so on the
 /// smallest window the run's detail has about 320 px for both.
-pub const RUN_JOBS_MIN_WIDTH: Pixels = px(160.);
-/// The room a job's steps and log keep beside the jobs column, which narrows first.
-pub const RUN_LOG_MIN_WIDTH: Pixels = px(160.);
+pub const RUN_JOBS_MIN_WIDTH: Pixels = px(140.);
+/// The room a job's steps and log keep beside the jobs column, which narrows first: what the
+/// log's buttons (Re-run job, copy, save) need to stand whole.
+pub const RUN_LOG_MIN_WIDTH: Pixels = px(184.);
 /// The room a run's title keeps beside the detail header's buttons (Re-run, Cancel run, copy
 /// link, open on GitHub) before the buttons wrap onto a second line under it.
 pub const RUN_TITLE_MIN_WIDTH: Pixels = px(160.);

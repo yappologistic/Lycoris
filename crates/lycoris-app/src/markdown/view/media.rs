@@ -51,7 +51,7 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_git::RemoteRepo;
 use lycoris_theme::{Colors, Typography, metrics};
-use lycoris_ui::{Icon, StyledExt as _, Tooltip};
+use lycoris_ui::{HoverFill as _, Icon, StyledExt as _, Tooltip};
 
 use super::Shown;
 use crate::markdown::images::{self, ImageState, Picture};
@@ -398,9 +398,9 @@ fn failed(image: &ViewImage, id: ElementId, style: &MediaStyle<'_>) -> AnyElemen
                     .child(action),
             )
         })
+        .hover_fill(image.link.is_some().then_some(colors.field_hover))
         .when_some(image.link.clone(), |card, link| {
             card.cursor_pointer()
-                .hover(|card| card.bg(colors.field_hover))
                 .tooltip(Tooltip::builder(hover_target(image), None))
                 .on_click(move |_, _, cx| crate::github_status::open_web(&link, cx))
         })
@@ -470,7 +470,7 @@ pub(super) fn attachment_card(
         .rounded(metrics::RADIUS_LG)
         .bg(colors.bg_field)
         .cursor_pointer()
-        .hover(|card| card.bg(colors.field_hover))
+        .hover_fill(colors.field_hover)
         .tooltip(Tooltip::builder(url, None))
         .on_click(move |_, _, cx| crate::github_status::open_web(&open, cx))
         .child(

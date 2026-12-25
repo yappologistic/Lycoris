@@ -41,6 +41,8 @@ query IssueDetailBasic($owner: String!, $name: String!, $number: Int!) {
       viewerCanReopen
       viewerCanLabel
       viewerCanReact
+      viewerCanSubscribe
+      viewerSubscription
       ...Reactions
       timelineItems(
         first: 100

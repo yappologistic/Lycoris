@@ -10,6 +10,9 @@
 //! list and becomes active, and the clone folder setting remembers its parent. Cancelling
 //! interrupts git, and the engine removes what the clone created.
 //!
+//! A clone sent to the background does not take the user out of the repository they went on
+//! with: it is only added to the list, and the toast offers "Open repository".
+//!
 //! A clone of a fork ([`Clones::start_fork`]) also adds the repository it was forked
 //! from as the remote `upstream`, in the same background task and before the folder is added
 //! to the list, so the first snapshot already has both remotes.
@@ -17,14 +20,17 @@
 //! A clone asked for while another runs is not started, and a notice says so
 //! ([`Clones::start`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
 use lycoris_git::{CloneError, CloneOptions, GitError, Interrupt, Progress, Repository};
-use lycoris_state::{JobKind, NewNotice, TaskId, TaskState};
+use lycoris_state::{JobKind, NewNotice, NoticeAction, NoticeId, TaskId, TaskState};
+use lycoris_store::RepoId;
 
 use crate::AppState;
+use crate::notices::HandlerKind;
 
 /// The remote a fork's clone gets for the repository it was forked from.
 pub(crate) const UPSTREAM: &str = "upstream";
@@ -97,6 +103,10 @@ pub struct Clones {
     run: Option<CloneRun>,
     /// The dialog was closed while it runs: finishing posts a toast instead.
     in_background: bool,
+    /// Its folder becomes the active repository even so: it was asked for from a terminal.
+    opens: bool,
+    /// The toasts that offer a clone finished in the background, and its repository.
+    offered: HashMap<NoticeId, RepoId>,
     /// The URL the current clone adds as [`UPSTREAM`] once git is done (a fork's parent).
     upstream: Option<String>,
     interrupt: Interrupt,
@@ -130,6 +140,8 @@ impl Clones {
         let clones = cx.new(|_| Clones {
             run: None,
             in_background: false,
+            opens: false,
+            offered: HashMap::new(),
             upstream: None,
             interrupt: Interrupt::new(),
             task_id: None,
@@ -199,6 +211,7 @@ impl Clones {
         let options = state.workspace.read(cx).services().options.clone();
         self.interrupt = Interrupt::new();
         self.in_background = false;
+        self.opens = false;
         self.upstream.clone_from(&upstream);
         self.run = Some(CloneRun {
             request: request.clone(),
@@ -280,6 +293,13 @@ impl Clones {
         }
     }
 
+    /// [`send_to_background`](Self::send_to_background) for `lycoris clone`: the user left the
+    /// app for it, so the new repository opens when it is there.
+    pub(crate) fn run_and_open(&mut self, cx: &mut Context<'_, Self>) {
+        self.send_to_background(cx);
+        self.opens = true;
+    }
+
     /// The dialog opened again.
     pub fn bring_to_foreground(&mut self, cx: &mut Context<'_, Self>) {
         self.in_background = false;
@@ -317,7 +337,7 @@ impl Clones {
         }
         let background = std::mem::take(&mut self.in_background);
         match result {
-            Ok(no_upstream) => Self::finished(run.request, background, no_upstream, cx),
+            Ok(no_upstream) => self.finished(run.request, background, no_upstream, cx),
             Err(CloneError::Cancelled) => {}
             Err(error) => {
                 let failure = failure(&error, &run.request);
@@ -359,16 +379,23 @@ impl Clones {
         };
         let request = request.clone();
         let retry: lycoris_state::Retry = Box::new(move |cx| {
-            Clones::global(cx).update(cx, |clones, cx| clones.begin(request, upstream, cx));
+            Clones::global(cx).update(cx, |clones, cx| {
+                // No dialog shows it, so a toast says how it ends.
+                if clones.begin(request, upstream, cx) {
+                    clones.send_to_background(cx);
+                }
+            });
         });
         AppState::global(cx).tasks.clone().update(cx, |tasks, cx| {
             tasks.finish_external(id, state, Some(retry), cx);
         });
     }
 
-    /// Adds the new folder (it becomes active) and remembers its parent as the clone folder.
+    /// Adds the new folder (it becomes active, unless the user went on with something else) and
+    /// remembers its parent as the clone folder.
     /// `no_upstream` is why a fork's clone did not get its [`UPSTREAM`] remote, if it didn't.
     fn finished(
+        &mut self,
         request: CloneRequest,
         background: bool,
         no_upstream: Option<GitError>,
@@ -378,7 +405,15 @@ impl Clones {
             super::folders::remember_clone_folder(parent, cx);
         }
         let workspace = AppState::global(cx).workspace.clone();
-        let adding = workspace.update(cx, |workspace, cx| workspace.add(request.dest.clone(), cx));
+        let dest = request.dest.clone();
+        let behind = background && !std::mem::take(&mut self.opens);
+        let adding = workspace.update(cx, |workspace, cx| {
+            if behind {
+                workspace.add_behind(dest, cx)
+            } else {
+                workspace.add(dest, cx)
+            }
+        });
         cx.emit(CloneEvent::Finished);
         if let Some(error) = no_upstream {
             crate::notices::post(
@@ -391,11 +426,23 @@ impl Clones {
             );
         }
         let name = request.name;
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let result = adding.await;
             cx.update(|cx| match result {
-                Ok(_) if background => {
-                    crate::notices::post(NewNotice::success(format!("Cloned {name}")), cx);
+                Ok(added) if background => {
+                    let notice = NewNotice::success(format!("Cloned {name}"));
+                    let is_active = workspace
+                        .read(cx)
+                        .active(cx)
+                        .is_some_and(|model| model.read(cx).id == added.id);
+                    if is_active {
+                        crate::notices::post(notice, cx);
+                        return;
+                    }
+                    let open = NoticeAction::Custom(OPEN_REPOSITORY.into());
+                    let id = crate::notices::post(notice.action(open), cx);
+                    this.update(cx, |clones, _| clones.offered.insert(id, added.id))
+                        .ok();
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -409,6 +456,28 @@ impl Clones {
         })
         .detach();
     }
+}
+
+/// The button of a toast about a clone that finished in the background.
+const OPEN_REPOSITORY: &str = "Open repository";
+
+/// Registers what "Open repository" on such a toast does. Called from
+/// [`super::init`](crate::repositories::init).
+pub(super) fn init(cx: &mut App) {
+    crate::notices::register(
+        HandlerKind::Custom(OPEN_REPOSITORY.into()),
+        |notice, _, _, cx| {
+            let id = notice.id;
+            let offered = Clones::global(cx).update(cx, |clones, _| clones.offered.remove(&id));
+            let state = AppState::global(cx);
+            let (workspace, notices) = (state.workspace.clone(), state.notices.clone());
+            if let Some(repo) = offered {
+                workspace.update(cx, |workspace, cx| workspace.activate(repo, cx));
+            }
+            notices.update(cx, |notices, cx| notices.dismiss(id, cx));
+        },
+        cx,
+    );
 }
 
 /// The notice for a clone asked for while `running` is being cloned: `asked` did not start.

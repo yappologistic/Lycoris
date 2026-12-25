@@ -27,7 +27,7 @@ use gpui::{
 };
 use lycoris_assets::IconName;
 use lycoris_git::RemoteRepo;
-use lycoris_github::SearchItem;
+use lycoris_github::{RepoRef, SearchItem};
 use lycoris_state::ItemSearch;
 use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
@@ -174,6 +174,8 @@ pub struct SearchScreen {
     highlighted: Option<usize>,
     /// The result Up and Down moved to.
     selected: Option<usize>,
+    /// Which one that is, to find it again when the results are read anew.
+    selected_item: Option<(RepoRef, u64)>,
     scroll: UniformListScrollHandle,
     /// Whether the shell shows this screen, and whether its window is the active one: the
     /// model asks GitHub only while both hold.
@@ -214,7 +216,7 @@ impl SearchScreen {
         });
         let mut subscriptions = vec![
             cx.subscribe_in(&field, window, Self::on_field_event),
-            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&model, |this, _, cx| this.results_changed(cx)),
             cx.observe(&session, |this, _, cx| this.sync_host(cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
@@ -235,6 +237,7 @@ impl SearchScreen {
             completions: Vec::new(),
             highlighted: None,
             selected: None,
+            selected_item: None,
             scroll: UniformListScrollHandle::new(),
             // Built because it is about to show.
             on_screen: true,
@@ -299,9 +302,9 @@ impl SearchScreen {
             return;
         }
         self.subscriptions
-            .push(cx.observe(&model, |_, _, cx| cx.notify()));
+            .push(cx.observe(&model, |this, _, cx| this.results_changed(cx)));
         self.model = model;
-        self.selected = None;
+        self.select(None, cx);
         self.sync_shown(cx);
         cx.notify();
     }
@@ -324,7 +327,7 @@ impl SearchScreen {
                 let text = self.field.read(cx).text().to_owned();
                 self.model
                     .update(cx, |model, cx| model.set_query(&text, cx));
-                self.selected = None;
+                self.select(None, cx);
                 self.update_completions(cx);
             }
             TextInputEvent::Cancelled | TextInputEvent::Blurred => {
@@ -405,33 +408,59 @@ impl SearchScreen {
     fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.field.update(cx, |field, cx| field.set_text(text, cx));
         self.model.update(cx, |model, cx| model.set_query(text, cx));
-        self.selected = None;
+        self.select(None, cx);
         self.update_completions(cx);
         window.focus(&self.field.focus_handle(cx), cx);
     }
 
+    /// Selects result `index`, and remembers which one it is.
+    fn select(&mut self, index: Option<usize>, cx: &App) {
+        self.selected_item = index
+            .and_then(|index| self.model.read(cx).results()?.items.get(index))
+            .map(|item| (item.repo.clone(), item.number));
+        self.selected = index;
+    }
+
+    /// The results were read again: the selection goes with its issue or pull request, which
+    /// may be in another row now, and is dropped with it.
+    fn results_changed(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some((repo, number)) = &self.selected_item {
+            let row = self.model.read(cx).results().and_then(|results| {
+                results
+                    .items
+                    .iter()
+                    .position(|item| item.number == *number && item.repo == *repo)
+            });
+            self.select(row, cx);
+        }
+        cx.notify();
+    }
+
     /// Up or Down: in the completion menu while it is open, else among the results.
     fn step(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let (count, at) = if self.completions.is_empty() {
-            let count = self.result_count(cx);
-            (count, &mut self.selected)
+        let in_results = self.completions.is_empty();
+        let (count, at) = if in_results {
+            (self.result_count(cx), self.selected)
         } else {
-            (self.completions.len(), &mut self.highlighted)
+            (self.completions.len(), self.highlighted)
         };
         if count == 0 {
             return;
         }
-        *at = match *at {
+        let next = match at {
             None if forward => Some(0),
             None => None,
             Some(0) if !forward => None,
             Some(index) if forward => Some((index + 1).min(count - 1)),
             Some(index) => Some(index - 1),
         };
-        if self.completions.is_empty()
-            && let Some(index) = self.selected
-        {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        if in_results {
+            self.select(next, cx);
+            if let Some(index) = next {
+                self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            }
+        } else {
+            self.highlighted = next;
         }
         cx.notify();
     }

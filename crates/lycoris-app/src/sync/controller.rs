@@ -184,8 +184,8 @@ pub struct SyncController {
     /// The `FETCH_HEAD` read for the active repository (latest wins).
     seed: Option<Task<()>>,
     /// The read of where a push goes ([`lycoris_git::Repository::push_plan`]) before it starts
-    /// or asks (latest wins).
-    planning: Option<Task<()>>,
+    /// or asks, for each repository (its latest wins).
+    planning: HashMap<RepoId, Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -251,7 +251,7 @@ impl SyncController {
             auto_fetch: None,
             window_open: true,
             seed: None,
-            planning: None,
+            planning: HashMap::new(),
             _subscriptions: subscriptions,
         };
         let minutes = settings.read(cx).settings().behaviour.auto_fetch_minutes;
@@ -341,9 +341,25 @@ impl SyncController {
     /// Fetches every remote of the active repository. A `background` fetch is quiet and is
     /// skipped while another operation runs there.
     pub fn fetch(&mut self, background: bool, cx: &mut Context<'_, Self>) {
-        let Some(target) = self.target(cx) else {
-            return;
-        };
+        if let Some(target) = self.target(cx) {
+            self.fetch_target(&target, background, cx);
+        }
+    }
+
+    /// Fetches every remote of `model`, which need not be the active repository: a fetch that
+    /// follows other work ("Sync fork") stays in its repository when the user switched away.
+    pub(crate) fn fetch_repository(
+        &mut self,
+        model: &Entity<RepositoryModel>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(target) = target_of(model.clone(), cx) {
+            self.fetch_target(&target, false, cx);
+        }
+    }
+
+    /// Fetches every remote of `target` (see [`Self::fetch`]).
+    fn fetch_target(&mut self, target: &Target, background: bool, cx: &mut Context<'_, Self>) {
         let busy = if background {
             self.is_running(target.repo, |_| true)
         } else {
@@ -390,7 +406,7 @@ impl SyncController {
             job = job.quiet();
         }
         self.start(
-            &target,
+            target,
             op,
             &label,
             job,
@@ -672,11 +688,12 @@ impl SyncController {
         self.stop_background_fetch(target.repo, cx);
         let model = target.model.clone();
         let read = cx.background_spawn(async move { repository.push_plan(&branch) });
-        self.planning = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let plan = read.await;
             this.update(cx, |this, cx| this.planned(&model, plan, cx))
                 .ok();
-        }));
+        });
+        self.planning.insert(target.repo, task);
     }
 
     /// Goes on with a push once its plan is read: asks, pushes, or publishes.
@@ -686,7 +703,7 @@ impl SyncController {
         plan: Result<Option<PushPlan>, GitError>,
         cx: &mut Context<'_, Self>,
     ) {
-        self.planning = None;
+        self.planning.remove(&model.read(cx).id);
         let Some(target) = target_of(model.clone(), cx) else {
             return;
         };
@@ -702,7 +719,7 @@ impl SyncController {
             }
             Ok(None) => self.publish_target(&target, cx),
             Ok(Some(plan)) => {
-                let protected = super::branch_rules::protects(&plan.route.destination, cx);
+                let protected = super::branch_rules::protects(model, &plan.route, cx);
                 if super::push_guard::asks(&plan, protected) {
                     super::push_guard::open(model, plan, cx);
                 } else {
