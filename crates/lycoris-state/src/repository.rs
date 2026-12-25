@@ -8,8 +8,8 @@
 //! or recently used) opens it on the background executor and reads a full snapshot, in two
 //! stages (below). A warm
 //! model also registers with the [`FsWatcher`] and refreshes the parts each change
-//! invalidates; a parked one keeps its last snapshot and no watcher (the warm-repo
-//! budget). A folder that disappeared is [`RepoState::Missing`], one git refuses to
+//! invalidates; a parked one keeps its last snapshot and history pages, but no watcher and no
+//! diffs or commit file lists (the warm-repo budget). A folder that disappeared is [`RepoState::Missing`], one git refuses to
 //! work in is [`RepoState::Untrusted`] with [`RepositoryModel::trust_folder`]; neither
 //! retries on its own, so there is no error loop: the next [`RepositoryModel::refresh`] (window
 //! focus) probes again.
@@ -355,8 +355,8 @@ impl RepositoryModel {
         }
     }
 
-    /// Makes the model warm (watched, refreshed now) or parks it (no watcher; the snapshot
-    /// stays as cached data).
+    /// Makes the model warm (watched, refreshed now) or parks it (no watcher and no kept diffs;
+    /// the snapshot stays as cached data).
     pub fn set_warm(&mut self, warm: bool, cx: &mut Context<'_, Self>) {
         if self.warm == warm {
             return;
@@ -372,7 +372,21 @@ impl RepositoryModel {
             }
         } else {
             self.stop_watching();
+            self.release_reads();
         }
+    }
+
+    /// Drops the diffs, commit file lists and history walks kept for quick reuse: up to
+    /// [`DIFF_CACHE_BYTES`] and more per repository, which adds up over the repositories
+    /// visited in a session. A parked model keeps its snapshot and the history pages, so
+    /// coming back still draws at once; the rest is read again when it is looked at.
+    fn release_reads(&mut self) {
+        self.walks = ReadCache::new(LOG_WALKS);
+        self.diffs = diff_cache();
+        self.commit_files = commit_files_cache();
+        self.commit_line_counts = line_counts_cache();
+        self.range_files = commit_files_cache();
+        self.range_line_counts = line_counts_cache();
     }
 
     /// Reads the parts in `scope` again (an [`Invalidation`](lycoris_git::Invalidation) works
@@ -1488,5 +1502,37 @@ mod tests {
             assert_eq!(model.refresh_finished, model.refresh_started);
             assert_eq!(model.snapshot().unwrap().status.entries.len(), 1);
         });
+    }
+
+    /// Parking lets go of what a repository read: over a session of many repositories the
+    /// diffs of each would add up. The history page stays, for the first frame on return.
+    #[gpui::test]
+    async fn a_parked_repository_keeps_no_diffs(cx: &mut gpui::TestAppContext) {
+        let repo = TestRepo::script("write a.txt one\ncommit first\nwrite a.txt two");
+        let root = tempfile::tempdir().unwrap();
+        let model = opened_model(&repo, root.path(), cx);
+        model.update(cx, |model, cx| model.set_warm(true, cx));
+        cx.run_until_parked();
+        let head = repo.rev_parse("HEAD").parse().unwrap();
+        let query = LogQuery {
+            scope: LogScope::Head,
+            offset: 0,
+            limit: 10,
+        };
+        let request = DiffRequest::new(DiffTarget::Unstaged);
+        let diff = model.update(cx, |model, cx| model.diff(request, cx));
+        let diff = Arc::downgrade(&diff.await.unwrap());
+        let files = model.update(cx, |model, cx| model.commit_files(head, cx));
+        let files = Arc::downgrade(&files.await.unwrap());
+        let page = model.update(cx, |model, cx| model.log(query.clone(), cx));
+        let page = page.await.unwrap();
+        assert!(diff.upgrade().is_some() && files.upgrade().is_some());
+
+        model.update(cx, |model, cx| model.set_warm(false, cx));
+
+        assert!(diff.upgrade().is_none(), "the diff is freed");
+        assert!(files.upgrade().is_none(), "the file list is freed");
+        let again = model.update(cx, |model, cx| model.log(query, cx));
+        assert!(Arc::ptr_eq(&page, &again.await.unwrap()));
     }
 }
