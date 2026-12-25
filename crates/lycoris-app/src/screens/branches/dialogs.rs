@@ -176,9 +176,9 @@ impl CreateBranchDialog {
             return;
         }
         // With nothing to ask about the changes, the switch is part of the job.
-        let at_once = self.switch && self.carry;
+        let at_once = self.switch && self.carry && self.start.is_none();
         let task = if at_once {
-            ops::create_and_switch(&self.model, name.clone(), self.start, cx)
+            ops::create_and_switch(&self.model, name.clone(), cx)
         } else {
             ops::create_branch(&self.model, name.clone(), self.start, cx)
         };
