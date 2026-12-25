@@ -9,7 +9,8 @@ use std::rc::{Rc, Weak};
 
 use gpui::{App, AppContext as _, Entity, Global};
 use lycoris_state::{
-    NewNotice, NoticeAction, ReleaseDone, ReleaseJobId, ReleaseUploads, ReleaseUploadsEvent,
+    Draft, DraftKey, NewNotice, NoticeAction, ReleaseDone, ReleaseDraft, ReleaseJobId,
+    ReleaseUploads, ReleaseUploadsEvent,
 };
 
 use super::editor::{SaveKind, refusal};
@@ -22,6 +23,12 @@ pub(super) struct Watching;
 struct Watched(HashMap<ReleaseJobId, Weak<Watching>>);
 
 impl Global for Watched {}
+
+/// The kept form each job sends, and where it is kept.
+#[derive(Default)]
+struct Sending(HashMap<ReleaseJobId, (DraftKey, ReleaseDraft)>);
+
+impl Global for Sending {}
 
 struct UploadsGlobal(Entity<ReleaseUploads>);
 
@@ -50,6 +57,31 @@ pub(super) fn watch(job: ReleaseJobId, cx: &mut App) -> Rc<Watching> {
     watching
 }
 
+/// Drops the draft of `key` once GitHub saved `job`'s form, also when no editor shows the job
+/// by then. A draft typed since, no longer `form`, stays.
+pub(super) fn forget_when_saved(
+    job: ReleaseJobId,
+    key: DraftKey,
+    form: ReleaseDraft,
+    cx: &mut App,
+) {
+    let uploads = uploads(cx);
+    let mut sending = std::mem::take(&mut cx.default_global::<Sending>().0);
+    sending.retain(|job, _| uploads.read(cx).job(*job).is_some());
+    sending.insert(job, (key, form));
+    cx.set_global(Sending(sending));
+}
+
+fn forget_draft(job: ReleaseJobId, cx: &mut App) {
+    let Some((key, form)) = cx.default_global::<Sending>().0.remove(&job) else {
+        return;
+    };
+    let drafts = AppState::global(cx).drafts.clone();
+    if drafts.read(cx).get(&key) == Some(&Draft::Release(form)) {
+        drafts.update(cx, |drafts, cx| drafts.clear(&key, cx));
+    }
+}
+
 fn is_watched(job: ReleaseJobId, cx: &mut App) -> bool {
     cx.default_global::<Watched>()
         .0
@@ -60,7 +92,7 @@ fn is_watched(job: ReleaseJobId, cx: &mut App) -> bool {
 fn on_event(uploads: &Entity<ReleaseUploads>, event: &ReleaseUploadsEvent, cx: &mut App) {
     match event {
         // The write itself refreshed the list.
-        ReleaseUploadsEvent::Saved(_) => {}
+        ReleaseUploadsEvent::Saved(job) => forget_draft(*job, cx),
         ReleaseUploadsEvent::SaveRefused(job, error) => {
             if !is_watched(*job, cx) {
                 notices::post(

@@ -427,6 +427,11 @@ impl ReleaseEditor {
             let job = uploads.update(cx, |uploads, cx| uploads.start(new, cx));
             self.files.job = Some((job, uploads::watch(job, cx)));
         }
+        if let (Some((job, _)), Some(key), Some(form)) =
+            (&self.files.job, self.kept.clone(), self.to_keep(cx))
+        {
+            uploads::forget_when_saved(*job, key, form, cx);
+        }
         cx.notify();
     }
 

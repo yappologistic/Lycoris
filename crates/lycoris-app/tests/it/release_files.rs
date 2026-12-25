@@ -481,6 +481,36 @@ fn closing_the_dialog_leaves_the_upload_running(cx: &mut TestAppContext) {
     assert!(notice_titles(cx).contains(&"Published v1.1.0".to_owned()));
 }
 
+/// A dialog closed before GitHub saved the form: the release is made all the same, and the
+/// next new release starts empty.
+#[gpui::test]
+fn a_form_closed_before_github_saved_it_does_not_come_back(cx: &mut TestAppContext) {
+    let whole = asset(1, "app.zip", 4);
+    let mut exchanges = vec![
+        created(),
+        upload("app.zip", 201, whole.clone()),
+        assets_of(11, vec![whole]),
+        published(),
+    ];
+    exchanges.extend(rereads(3));
+    let (app, transport, _folder, cx) = releases_shown(Vec::new(), exchanges, cx);
+    allow_fewer_rereads(&transport);
+    let form = new_release(&app, cx);
+    let (_built, built) = files(&["app.zip"], "PK..");
+    drop_on_dialog(built, cx);
+    form.update_in(cx, ReleaseEditor::save);
+    drop(form);
+    cx.simulate_keystrokes("escape");
+    work(cx);
+    assert!(dialog::<ReleaseEditor>(&app, cx).is_none());
+    assert!(notice_titles(cx).contains(&"Published v1.1.0".to_owned()));
+
+    click("releases-new", cx);
+    let again = editor(&app, cx);
+    let tag = again.read_with(cx, |form, cx| form.tag_field().read(cx).text().to_owned());
+    assert_eq!(tag, "");
+}
+
 /// A release with one uploaded file of `size` bytes.
 fn with_file(tag: &str, id: u64, name: &str, size: usize) -> Value {
     let mut node = release(
