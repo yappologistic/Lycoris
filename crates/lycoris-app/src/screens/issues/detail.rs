@@ -1612,9 +1612,11 @@ impl Render for IssueDetailView {
             .on_action(cx.listener(|this, _: &CommentAction, window, cx| {
                 this.focus_composer(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &EditTitle, window, cx| {
-                this.edit_title(window, cx);
-            }))
+            .when(self.title_editable(cx), |detail| {
+                detail.on_action(cx.listener(|this, _: &EditTitle, window, cx| {
+                    this.edit_title(window, cx);
+                }))
+            })
             .when(pin == Some(false), |detail| {
                 detail.on_action(cx.listener(|this, _: &Pin, _, cx| this.set_pinned(true, cx)))
             })

@@ -2002,3 +2002,55 @@ fn the_remembered_tick_deletes_nothing_where_it_is_not_offered(cx: &mut TestAppC
         "the habit of this repository's own branches is kept"
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// The palette's commands for the pull request shown
+
+/// The first title the palette lists for `typed`.
+fn palette_offers(app: &TestApp, typed: &str, cx: &mut VisualTestContext) -> Option<String> {
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input(typed);
+    cx.run_until_parked();
+    app.shell.read_with(cx, |shell, cx| {
+        let titles = shell.palette()?.read(cx).titles(cx);
+        titles.first().map(ToString::to_string)
+    })
+}
+
+/// "Merge pull request…" in the palette opens the merge box's confirmation, from any tab, and
+/// sends nothing before it is confirmed.
+#[gpui::test]
+fn the_palette_merges_after_the_same_confirmation(cx: &mut TestAppContext) {
+    let mut rest = opened(&ready("SQUASH"));
+    let commits: Value = serde_json::from_str(COMMITS).unwrap();
+    rest.extend(
+        commits["exchanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(Value::to_string),
+    );
+    let (app, gate, cx) = open_merge_box(rest, cx);
+    cx.simulate_keystrokes("alt-2");
+    cx.run_until_parked();
+    assert_eq!(
+        palette_offers(&app, "Merge pull request", cx).as_deref(),
+        Some("Merge pull request…")
+    );
+    cx.simulate_keystrokes("enter");
+    assert!(drawn("pull-merge-confirm", cx), "the confirmation shows");
+    assert_eq!(bodies(&gate, "PUT", MERGE), Vec::<Value>::new());
+}
+
+/// While GitHub does not let the pull request merge, the palette does not offer it.
+#[gpui::test]
+fn the_palette_does_not_offer_a_merge_github_refuses(cx: &mut TestAppContext) {
+    let blocked = |repository: &mut Value| {
+        ready("SQUASH")(repository);
+        repository["pullRequest"]["isDraft"] = true.into();
+        repository["pullRequest"]["mergeStateStatus"] = "DRAFT".into();
+    };
+    let (app, _gate, cx) = open_merge_box(opened(&blocked), cx);
+    let offered = palette_offers(&app, "Merge pull request", cx);
+    assert_ne!(offered.as_deref(), Some("Merge pull request…"));
+}

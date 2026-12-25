@@ -26,10 +26,13 @@ use lycoris_ui::{
 };
 
 use super::{DetailEvent, PullRequestDetail, Tab, changes};
+use crate::AppState;
+use crate::conversation::{self, Timeline};
 use crate::inline_text::TitleText;
 use crate::pull_requests::checkout::{checkout, checkout_in_worktree};
 use crate::pull_requests::context::{GitHubRepo, clone_of};
-use crate::{AppState, conversation};
+use crate::pull_requests::{ConvertToDraft, EditTitle, MarkReady, Merge};
+use crate::screens::pull_requests::Checkout;
 
 /// Beside a disabled "Check out" while GitHub cannot be reached.
 const CHECKOUT_OFFLINE_STATUS: &str = "Offline";
@@ -168,11 +171,64 @@ fn first_line(selector: &'static str) -> gpui::Div {
         .h(metrics::CONTROL_HEIGHT)
 }
 
+fn is_offline(cx: &App) -> bool {
+    matches!(
+        AppState::global(cx).session.read(cx).connectivity(),
+        Connectivity::Offline { .. }
+    )
+}
+
 impl PullRequestDetail {
     /// The active repository and its GitHub remote when they are this pull request's
     /// repository: then "Check out" works.
     pub(super) fn local_clone(&self, cx: &App) -> Option<(Entity<RepositoryModel>, GitHubRepo)> {
         clone_of(&self.repo, cx)
+    }
+
+    /// The actions of the header's and the merge box's buttons, on `detail`: each is handled
+    /// only while its button is offered, so the palette offers the same.
+    pub(super) fn header_actions(
+        &self,
+        detail: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Some(pull) = self.conversation(cx).map(|shown| &shown.pull) else {
+            return detail;
+        };
+        let (open, edits, draft) = (
+            pull.state == PullState::Open,
+            pull.viewer.update,
+            pull.draft,
+        );
+        let checks_out = open && self.local_clone(cx).is_some() && !is_offline(cx);
+        detail
+            .when(edits, |detail| {
+                detail.on_action(
+                    cx.listener(|this, _: &EditTitle, window, cx| this.edit_title(window, cx)),
+                )
+            })
+            .when(open && edits && draft, |detail| {
+                detail.on_action(cx.listener(|this, _: &MarkReady, _, cx| {
+                    this.send(PullChange::Draft(false), cx);
+                }))
+            })
+            .when(open && edits && !draft, |detail| {
+                detail.on_action(cx.listener(|this, _: &ConvertToDraft, _, cx| {
+                    this.send(PullChange::Draft(true), cx);
+                }))
+            })
+            .when(checks_out, |detail| {
+                detail.on_action(cx.listener(|this, _: &Checkout, _, cx| this.check_out(cx)))
+            })
+            .when(self.merge_box.read(cx).can_merge(), |detail| {
+                detail.on_action(cx.listener(|this, _: &Merge, window, cx| {
+                    this.show_tab(Tab::Conversation, window, cx);
+                    // The box is at the end of the page and is drawn only near it.
+                    this.timeline.update(cx, Timeline::scroll_to_end);
+                    this.merge_box
+                        .update(cx, |merge_box, cx| merge_box.ask_to_merge(window, cx));
+                }))
+            })
     }
 
     fn check_out(&mut self, cx: &mut Context<'_, Self>) {
@@ -354,10 +410,7 @@ impl PullRequestDetail {
             });
         // Checking out fetches from GitHub: offline it is disabled, and says why both beside
         // it and in its tooltip.
-        let offline = matches!(
-            AppState::global(cx).session.read(cx).connectivity(),
-            Connectivity::Offline { .. }
-        );
+        let offline = is_offline(cx);
         // Beside "Check out", the same into a worktree of its own.
         let check_out_worktree = pull
             .as_ref()

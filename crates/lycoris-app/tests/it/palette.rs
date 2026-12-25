@@ -305,14 +305,13 @@ const LIST_LOCAL: &[(&str, &[&str], &str)] = &[
         &[
             "ShowConversation",
             "ShowCommits",
-            "EditTitle",
             "Back",
             "AcceptCompletion",
             "NextTab",
             "PreviousTab",
         ],
-        "the pull request detail's tabs, its title and the way back to the list; the list's \
-         filter completions and its tabs",
+        "the pull request detail's tabs and the way back to the list; the list's filter \
+         completions and its tabs",
     ),
     (
         "conversation",
@@ -332,9 +331,9 @@ const LIST_LOCAL: &[(&str, &[&str], &str)] = &[
     ),
     (
         "issues",
-        &["AcceptCompletion", "SubmitIssue", "Back", "EditTitle"],
-        "the issue list's filter completions, the new-issue sheet's Ctrl+Enter, the way \
-         back from an issue or the sheet to the list and F2 on an issue's title",
+        &["AcceptCompletion", "SubmitIssue", "Back"],
+        "the issue list's filter completions, the new-issue sheet's Ctrl+Enter and the way \
+         back from an issue or the sheet to the list",
     ),
     (
         "drag",

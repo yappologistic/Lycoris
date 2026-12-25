@@ -235,6 +235,7 @@ A draft stays with the view it was written in.
 
 **The merge box** shows what blocks a merge and merges with the methods the repository allows.
 It also handles auto-merge, the merge queue, updating the branch and deleting it afterwards.
+"Merge pull request…" in the palette opens the same confirmation while GitHub allows the merge.
 When the pull request conflicts with its base, "Resolve conflicts" (also in the palette) checks out its branch at the latest commit, merges the latest base into it and opens the conflict editor.
 Uncommitted changes are stashed only after you agree.
 Once the merge is concluded, or when it had no conflicts after all, "Push to pull request" is offered; nothing is pushed by itself.
