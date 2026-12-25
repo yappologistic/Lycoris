@@ -62,7 +62,7 @@ use super::cached_repo_id;
 
 use crate::github::pull_list::{PULL_SEARCH_INTERVAL, SEARCH_FRESH_FOR};
 use crate::github::scope::{
-    FetchContext, GitHubScope, Partial, ProbeRequest, ScopeAnswer, ScopeSync,
+    FetchContext, GitHubScope, Partial, ProbeRequest, ScopeAnswer, ScopeSync, sync_key_of,
 };
 use crate::github::task_toggle::{TaskToggle, current_toggle};
 use crate::github::writes::{NewWrite, WriteError};
@@ -593,6 +593,12 @@ impl IssueListScope {
         }
     }
 
+    /// The sync key ([`ScopeSync::sync_key`](crate::ScopeSync::sync_key)) of the open issues of
+    /// `repo` on `host`, for a write that changes them or the pinned ones read with them.
+    pub fn open_issues_key(host: &str, repo: RepoRef) -> String {
+        sync_key_of(&IssueListScope::new(host, repo, IssueTab::Open, ""))
+    }
+
     /// Reads the page after `cursor` (a list's `next`) with `client`: the screen reads later
     /// pages itself as the list scrolls to its end; only the first page is cached.
     pub fn page(
@@ -895,7 +901,14 @@ pub struct IssueDetailValue {
     pub detail: IssueDetail,
     /// The response `data` the detail was decoded from.
     body: Arc<[u8]>,
+    /// Whether it was read with every field asked for today. One kept by an older version may
+    /// lack some, and an unchanged issue does not bring them.
+    complete: bool,
 }
+
+/// The newest field both documents of the detail ask for: a kept body without it was read by
+/// an older version. Raise it when a field is added.
+const NEWEST_FIELD: &[u8] = b"\"viewerCanSubscribe\"";
 
 impl IssueDetailScope {
     /// The detail cache's scope key: `issue:<host>/<owner>/<name>#<number>`.
@@ -930,6 +943,10 @@ impl GitHubScope for IssueDetailScope {
             .ok()
             .map(|detail| IssueDetailValue {
                 detail,
+                complete: cached
+                    .body
+                    .windows(NEWEST_FIELD.len())
+                    .any(|bytes| bytes == NEWEST_FIELD),
                 body: cached.body.into(),
             }))
     }
@@ -959,6 +976,10 @@ impl GitHubScope for IssueDetailScope {
         ))
     }
 
+    fn probe_covers(&self, value: &IssueDetailValue) -> bool {
+        value.complete
+    }
+
     fn fetch(
         &self,
         client: Client,
@@ -981,6 +1002,7 @@ impl GitHubScope for IssueDetailScope {
                 partial.send(IssueDetailValue {
                     detail,
                     body: Arc::from(&[][..]),
+                    complete: true,
                 });
             };
             let (detail, raw) = client
@@ -990,6 +1012,7 @@ impl GitHubScope for IssueDetailScope {
             Ok(ScopeAnswer::fresh(IssueDetailValue {
                 detail,
                 body: body.into(),
+                complete: true,
             }))
         })
     }

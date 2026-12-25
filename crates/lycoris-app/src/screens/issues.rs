@@ -520,12 +520,7 @@ impl IssuesScreen {
             {
                 self.state_changed(*number, *state, cx);
             }
-            DetailEvent::PinsChanged if self.repo.as_ref() == Some(detail.read(cx).repo()) => {
-                if let Some(list) = &self.list {
-                    list.update(cx, IssueListView::refresh);
-                }
-            }
-            DetailEvent::StateChanged { .. } | DetailEvent::PinsChanged => {}
+            DetailEvent::StateChanged { .. } => {}
         }
     }
 

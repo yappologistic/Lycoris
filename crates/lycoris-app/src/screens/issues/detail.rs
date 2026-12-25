@@ -40,8 +40,8 @@ use lycoris_github::{
     RepoPermission, RepoRef, StateChange, SubIssueProgress, TimelineItem, WriteRequest,
 };
 use lycoris_state::{
-    IssueDetailScope, IssueDetailValue, NewNotice, NewWrite, ScopeEvent, ScopeProblem, ScopeSync,
-    TaskToggle, WriteError, toggle_issue_task,
+    IssueDetailScope, IssueDetailValue, IssueListScope, NewNotice, NewWrite, ScopeEvent,
+    ScopeProblem, ScopeSync, TaskToggle, WriteError, toggle_issue_task,
 };
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::github::StatePill;
@@ -80,8 +80,6 @@ pub(crate) enum DetailEvent {
         /// Its new state.
         state: IssueState,
     },
-    /// GitHub pinned or unpinned the issue: the list's pinned section is out of date.
-    PinsChanged,
 }
 
 /// One issue's view.
@@ -606,6 +604,18 @@ impl IssueDetailView {
         edit: impl Fn(&mut IssueDetail) + 'static,
         cx: &mut Context<'_, Self>,
     ) -> Option<Task<Result<(), WriteError>>> {
+        self.send_refreshing(label, request, None, edit, cx)
+    }
+
+    /// [`Self::send`]; `also` is the sync key of another scope the write changes.
+    fn send_refreshing(
+        &mut self,
+        label: String,
+        request: WriteRequest,
+        also: Option<String>,
+        edit: impl Fn(&mut IssueDetail) + 'static,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Task<Result<(), WriteError>>> {
         let Some(account) = AppState::global(cx)
             .session
             .read(cx)
@@ -618,7 +628,10 @@ impl IssueDetailView {
             return None;
         };
         self.error = None;
-        let write = NewWrite::new(account, label, request);
+        let mut write = NewWrite::new(account, label, request);
+        if let Some(key) = also {
+            write = write.refreshes(key);
+        }
         let task = self.sync.update(cx, |sync, cx| {
             sync.write(
                 write,
@@ -1271,11 +1284,16 @@ impl IssueDetailView {
             )
         };
         let edit = move |detail: &mut IssueDetail| detail.pinned = Some(pinned);
-        if let Some(task) = self.send(label, request, edit, cx) {
+        // The pinned issues are read with the open ones, whoever shows them by then.
+        let list = IssueListScope::open_issues_key(&self.repo.host, self.repo_ref());
+        if let Some(task) = self.send_refreshing(label, request, Some(list), edit, cx) {
             cx.spawn(async move |this, cx| {
-                if task.await.is_ok() {
-                    this.update(cx, |_, cx| cx.emit(DetailEvent::PinsChanged))
-                        .ok();
+                if task.await.is_err() {
+                    // No answer, or a refusal because it is so already: ask what it is now.
+                    this.update(cx, |this, cx| {
+                        this.sync.update(cx, ScopeSync::refresh_after_write);
+                    })
+                    .ok();
                 }
             })
             .detach();

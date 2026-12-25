@@ -6,7 +6,8 @@
 //! write by what a second copy would do:
 //!
 //! - [`Resend::Safe`]: the write sets a state (`PUT`, `PATCH`, `DELETE`, adding labels or
-//!   reviewers, reactions, draft or ready, pinning an issue). Making it twice is the same as once.
+//!   reviewers, reactions, draft or ready, pinning an issue). A second copy changes nothing
+//!   more; GitHub may refuse it.
 //! - [`Resend::Check`]: a new comment. [`Client::find_delivered`] looks for an identical
 //!   comment by the viewer made since the write was recorded; when there are too many
 //!   comments to read them all and none read matches, it cannot tell ([`Delivery::Unknown`]),
