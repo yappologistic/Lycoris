@@ -22,7 +22,8 @@
 //!   - `retry-after` on a 403 or 429: the whole host waits that long;
 //!   - `x-ratelimit-remaining: 0`: that budget waits for `x-ratelimit-reset` (a REST 403 or
 //!     429, or a GraphQL 200: the GraphQL primary limit answers 200 with an error);
-//!   - otherwise a 403 or 429 about a secondary limit: the host waits [`SECONDARY_FIRST_WAIT`],
+//!   - otherwise a 403 or 429 about a secondary limit, or a GraphQL 200 whose error names one:
+//!     the host waits [`SECONDARY_FIRST_WAIT`],
 //!     doubling with each refusal in a row up to [`SECONDARY_MAX_WAIT`]; any answer that is
 //!     not a refusal resets the doubling. Answers that arrive while the host is held came
 //!     from requests already on their way when the hold began: a refusal among them neither
@@ -70,6 +71,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt as _;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
+use http::StatusCode;
 use parking_lot::Mutex;
 
 use crate::rate_limit::{self, RateLimit, RateResource, Refusal};
@@ -367,7 +369,16 @@ impl Shared {
         if budget && let Some(limit) = RateLimit::from_headers(&response.headers) {
             state.limits.insert(limit.resource, limit);
         }
-        match rate_limit::refusal(response.status, &response.headers, &response.body, now) {
+        // GraphQL refuses with a 200 whose error names the limit.
+        let status = if resource == RateResource::Graphql
+            && response.status == StatusCode::OK
+            && rate_limit::graphql_refused(&response.body)
+        {
+            StatusCode::TOO_MANY_REQUESTS
+        } else {
+            response.status
+        };
+        match rate_limit::refusal(status, &response.headers, &response.body, now) {
             Some(Refusal::RetryAfter(until)) => {
                 state.hold(until);
             }

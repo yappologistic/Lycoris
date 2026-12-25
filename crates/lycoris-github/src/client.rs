@@ -759,12 +759,17 @@ fn graphql_error(first: &GraphQlError, all: &[GraphQlError], response: &Response
             status: StatusCode::FORBIDDEN,
             message: Some(first.message.clone()),
         },
-        // The GraphQL limit answers 200 with this error; its message mentions the rate limit,
-        // so `retry_at` reads the reset from the headers or falls back to one minute.
-        Some("RATE_LIMITED") => ApiError::RateLimited {
-            reset_at: rate_limit::retry_at(&response.headers, &response.body)
-                .unwrap_or_else(|| chrono::Utc::now() + chrono::TimeDelta::minutes(1)),
-        },
+        // The GraphQL limits answer 200 with an error: the primary one with either type, a
+        // secondary one with only its message. `retry_at` reads the wait from the headers or
+        // falls back to one minute.
+        kind if matches!(kind, Some("RATE_LIMITED" | "RATE_LIMIT"))
+            || rate_limit::names_rate_limit(&first.message) =>
+        {
+            ApiError::RateLimited {
+                reset_at: rate_limit::retry_at(&response.headers, &response.body)
+                    .unwrap_or_else(|| chrono::Utc::now() + chrono::TimeDelta::minutes(1)),
+            }
+        }
         _ => ApiError::GraphQl {
             messages: all.iter().map(|error| error.message.clone()).collect(),
         },
