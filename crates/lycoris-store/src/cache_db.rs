@@ -27,7 +27,7 @@
 //! their jobs) not updated for [`DETAIL_MAX_AGE`] beyond each repository's newest [`RUNS_KEPT`]
 //! (the rows a runs list is read back from), and the sync state of scopes not synced for
 //! as long (such a scope then starts over with a full read). The app evicts at start and once a
-//! day while it runs. Rows of `repos` and of open items stay until "Clear cache" or sign-out;
+//! day while it runs. Rows of `repos`, `pulls` and `issues` stay until "Clear cache" or sign-out;
 //! `check_runs` has no writer in the app today, so it cannot grow.
 //! [`CacheDb::clear`] empties everything ("Clear cache"); [`CacheDb::size`] is what Settings
 //! shows. Everything for one host goes with [`CacheDb::clear_host`] when its
@@ -404,9 +404,11 @@ pub struct CachedDetail {
     pub scope: String,
     /// The host it was fetched from (cleared with the host).
     pub host: String,
-    /// The item is closed or merged, so its detail is evicted after [`DETAIL_MAX_AGE`].
+    /// The item is closed or merged, so its detail is evicted after [`DETAIL_MAX_AGE`]. Also
+    /// set for what belongs to no item or does not know its state (a search, review threads),
+    /// which then goes that long after it was last fetched.
     pub closed: bool,
-    /// When the item last changed on GitHub.
+    /// When the item last changed on GitHub; when it was fetched for what has no such time.
     pub updated_at: DateTime<Utc>,
     /// When it was fetched.
     pub synced_at: DateTime<Utc>,
@@ -778,8 +780,6 @@ impl CacheDb {
         })
     }
 
-    /// Deletes `repo`'s PR list rows that a fresh first page of one list no longer contains:
-    /// rows in one of `states` whose number is not in `kept`, and, when the list has more
     /// The `limit` most recently updated PRs of a repository among those in `states`, most
     /// recently updated first: the first rows of [`CacheDb::pulls`], without reading the rest
     /// (closed PRs stay cached, so a busy repository has thousands).
@@ -802,6 +802,8 @@ impl CacheDb {
         Ok(pulls)
     }
 
+    /// Deletes `repo`'s PR list rows that a fresh first page of one list no longer contains:
+    /// rows in one of `states` whose number is not in `kept`, and, when the list has more
     /// pages (`since` is the oldest `updated_at` on the page), only those updated after it.
     /// Such a row left the list on GitHub (an open PR that closed, a closed one reopened):
     /// lists are ordered by `updated_at`, newest first, so a row still in the list and newer
@@ -861,6 +863,9 @@ impl CacheDb {
         if entries.is_empty() {
             return Ok(());
         }
+        // The last entry given for an item is the one that stays.
+        let mut wanted: HashMap<(&str, &str, &str, u32), &SearchEntry> =
+            entries.iter().map(|entry| (entry.item(), entry)).collect();
         self.db.write(|tx| {
             let mut replaced = Vec::new();
             let mut indexed = tx
@@ -918,9 +923,6 @@ impl CacheDb {
             let mut statement = conn.prepare(
                 "SELECT host, kind, repo, number, title, body FROM search_fts
                  WHERE search_fts MATCH ?1 ORDER BY rank LIMIT ?2",
-        // The last entry given for an item is the one that stays.
-        let mut wanted: HashMap<(&str, &str, &str, u32), &SearchEntry> =
-            entries.iter().map(|entry| (entry.item(), entry)).collect();
             )?;
             statement
                 .query_map(params![expression, limit], |row| {
@@ -979,8 +981,6 @@ impl CacheDb {
         state: Option<&str>,
     ) -> Result<Vec<CachedIssue>, StoreError> {
         self.db.read(|conn| {
-            let mut statement = conn.prepare(
-        self.db.read(|conn| {
             let mut statement = conn.prepare(&format!(
                 "SELECT {ISSUE_COLUMNS} FROM issues
                  WHERE repo_id = ?1 AND (?2 IS NULL OR state = ?2)
@@ -1015,6 +1015,8 @@ impl CacheDb {
     /// The number and title of every cached PR and issue of a repository, most recently
     /// updated first: what `#` completion offers. Reads none of the rows' JSON.
     pub fn references(&self, repo: CachedRepoId) -> Result<Vec<CachedReference>, StoreError> {
+        self.db.read(|conn| {
+            let mut statement = conn.prepare(
                 "SELECT number, title, 1 AS is_pull, updated_at FROM pulls WHERE repo_id = ?1
                  UNION ALL
                  SELECT number, title, 0, updated_at FROM issues WHERE repo_id = ?1
@@ -1665,8 +1667,6 @@ fn api_url_prefixes(host: &str) -> Vec<String> {
 const PULL_COLUMNS: &str = "repo_id, number, node_id, state, is_draft, title, author, head_ref, \
                             head_oid, updated_at, review_decision, checks_state, list_json";
 
-/// The rule of [`CacheDb::prune_pulls`] over `table` (`pulls` or `issues`, which share the
-/// `repo_id`, `number`, `state` and `updated_at` columns), inside the caller's transaction.
 const ISSUE_COLUMNS: &str = "repo_id, number, node_id, state, state_reason, title, author, \
                              updated_at, list_json";
 
@@ -1689,6 +1689,8 @@ fn newest_of_states<T>(
     Ok(found)
 }
 
+/// The rule of [`CacheDb::prune_pulls`] over `table` (`pulls` or `issues`, which share the
+/// `repo_id`, `number`, `state` and `updated_at` columns), inside the caller's transaction.
 fn prune_list_rows(
     tx: &rusqlite::Transaction<'_>,
     table: &str,
@@ -1723,8 +1725,6 @@ fn prune_list_rows(
     Ok(gone.len())
 }
 
-fn cached_pull(row: &Row<'_>) -> rusqlite::Result<CachedPull> {
-    Ok(CachedPull {
 fn cached_issue(row: &Row<'_>) -> rusqlite::Result<CachedIssue> {
     Ok(CachedIssue {
         repo: CachedRepoId(row.get(0)?),
@@ -1739,6 +1739,8 @@ fn cached_issue(row: &Row<'_>) -> rusqlite::Result<CachedIssue> {
     })
 }
 
+fn cached_pull(row: &Row<'_>) -> rusqlite::Result<CachedPull> {
+    Ok(CachedPull {
         repo: CachedRepoId(row.get(0)?),
         number: row.get(1)?,
         node_id: row.get(2)?,

@@ -803,7 +803,9 @@ impl GitHubScope for IssueListScope {
                 cache.put_detail(&CachedDetail {
                     scope: self.key(),
                     host: self.host.clone(),
-                    closed: false,
+                    // One row for every search ever typed: it ages out once not searched for
+                    // long.
+                    closed: true,
                     updated_at: now,
                     synced_at: now,
                     body,
@@ -1643,5 +1645,24 @@ mod tests {
             Vec::<u64>::new(),
             "the closed tab has no rows cached, so nothing reads"
         );
+    }
+
+    /// A search belongs to no issue: it ages out once it was not made for 90 days, where every
+    /// search ever typed used to stay in the cache.
+    #[test]
+    fn a_search_ages_out_of_the_cache() {
+        use crate::github::scope::GitHubScope as _;
+        let root = tempfile::tempdir().unwrap();
+        let cache =
+            lycoris_store::CacheDb::open(&lycoris_store::Paths::under(root.path())).unwrap();
+        let search = super::IssueListScope::new("github.com", repo(), IssueTab::Open, "label:bug");
+        let list = super::IssueList::from_page(issue_page(&[(2, 15)], false));
+        search.write_cache(&cache, &list).unwrap();
+        let days = |days| chrono::Utc::now() + chrono::TimeDelta::days(days);
+
+        cache.evict(days(89)).unwrap();
+        assert_eq!(cached_numbers(&search, &cache), [2]);
+        cache.evict(days(91)).unwrap();
+        assert_eq!(cached_numbers(&search, &cache), Vec::<u64>::new());
     }
 }

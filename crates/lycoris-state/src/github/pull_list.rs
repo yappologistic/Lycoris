@@ -645,13 +645,9 @@ fn write_search(
     cache.put_detail(&CachedDetail {
         scope: key.to_owned(),
         host: host.to_owned(),
-        closed: false,
-        updated_at: value
-            .rows
-            .iter()
-            .map(|row| row.updated_at)
-            .max()
-            .unwrap_or(now),
+        // One row for every filter ever typed: it ages out once not searched for long.
+        closed: true,
+        updated_at: now,
         synced_at: now,
         body,
     })
@@ -671,16 +667,16 @@ fn index_rows(cache: &CacheDb, host: &str, value: &PullList) -> Result<(), Store
             title: row.title.clone(),
             body: String::new(),
         })
+        .collect();
+    cache.index_search_batch(&entries)
+}
+
 /// The `state` column words ([`cached_pull`]) of the rows a list shows.
 fn cached_states(state: PullListState) -> &'static [&'static str] {
     match state {
         PullListState::Open => &["open"],
         PullListState::Closed => &["closed", "merged"],
     }
-}
-
-        .collect();
-    cache.index_search_batch(&entries)
 }
 
 /// The `pulls` table row of a fetched list row.
