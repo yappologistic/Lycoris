@@ -334,20 +334,8 @@ impl GitHubScope for PullListScope {
                 else {
                     return Ok(None);
                 };
-                let pulls = match state {
-                    PullListState::Open => cache.pulls(repo, Some("open"))?,
-                    PullListState::Closed => cache
-                        .pulls(repo, None)?
-                        .into_iter()
-                        .filter(|pull| pull.state != "open")
-                        .collect(),
-                };
-                let rows = decode_rows(
-                    pulls
-                        .iter()
-                        .take(CACHED_PULLS)
-                        .map(|pull| pull.list_json.as_bytes()),
-                );
+                let pulls = cache.newest_pulls(repo, cached_states(*state), CACHED_PULLS)?;
+                let rows = decode_rows(pulls.iter().map(|pull| pull.list_json.as_bytes()));
                 Ok((!rows.is_empty()).then(|| PullList::new(rows, None, None)))
             }
             PullQuery::Search(_) | PullQuery::Filtered { .. } => read_search(cache, &self.key()),
@@ -373,10 +361,7 @@ impl GitHubScope for PullListScope {
                 // Rows this page no longer lists left the tab (closed, merged or reopened):
                 // drop them, or the cache would draw them in the wrong tab after a restart,
                 // and the probe's 304 would keep them there.
-                let states: &[&str] = match state {
-                    PullListState::Open => &["open"],
-                    PullListState::Closed => &["closed", "merged"],
-                };
+                let states = cached_states(*state);
                 let kept: Vec<u32> = value
                     .rows
                     .iter()
@@ -686,6 +671,14 @@ fn index_rows(cache: &CacheDb, host: &str, value: &PullList) -> Result<(), Store
             title: row.title.clone(),
             body: String::new(),
         })
+/// The `state` column words ([`cached_pull`]) of the rows a list shows.
+fn cached_states(state: PullListState) -> &'static [&'static str] {
+    match state {
+        PullListState::Open => &["open"],
+        PullListState::Closed => &["closed", "merged"],
+    }
+}
+
         .collect();
     cache.index_search_batch(&entries)
 }

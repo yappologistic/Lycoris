@@ -654,6 +654,71 @@ fn an_item_twice_in_a_batch_is_indexed_once() {
     }
 }
 
+/// The newest rows of some states are the first rows of the whole list with those states.
+#[test]
+fn the_newest_rows_are_the_first_of_the_whole_list() {
+    let (_root, _paths, db) = open();
+    let this = repo(&db, "github.com", "a");
+    let other = repo(&db, "github.com", "b");
+    let states = ["open", "closed", "merged"];
+    for n in 1..=90_u32 {
+        let state = states[n as usize % 3];
+        // Every third update time is shared, so ties are ordered too.
+        let updated = i64::from(n * 7 % 30);
+        db.upsert_pull(&pull(this, n, state, updated, "x")).unwrap();
+        db.upsert_pull(&pull(other, n, state, 100, "x")).unwrap();
+        let state = states[n as usize % 2];
+        db.upsert_issues(&[issue(this, n + 100, state, updated)])
+            .unwrap();
+    }
+    for wanted in [&["open"][..], &["closed", "merged"], &states] {
+        for limit in [0, 1, 25, 1000] {
+            let mut pulls = db.pulls(this, None).unwrap();
+            pulls.retain(|pull| wanted.contains(&pull.state.as_str()));
+            pulls.truncate(limit);
+            assert_eq!(db.newest_pulls(this, wanted, limit).unwrap(), pulls);
+            let mut issues = db.issues(this, None).unwrap();
+            issues.retain(|issue| wanted.contains(&issue.state.as_str()));
+            issues.truncate(limit);
+            assert_eq!(db.newest_issues(this, wanted, limit).unwrap(), issues);
+        }
+    }
+}
+
+/// Completion gets every cached number of the repository, pull requests and issues together,
+/// most recently updated first.
+#[test]
+fn references_are_the_numbers_and_titles_of_a_repository() {
+    let (_root, _paths, db) = open();
+    let this = repo(&db, "github.com", "a");
+    let other = repo(&db, "github.com", "b");
+    db.upsert_pulls(&[
+        pull(this, 1, "merged", 10, "x"),
+        pull(this, 4, "open", 40, "x"),
+        pull(other, 9, "open", 90, "x"),
+    ])
+    .unwrap();
+    db.upsert_issues(&[issue(this, 3, "open", 30), issue(this, 2, "closed", 50)])
+        .unwrap();
+
+    let found: Vec<(u32, String, bool)> = db
+        .references(this)
+        .unwrap()
+        .into_iter()
+        .map(|reference| (reference.number, reference.title, reference.is_pull))
+        .collect();
+
+    assert_eq!(
+        found,
+        [
+            (2, "Issue 2".to_owned(), false),
+            (4, "Pull 4".to_owned(), true),
+            (3, "Issue 3".to_owned(), false),
+            (1, "Pull 1".to_owned(), true),
+        ]
+    );
+}
+
 fn issue(repo: CachedRepoId, number: u32, state: &str, updated: i64) -> CachedIssue {
     CachedIssue {
         repo,

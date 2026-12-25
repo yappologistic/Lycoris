@@ -54,8 +54,8 @@ use lycoris_ui::{
 };
 
 use super::completion::{
-    self, Candidate, PersonCandidate, Query, ReferenceCandidate, Trigger, query_at, replacement,
-    utf16_range,
+    self, Candidate, PersonCandidate, Query, ReferenceCandidate, Trigger, cached_references,
+    query_at, replacement, utf16_range,
 };
 use super::{AcceptCompletion, DismissCompletion, NextCompletion, PreviousCompletion, Submit};
 
@@ -450,34 +450,7 @@ impl Composer {
             return Task::ready(());
         };
         let repo = repo.clone();
-        let read = cx.background_spawn(async move {
-            let Ok(Some(id)) = cache.repo_id(&repo.host, &repo.owner, &repo.name) else {
-                return Vec::new();
-            };
-            let mut found: Vec<(chrono::DateTime<chrono::Utc>, ReferenceCandidate)> = Vec::new();
-            for pull in cache.pulls(id, None).unwrap_or_default() {
-                found.push((
-                    pull.updated_at,
-                    ReferenceCandidate {
-                        number: u64::from(pull.number),
-                        title: pull.title,
-                        is_pull: true,
-                    },
-                ));
-            }
-            for issue in cache.issues(id, None).unwrap_or_default() {
-                found.push((
-                    issue.updated_at,
-                    ReferenceCandidate {
-                        number: u64::from(issue.number),
-                        title: issue.title,
-                        is_pull: false,
-                    },
-                ));
-            }
-            found.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
-            found.into_iter().map(|(_, reference)| reference).collect()
-        });
+        let read = cx.background_spawn(async move { cached_references(&cache, &repo) });
         cx.spawn(async move |this, cx| {
             let references = read.await;
             this.update(cx, |this, cx| {

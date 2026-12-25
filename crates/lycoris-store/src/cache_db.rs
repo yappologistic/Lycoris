@@ -363,6 +363,17 @@ pub struct CachedIssue {
     pub list_json: String,
 }
 
+/// A cached pull request or issue as `#` completion names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedReference {
+    /// Its number.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// A pull request, not an issue.
+    pub is_pull: bool,
+}
+
 /// A notification thread as cached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedNotification {
@@ -769,6 +780,28 @@ impl CacheDb {
 
     /// Deletes `repo`'s PR list rows that a fresh first page of one list no longer contains:
     /// rows in one of `states` whose number is not in `kept`, and, when the list has more
+    /// The `limit` most recently updated PRs of a repository among those in `states`, most
+    /// recently updated first: the first rows of [`CacheDb::pulls`], without reading the rest
+    /// (closed PRs stay cached, so a busy repository has thousands).
+    pub fn newest_pulls(
+        &self,
+        repo: CachedRepoId,
+        states: &[&str],
+        limit: usize,
+    ) -> Result<Vec<CachedPull>, StoreError> {
+        let mut pulls = self.db.read(|conn| {
+            // One state at a time, so each is a walk of `pulls_by_updated` that ends at `limit`.
+            let mut statement = conn.prepare(&format!(
+                "SELECT {PULL_COLUMNS} FROM pulls WHERE repo_id = ?1 AND state = ?2
+                 ORDER BY updated_at DESC, number DESC LIMIT ?3"
+            ))?;
+            newest_of_states(&mut statement, repo, states, limit, cached_pull)
+        })?;
+        pulls.sort_by_key(|pull| std::cmp::Reverse((pull.updated_at, pull.number)));
+        pulls.truncate(limit);
+        Ok(pulls)
+    }
+
     /// pages (`since` is the oldest `updated_at` on the page), only those updated after it.
     /// Such a row left the list on GitHub (an open PR that closed, a closed one reopened):
     /// lists are ordered by `updated_at`, newest first, so a row still in the list and newer
@@ -947,23 +980,52 @@ impl CacheDb {
     ) -> Result<Vec<CachedIssue>, StoreError> {
         self.db.read(|conn| {
             let mut statement = conn.prepare(
-                "SELECT repo_id, number, node_id, state, state_reason, title, author, updated_at,
-                        list_json
-                 FROM issues WHERE repo_id = ?1 AND (?2 IS NULL OR state = ?2)
-                 ORDER BY updated_at DESC, number DESC",
+        self.db.read(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {ISSUE_COLUMNS} FROM issues
+                 WHERE repo_id = ?1 AND (?2 IS NULL OR state = ?2)
+                 ORDER BY updated_at DESC, number DESC"
+            ))?;
+            statement
+                .query_map(params![repo.0, state], cached_issue)?
+                .collect()
+        })
+    }
+
+    /// The `limit` most recently updated issues of a repository among those in `states`, as
+    /// [`CacheDb::newest_pulls`] does for PRs.
+    pub fn newest_issues(
+        &self,
+        repo: CachedRepoId,
+        states: &[&str],
+        limit: usize,
+    ) -> Result<Vec<CachedIssue>, StoreError> {
+        let mut issues = self.db.read(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {ISSUE_COLUMNS} FROM issues WHERE repo_id = ?1 AND state = ?2
+                 ORDER BY updated_at DESC, number DESC LIMIT ?3"
+            ))?;
+            newest_of_states(&mut statement, repo, states, limit, cached_issue)
+        })?;
+        issues.sort_by_key(|issue| std::cmp::Reverse((issue.updated_at, issue.number)));
+        issues.truncate(limit);
+        Ok(issues)
+    }
+
+    /// The number and title of every cached PR and issue of a repository, most recently
+    /// updated first: what `#` completion offers. Reads none of the rows' JSON.
+    pub fn references(&self, repo: CachedRepoId) -> Result<Vec<CachedReference>, StoreError> {
+                "SELECT number, title, 1 AS is_pull, updated_at FROM pulls WHERE repo_id = ?1
+                 UNION ALL
+                 SELECT number, title, 0, updated_at FROM issues WHERE repo_id = ?1
+                 ORDER BY updated_at DESC, is_pull DESC, number DESC",
             )?;
             statement
-                .query_map(params![repo.0, state], |row| {
-                    Ok(CachedIssue {
-                        repo: CachedRepoId(row.get(0)?),
-                        number: row.get(1)?,
-                        node_id: row.get(2)?,
-                        state: row.get(3)?,
-                        state_reason: row.get(4)?,
-                        title: row.get(5)?,
-                        author: row.get(6)?,
-                        updated_at: from_millis(row.get(7)?),
-                        list_json: row.get(8)?,
+                .query_map([repo.0], |row| {
+                    Ok(CachedReference {
+                        number: row.get(0)?,
+                        title: row.get(1)?,
+                        is_pull: row.get(2)?,
                     })
                 })?
                 .collect()
@@ -1605,6 +1667,28 @@ const PULL_COLUMNS: &str = "repo_id, number, node_id, state, is_draft, title, au
 
 /// The rule of [`CacheDb::prune_pulls`] over `table` (`pulls` or `issues`, which share the
 /// `repo_id`, `number`, `state` and `updated_at` columns), inside the caller's transaction.
+const ISSUE_COLUMNS: &str = "repo_id, number, node_id, state, state_reason, title, author, \
+                             updated_at, list_json";
+
+/// The rows `statement` (repository, state, limit) finds for each of `states`, one state after
+/// the other.
+fn newest_of_states<T>(
+    statement: &mut rusqlite::Statement<'_>,
+    repo: CachedRepoId,
+    states: &[&str],
+    limit: usize,
+    read: fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut found = Vec::new();
+    for state in states {
+        for row in statement.query_map(params![repo.0, state, limit], read)? {
+            found.push(row?);
+        }
+    }
+    Ok(found)
+}
+
 fn prune_list_rows(
     tx: &rusqlite::Transaction<'_>,
     table: &str,
@@ -1641,6 +1725,20 @@ fn prune_list_rows(
 
 fn cached_pull(row: &Row<'_>) -> rusqlite::Result<CachedPull> {
     Ok(CachedPull {
+fn cached_issue(row: &Row<'_>) -> rusqlite::Result<CachedIssue> {
+    Ok(CachedIssue {
+        repo: CachedRepoId(row.get(0)?),
+        number: row.get(1)?,
+        node_id: row.get(2)?,
+        state: row.get(3)?,
+        state_reason: row.get(4)?,
+        title: row.get(5)?,
+        author: row.get(6)?,
+        updated_at: from_millis(row.get(7)?),
+        list_json: row.get(8)?,
+    })
+}
+
         repo: CachedRepoId(row.get(0)?),
         number: row.get(1)?,
         node_id: row.get(2)?,

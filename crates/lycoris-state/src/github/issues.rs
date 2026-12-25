@@ -625,6 +625,15 @@ struct CachedSearch {
     counts: Option<StateCounts>,
 }
 
+/// The `state` words ([`state_words`]) of the cached rows a list shows.
+fn cached_states(states: IssueStates) -> &'static [&'static str] {
+    match states {
+        IssueStates::Open => &["open"],
+        IssueStates::Closed => &["closed"],
+        IssueStates::All => &["open", "closed"],
+    }
+}
+
 /// The cache's `state` and `state_reason` words for an issue state.
 fn state_words(state: IssueState) -> (&'static str, Option<&'static str>) {
     use lycoris_github::CloseReason;
@@ -681,11 +690,6 @@ impl GitHubScope for IssueListScope {
                 else {
                     return Ok(None);
                 };
-                let state = match states {
-                    IssueStates::Open => Some("open"),
-                    IssueStates::Closed => Some("closed"),
-                    IssueStates::All => None,
-                };
                 if let Some(body) = cache.detail(&self.pinned_key())?
                     && let Ok(rows) = serde_json::from_slice::<Vec<String>>(&body.body)
                 {
@@ -695,9 +699,8 @@ impl GitHubScope for IssueListScope {
                         .collect();
                 }
                 cache
-                    .issues(repo, state)?
+                    .newest_issues(repo, cached_states(*states), CACHED_ROWS)?
                     .into_iter()
-                    .take(CACHED_ROWS)
                     .map(|issue| issue.list_json)
                     .collect()
             }
@@ -766,11 +769,7 @@ impl GitHubScope for IssueListScope {
                 // Rows this page no longer lists left the tab (closed or reopened): drop them,
                 // or the cache would draw them in the wrong tab after a restart, and the
                 // probe's 304 would keep them there.
-                let states: &[&str] = match states {
-                    IssueStates::Open => &["open"],
-                    IssueStates::Closed => &["closed"],
-                    IssueStates::All => &["open", "closed"],
-                };
+                let states = cached_states(*states);
                 let kept: Vec<u32> = rows.iter().map(|row| row.number).collect();
                 let oldest = rows.iter().map(|row| row.updated_at).min();
                 let since = match (&value.next, oldest) {
