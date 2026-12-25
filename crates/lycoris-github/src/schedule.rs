@@ -35,6 +35,10 @@
 //! [`ApiError::RateLimited`](crate::ApiError::RateLimited) with the time requests may resume.
 //! Callers decide when to ask again; nothing is retried here.
 //!
+//! GitHub names a reset by its own clock. When its `Date` and this computer's clock are more
+//! than a minute apart, the times in the answer's headers are moved to the local clock first,
+//! so a wrong clock neither skips a wait nor stretches it.
+//!
 //! Time comes from a [`Clock`]: [`HttpTransport::clock`](crate::HttpTransport::clock) in the
 //! app, [`ManualClock`] in tests, so waits are tested without real time passing.
 //!
@@ -244,6 +248,7 @@ impl Shared {
             self.clock.sleep(wait).await;
         }
         permit.sent = true;
+        let streamed = matches!(payload, Payload::Download(..));
         let response = match payload {
             Payload::Plain => self.transport.send(request).await,
             Payload::Download(sink, progress) => {
@@ -255,9 +260,14 @@ impl Shared {
                     .await
             }
         };
-        if let Ok(response) = &response {
-            self.observe(&lane, resource, budget, response);
-        }
+        let response = response.map(|mut response| {
+            // A download's answer is as old as its body is long, so its `Date` says nothing.
+            if !streamed {
+                rate_limit::to_local_clock(&mut response.headers, self.clock.now());
+            }
+            self.observe(&lane, resource, budget, &response);
+            response
+        });
         drop(permit);
         response
     }
