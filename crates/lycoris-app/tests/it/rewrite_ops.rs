@@ -506,3 +506,39 @@ fn the_update_setting_row_saves_each_choice(cx: &mut TestAppContext) {
         assert_eq!(saved(&app), expected);
     }
 }
+
+/// The button says that the working tree is being read. Going back to the stash's own files
+/// draws neither an empty list nor an empty diff on the way.
+#[gpui::test]
+fn comparing_a_stash_gives_a_sign_and_going_back_is_there_at_once(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(STASH_THEN_EDIT, cx);
+    keys(cx, "ctrl-h");
+    let screen: Entity<StashesScreen> = app
+        .shell
+        .read_with(cx, |shell, _| shell.screen_view(Screen::Stashes))
+        .expect("the screen was built")
+        .downcast::<StashesScreen>()
+        .expect("a stashes screen");
+    let files = |cx: &mut VisualTestContext| {
+        let files = screen.read_with(cx, |screen, _| screen.selected_files())?;
+        Some(files.iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    let toggle = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| screen.update(cx, StashesScreen::toggle_compare));
+    };
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("stash-compare").unwrap().size.width;
+
+    let at_rest = width(cx);
+    toggle(cx);
+    let reading = width(cx);
+    cx.run_until_parked();
+    assert_eq!(files(cx), Some(vec!["a.txt".into(), "b.txt".into()]));
+
+    toggle(cx);
+    let shows_diff = screen.read_with(cx, |screen, cx| {
+        screen.diff_pane().read(cx).diff(cx).is_some()
+    });
+    assert_eq!(files(cx), Some(vec!["a.txt".into()]), "its own files");
+    assert!(shows_diff, "the diff went away");
+    assert!(reading > at_rest, "the button gave no sign");
+}
