@@ -62,7 +62,8 @@ impl Tone {
 ///
 /// It slides in when first rendered. The owner shows one at a time, anchors it 16 px above
 /// the status bar at the sheet's left edge, and removes it after `motion::TOAST_DISMISS`
-/// (`TOAST_DISMISS_WITH_ACTION` with an action), pausing while hovered. Errors that need
+/// (`TOAST_DISMISS_WITH_ACTION` with an action), pausing while hovered; it may draw it
+/// [`Toast::leaving`] for `motion::TOAST_EXIT` more. Errors that need
 /// reading use a [`Banner`] instead.
 #[derive(IntoElement)]
 pub struct Toast {
@@ -70,6 +71,8 @@ pub struct Toast {
     message: SharedString,
     tone: Tone,
     action: Option<(SharedString, ClickHandler)>,
+    /// How opaque it still is while it leaves.
+    leaving: Option<f32>,
 }
 
 impl Toast {
@@ -80,6 +83,7 @@ impl Toast {
             message: message.into(),
             tone: Tone::Info,
             action: None,
+            leaving: None,
         }
     }
 
@@ -100,6 +104,14 @@ impl Toast {
         self.action = Some((label.into(), Box::new(handler)));
         self
     }
+
+    /// Draws the toast as it leaves, `opacity` (0–1) of it still showing: in place, without
+    /// its entrance, its button a picture that no longer acts.
+    #[must_use]
+    pub fn leaving(mut self, opacity: f32) -> Self {
+        self.leaving = Some(opacity.clamp(0.0, 1.0));
+        self
+    }
 }
 
 impl fmt::Debug for Toast {
@@ -117,6 +129,7 @@ impl RenderOnce for Toast {
         let theme = cx.theme();
         let colors = theme.colors;
         let show_icon = matches!(self.tone, Tone::Danger | Tone::Warning);
+        let leaving = self.leaving;
         let toast = div()
             .relative()
             .flex()
@@ -147,27 +160,39 @@ impl RenderOnce for Toast {
             )
             .when_some(self.action, |toast, (label, handler)| {
                 // Pull the button to the edge so its fill lines up with the toast's padding.
+                // The button of a leaving toast has another id: nothing finds it, and Tab
+                // focus on the real one ends with the toast.
+                let name = if leaving.is_some() {
+                    "left"
+                } else {
+                    "action"
+                };
                 toast.child(
                     div().mr_neg_1p5().child(
-                        Button::new((self.id.clone(), "action"), label)
+                        Button::new((self.id.clone(), name), label)
                             .ghost()
                             .size(ButtonSize::Sm)
                             .surface(Surface::Raised)
-                            .on_click(handler),
+                            .when(leaving.is_none(), |button| button.on_click(handler)),
                     ),
                 )
             });
+        if let Some(opacity) = leaving {
+            return toast.opacity(opacity).into_any_element();
+        }
 
         // Under reduced motion GPUI draws the end state at once.
-        toast.with_animation(
-            (self.id, "enter"),
-            Animation::new(motion::TOAST_ENTER).with_easing(motion::ease_out),
-            |toast, delta| {
-                toast
-                    .opacity(delta)
-                    .top(metrics::TOAST_ENTER_OFFSET * (1.0 - delta))
-            },
-        )
+        toast
+            .with_animation(
+                (self.id, "enter"),
+                Animation::new(motion::TOAST_ENTER).with_easing(motion::ease_out),
+                |toast, delta| {
+                    toast
+                        .opacity(delta)
+                        .top(metrics::TOAST_ENTER_OFFSET * (1.0 - delta))
+                },
+            )
+            .into_any_element()
     }
 }
 

@@ -4,12 +4,14 @@
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, Modifiers,
+    AppContext as _, Context, ElementId, Hsla, InteractiveElement as _, IntoElement, Modifiers,
     ParentElement as _, Pixels, Point, Render, Rgba, Styled as _, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
 use lycoris_theme::motion;
-use lycoris_ui::{Button, HoverFill as _, Tooltip, TooltipExt as _};
+use lycoris_ui::{
+    Button, Dialog, HoverFill as _, Toast, Tooltip, TooltipExt as _, dialog::closing_scrim,
+};
 
 use crate::support::init;
 
@@ -211,6 +213,110 @@ fn a_filled_button_moves_from_its_fill_to_its_hover_fill(cx: &mut TestAppContext
         value >= low.min(high) - 1e-3 && value <= low.max(high) + 1e-3
     };
     assert!(between(rest.r, first.r, hover.r) && first != hover);
+}
+
+/// Which dialog is open, if any, over a window that draws the scrim's rest as the app does.
+fn dialogs(
+    name: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut Context<'_, Scene<Option<&'static str>>>,
+) -> gpui::AnyElement {
+    let content = match name {
+        Some(name) => Some(
+            Dialog::new(ElementId::from(name), name)
+                .child("Body")
+                .into_any_element(),
+        ),
+        None => closing_scrim(window, cx),
+    };
+    div().size_full().children(content).into_any_element()
+}
+
+/// How opaque the scrim, the only quad over the whole window with an alpha, is.
+fn scrim(cx: &mut VisualTestContext) -> f32 {
+    cx.update(|window, _| {
+        let size = window.viewport_size().scale(window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.bounds.size == size)
+            .filter_map(|quad| quad.background.as_solid())
+            .map(|fill| fill.a)
+            .fold(0., f32::max)
+    })
+}
+
+#[gpui::test]
+fn the_scrim_stays_put_while_one_dialog_replaces_another(cx: &mut TestAppContext) {
+    let (scene, cx) = open(None, dialogs, cx);
+    let show = |name: Option<&'static str>, cx: &mut VisualTestContext| {
+        scene.update(cx, |scene, cx| {
+            scene.state = name;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    assert_eq!(scrim(cx), 0.);
+    show(Some("first"), cx);
+    frames_until_settled(cx);
+    let full = scrim(cx);
+    assert!(full > 0.2, "{full}");
+
+    show(Some("second"), cx);
+    assert_eq!(scrim(cx), full, "the scrim flashed");
+    frames_until_settled(cx);
+
+    // Closed: it fades from where it is, and then nothing is left to draw.
+    show(None, cx);
+    assert!(scrim(cx) > full * 0.9);
+    frame_after(FRAME, cx);
+    let fading = scrim(cx);
+    assert!(fading > 0. && fading < full, "{fading}");
+    // A dialog opened meanwhile turns it round.
+    show(Some("third"), cx);
+    assert!((scrim(cx) - fading).abs() < 0.01);
+    frames_until_settled(cx);
+    show(None, cx);
+    frames_until_settled(cx);
+    assert_eq!(scrim(cx), 0.);
+    assert!(!frame_after(FRAME, cx));
+}
+
+fn toast(
+    opacity: Option<f32>,
+    _: &mut Window,
+    _: &mut Context<'_, Scene<Option<f32>>>,
+) -> gpui::AnyElement {
+    let toast = Toast::new("toast", "Saved").action("Open", |_, _, _| panic!("it still acts"));
+    match opacity {
+        Some(opacity) => toast.leaving(opacity),
+        None => toast,
+    }
+    .into_any_element()
+}
+
+#[gpui::test]
+fn a_leaving_toast_keeps_its_place_and_does_nothing(cx: &mut TestAppContext) {
+    let (scene, cx) = open(None, toast, cx);
+    frames_until_settled(cx);
+    let quads = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .map(|quad| quad.bounds)
+                .collect::<Vec<_>>()
+        })
+    };
+    let (shown, button) = (quads(cx), center("toast-action", cx));
+    scene.update(cx, |scene, cx| {
+        scene.state = Some(0.5);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(quads(cx), shown);
+    assert!(cx.debug_bounds("toast-action").is_none());
+    cx.simulate_click(button, Modifiers::none());
 }
 
 /// Two buttons with tooltips.
