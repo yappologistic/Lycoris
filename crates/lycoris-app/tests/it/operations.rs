@@ -413,6 +413,39 @@ fn stash_and_retry_merges_then_puts_the_local_changes_back(cx: &mut TestAppConte
     assert_eq!(banners(cx), []);
 }
 
+/// An ignored file in the way of a fast-forward is named; "Stash and retry" keeps it in
+/// Stashes and says so.
+#[gpui::test]
+fn stash_and_retry_keeps_an_ignored_file_the_merge_replaces(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write .gitignore /local.conf\ncommit first\nswitch -c feature\n\
+         write local.conf shared\ngit add -f local.conf\ngit commit -q -m track\n\
+         switch main\nwrite local.conf mine",
+        cx,
+    );
+    merge(&app, "feature", cx);
+    assert_eq!(app.repo().read("local.conf"), b"mine\n");
+    let banner = banners(cx).pop().expect("a banner names the file");
+    assert_eq!(
+        banner.title.as_ref(),
+        "Local changes would be overwritten in 1 file: local.conf"
+    );
+
+    press(&banner, &NoticeAction::Custom(STASH_AND_RETRY.into()), cx);
+    assert_eq!(app.repo().read("local.conf"), b"shared\n");
+    assert_eq!(
+        app.repo().git(&["show", "stash@{0}^3:local.conf"]),
+        "mine\n"
+    );
+    let said = notices(cx).read_with(cx, |notices, _| {
+        notices.notices().iter().any(|notice| {
+            notice.title.as_ref()
+                == "Files that git ignores here were in the way; they're in Stashes"
+        })
+    });
+    assert!(said);
+}
+
 #[gpui::test]
 fn stash_and_retry_keeps_the_stash_when_the_changes_conflict(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(

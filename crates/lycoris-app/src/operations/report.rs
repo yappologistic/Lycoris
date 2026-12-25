@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use bstr::ByteSlice as _;
+use bstr::{BString, ByteSlice as _};
 use gpui::{App, Entity, Global, SharedString, Window};
 use lycoris_git::{GitError, IntegrationOutcome, Oid, Operation, StashOutcome};
 use lycoris_state::{
@@ -82,14 +82,13 @@ pub fn report_integration(
             remember_stop(model, Some(Stop::CommitFailed(output.clone())), cx);
         }
         IntegrationOutcome::WouldOverwrite { paths } => {
-            let paths: Vec<String> = paths
-                .iter()
-                .map(|path| path.to_str_lossy().into_owned())
-                .collect();
-            post_overwrite(repo, &paths, rerun, cx);
+            post_overwrite(repo, paths, rerun, cx);
         }
     }
 }
+
+/// How many paths the banner's "Details" list.
+const DETAILED_PATHS: usize = 200;
 
 /// The banner title for local changes in the way of `paths`.
 pub fn overwrite_title(paths: &[String]) -> String {
@@ -119,24 +118,38 @@ fn remember_stop(model: &Entity<RepositoryModel>, stop: Option<Stop>, cx: &mut A
     }
 }
 
-/// The re-run behind each repository's "would be overwritten" banner. One banner per
-/// repository: a newer one replaces the older.
+/// The re-run behind each repository's "would be overwritten" banner, and the paths in its
+/// way. One banner per repository: a newer one replaces the older.
 #[derive(Default)]
-struct Overwrites(HashMap<RepoId, (NoticeId, Rerun)>);
+struct Overwrites(HashMap<RepoId, (NoticeId, Rerun, Vec<BString>)>);
 
 impl Global for Overwrites {}
 
 /// Posts the "would be overwritten" banner for `repo`, replacing an earlier one.
-fn post_overwrite(repo: RepoId, paths: &[String], rerun: Option<Rerun>, cx: &mut App) {
-    let mut notice = NewNotice::warning(overwrite_title(paths))
-        .detail(paths.join("\n"))
+fn post_overwrite(repo: RepoId, paths: &[BString], rerun: Option<Rerun>, cx: &mut App) {
+    let named: Vec<String> = paths
+        .iter()
+        .map(|path| path.to_str_lossy().into_owned())
+        .collect();
+    let mut detail = named
+        .iter()
+        .take(DETAILED_PATHS)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if named.len() > DETAILED_PATHS {
+        // A folder of made files can hold tens of thousands.
+        detail.push_str(&format!("\nand {} more", named.len() - DETAILED_PATHS));
+    }
+    let mut notice = NewNotice::warning(overwrite_title(&named))
+        .detail(detail)
         .placement(Placement::Banner)
         .scope(repo);
     if rerun.is_some() {
         notice = notice.action(NoticeAction::Custom(STASH_AND_RETRY.into()));
     }
     let previous = cx.default_global::<Overwrites>().0.remove(&repo);
-    if let Some((previous, _)) = previous {
+    if let Some((previous, ..)) = previous {
         let notices = AppState::global(cx).notices.clone();
         notices.update(cx, |notices, cx| notices.dismiss(previous, cx));
     }
@@ -144,13 +157,14 @@ fn post_overwrite(repo: RepoId, paths: &[String], rerun: Option<Rerun>, cx: &mut
     if let Some(rerun) = rerun {
         cx.default_global::<Overwrites>()
             .0
-            .insert(repo, (id, rerun));
+            .insert(repo, (id, rerun, paths.to_vec()));
     }
 }
 
 /// The "Stash and retry" button: stashes every local change (untracked files included, since
 /// git also refuses to overwrite those), re-runs the blocked job, then puts the changes back
-/// ("auto-restore after").
+/// ("auto-restore after"). Ignored files in the way are stashed in an entry of their own, which
+/// is kept: the job's result has files of the same names.
 ///
 /// The restore is queued right behind the re-run job, so it runs once that job is done:
 ///
@@ -166,8 +180,8 @@ pub(crate) fn stash_and_retry(notice: &Notice, window: &mut Window, cx: &mut App
     let Some(repo) = notice.scope else {
         return;
     };
-    let rerun = match cx.default_global::<Overwrites>().0.get(&repo) {
-        Some((id, rerun)) if *id == notice.id => rerun.clone(),
+    let (rerun, paths) = match cx.default_global::<Overwrites>().0.get(&repo) {
+        Some((id, rerun, paths)) if *id == notice.id => (rerun.clone(), paths.clone()),
         _ => {
             tracing::warn!(?repo, "this banner's job can no longer be re-run");
             return;
@@ -185,9 +199,11 @@ pub(crate) fn stash_and_retry(notice: &Notice, window: &mut Window, cx: &mut App
     let notices = AppState::global(cx).notices.clone();
     notices.update(cx, |notices, cx| notices.dismiss(notice.id, cx));
 
-    let job = Job::local("Stashing local changes", |job| {
-        job.repository()
-            .stash_push(Some("Stashed by Lycoris before retrying"), true)
+    let job = Job::local("Stashing local changes", move |job| {
+        let repository = job.repository();
+        let ignored = repository.stash_ignored(IGNORED_STASH, &paths)?;
+        let changes = repository.stash_push(Some("Stashed by Lycoris before retrying"), true)?;
+        Ok::<_, GitError>((changes, ignored.is_some()))
     });
     let task = model.update(cx, |model, cx| model.enqueue(job, cx));
     let window_handle = window.window_handle();
@@ -198,7 +214,17 @@ pub(crate) fn stash_and_retry(notice: &Notice, window: &mut Window, cx: &mut App
         };
         let _ = window_handle.update(cx, |_, window, cx| {
             rerun(window, cx);
-            let Some(stash) = outcome.value else {
+            let (stash, kept_ignored) = outcome.value;
+            if kept_ignored {
+                notices::post(
+                    NewNotice::info(
+                        "Files that git ignores here were in the way; they're in Stashes",
+                    )
+                    .scope(repo),
+                    cx,
+                );
+            }
+            let Some(stash) = stash else {
                 // Nothing needed stashing after all.
                 return;
             };
@@ -216,6 +242,9 @@ pub(crate) fn stash_and_retry(notice: &Notice, window: &mut Window, cx: &mut App
     })
     .detach();
 }
+
+/// The message of the stash that keeps ignored files out of the way of a retry.
+const IGNORED_STASH: &str = "Ignored files, stashed by Lycoris before retrying";
 
 /// Whether a job of `repo` is waiting or running.
 fn has_queued_job(repo: RepoId, cx: &App) -> bool {

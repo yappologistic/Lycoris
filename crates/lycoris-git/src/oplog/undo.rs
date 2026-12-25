@@ -9,6 +9,7 @@ use bstr::{BStr, BString, ByteSlice as _};
 use super::paths::Store;
 use super::{OpKind, OpRecord, PathState, Snapshot, StashEntry};
 use crate::branch::branch_ref;
+use crate::checkout::KEEP_IGNORED;
 use crate::{GitError, Head, Interrupt, Oid, Operation, Repository};
 
 /// Why an entry cannot be undone now. Every variant except [`UndoBlocked::Git`] is a state
@@ -287,7 +288,7 @@ impl Repository {
                         .changed_between(&from.to_string(), &to.to_string())?
                         .is_empty();
                 if !same_tree {
-                    self.check_tree_move(from, to)?;
+                    self.check_tree_move(from, to, false)?;
                     // `reset --keep` moves the current branch itself.
                     if let Some(branch) = head_after.branch_name() {
                         let current = branch_ref(branch);
@@ -304,12 +305,10 @@ impl Repository {
                 let moved = stashes
                     .as_ref()
                     .and_then(|(before, after)| stash_move(before, after));
-                // Stashing first leaves nothing in the way.
+                // Stashing first leaves only ignored files in the way.
                 let stashing = matches!(moved, Some(StashMove::Store(_)));
-                if let (false, Some(from), Some(to)) =
-                    (stashing, head_after.oid(), head_before.oid())
-                {
-                    self.check_tree_move(from, to)?;
+                if let (Some(from), Some(to)) = (head_after.oid(), head_before.oid()) {
+                    self.check_tree_move(from, to, stashing)?;
                 }
                 // Refs created by the checkout (a tracking branch) can only be deleted once
                 // `HEAD` has left them; refs it deleted must exist before `HEAD` returns.
@@ -516,22 +515,39 @@ impl Repository {
     }
 
     /// Refuses a move of `HEAD` from commit `from` to `to` that would rewrite a file with
-    /// staged, unstaged or untracked changes (git's own rule for `reset --keep` and `switch`).
-    fn check_tree_move(&self, from: Oid, to: Oid) -> Result<(), UndoBlocked> {
+    /// staged, unstaged or untracked changes (git's own rule for `reset --keep` and `switch`),
+    /// or an ignored one, which git replaces without asking. `stashing`: all but the ignored
+    /// files are stashed before.
+    fn check_tree_move(&self, from: Oid, to: Oid, stashing: bool) -> Result<(), UndoBlocked> {
         if from == to {
             return Ok(());
         }
-        let differing: HashSet<BString> = self
-            .changed_between(&from.to_string(), &to.to_string())?
-            .into_iter()
-            .collect();
         let status = self.status(&Interrupt::new())?;
-        let in_the_way: Vec<BString> = status
+        // Each changed path and the folders it is in.
+        let changed: HashSet<&[u8]> = status
             .entries
             .iter()
-            .map(|entry| entry.path.clone())
-            .filter(|path| differing.contains(path))
+            .flat_map(|entry| {
+                let path: &[u8] = &entry.path;
+                let folders = path.find_iter(b"/").filter_map(|end| path.get(..end));
+                folders.chain([path]).collect::<Vec<_>>()
+            })
             .collect();
+        let index = self.read_index()?;
+        let mut in_the_way: Vec<BString> = self
+            .changed_between(&from.to_string(), &to.to_string())?
+            .into_iter()
+            .filter(|path| {
+                if changed.contains(path.as_slice()) {
+                    return !stashing;
+                }
+                // Neither changed nor tracked, but there: ignored.
+                index.entry_by_path(path.as_bstr()).is_none()
+                    && std::fs::symlink_metadata(self.worktree_path(path.as_bstr())).is_ok()
+            })
+            .collect();
+        in_the_way.sort_unstable();
+        in_the_way.dedup();
         if in_the_way.is_empty() {
             Ok(())
         } else {
@@ -544,11 +560,23 @@ impl Repository {
         let command = match head {
             Head::Branch { name, .. } => self
                 .git()
-                .args(["switch", "--quiet", "--no-guess", "--end-of-options"])
+                .args([
+                    "switch",
+                    KEEP_IGNORED,
+                    "--quiet",
+                    "--no-guess",
+                    "--end-of-options",
+                ])
                 .arg(OsStr::from_bytes(name)),
             Head::Detached { oid } => self
                 .git()
-                .args(["switch", "--quiet", "--detach", "--end-of-options"])
+                .args([
+                    "switch",
+                    KEEP_IGNORED,
+                    "--quiet",
+                    "--detach",
+                    "--end-of-options",
+                ])
                 .arg(oid.to_string()),
             Head::Unborn { name } => self
                 .git()
