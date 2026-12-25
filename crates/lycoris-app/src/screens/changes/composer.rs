@@ -240,18 +240,59 @@ impl Signing {
 }
 
 /// What a problem line offers besides Details.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum ProblemAction {
     /// A hook rejected the commit: commit again without hooks.
     CommitWithoutHooks {
         /// Push after committing (Ctrl+Shift+Enter started it).
         push: bool,
+        /// Where the refused commit was to go. The offer ends when something else is
+        /// checked out.
+        onto: Place,
     },
     /// The filter hides staged files: commit them too.
     CommitAll {
         /// Push after committing (Ctrl+Shift+Enter started it).
         push: bool,
     },
+}
+
+impl ProblemAction {
+    /// The button's id and label.
+    fn button(&self) -> (&'static str, String) {
+        match self {
+            ProblemAction::CommitWithoutHooks { push: false, .. } => {
+                ("commit-without-hooks", "Commit without hooks".to_owned())
+            }
+            ProblemAction::CommitWithoutHooks { push: true, onto } => {
+                let label = match &onto.branch {
+                    Some(branch) => {
+                        let branch = crate::sync::shortened(branch);
+                        format!("Commit without hooks, then push {branch}")
+                    }
+                    None => "Commit without hooks, then push".to_owned(),
+                };
+                ("commit-without-hooks", label)
+            }
+            ProblemAction::CommitAll { .. } => ("commit-all", "Commit all".to_owned()),
+        }
+    }
+}
+
+/// What a commit is put on: the branch checked out and its last commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    branch: Option<SharedString>,
+    head: Option<Oid>,
+}
+
+impl Place {
+    fn of(context: &CommitContext) -> Place {
+        Place {
+            branch: context.branch.clone(),
+            head: context.head,
+        }
+    }
 }
 
 /// Why the last commit attempt made no commit, shown under the button.
@@ -605,6 +646,16 @@ impl Composer {
             && self.problem.as_ref().is_some_and(|problem| {
                 matches!(problem.action, Some(ProblemAction::CommitAll { .. }))
             })
+        {
+            self.problem = None;
+        }
+        // So is the way past a hook about the branch and the commit the refused commit was for:
+        // anywhere else it would commit, and push, what was never meant to go there.
+        if let Some(Problem {
+            action: Some(ProblemAction::CommitWithoutHooks { onto, .. }),
+            ..
+        }) = &self.problem
+            && *onto != Place::of(&context)
         {
             self.problem = None;
         }
@@ -1852,11 +1903,12 @@ impl Composer {
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         self.problem = None;
         let sent = self.draft(cx);
+        let onto = Place::of(&self.context);
         let work = cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 if let Some(Committing { sent, .. }) = this.committing.remove(&target) {
-                    this.finish_commit(&model, result, &sent, push, cx);
+                    this.finish_commit(&model, result, &sent, push, onto, cx);
                 }
             })
             .ok();
@@ -1875,6 +1927,7 @@ impl Composer {
         result: Result<JobOutcome<(CommitOutcome, bool)>, JobError>,
         sent: &Draft,
         push: bool,
+        onto: Place,
         cx: &mut Context<'_, Self>,
     ) {
         // A failed job was posted by the queue, a cancelled one changed nothing; the draft stays
@@ -1943,8 +1996,10 @@ impl Composer {
                     Some(hook) => format!("The {hook} hook rejected the commit"),
                     None => "A hook rejected the commit".to_owned(),
                 };
+                // Another branch was checked out while the hook ran: only the refusal is said.
+                let still_there = !shown || onto == Place::of(&self.context);
                 Some(Problem {
-                    action: Some(ProblemAction::CommitWithoutHooks { push }),
+                    action: still_there.then_some(ProblemAction::CommitWithoutHooks { push, onto }),
                     ..Problem::failed(title, output)
                 })
             }
@@ -2198,22 +2253,14 @@ impl Composer {
         } else {
             theme.colors.danger
         };
-        let action = problem.action.map(|action| {
-            let (id, label) = match action {
-                ProblemAction::CommitWithoutHooks { push: false } => {
-                    ("commit-without-hooks", "Commit without hooks")
-                }
-                ProblemAction::CommitWithoutHooks { push: true } => {
-                    ("commit-without-hooks", "Commit without hooks, then push")
-                }
-                ProblemAction::CommitAll { .. } => ("commit-all", "Commit all"),
-            };
+        let action = problem.action.clone().map(|action| {
+            let (id, label) = action.button();
             Button::new(id, label)
                 .ghost()
                 .size(ButtonSize::Sm)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
-                        ProblemAction::CommitWithoutHooks { push } => {
+                        ProblemAction::CommitWithoutHooks { push, .. } => {
                             this.options.no_verify = true;
                             this.commit(push, window, cx);
                         }

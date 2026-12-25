@@ -815,6 +815,39 @@ fn commit_and_push_past_a_failing_hook_pushes_too(cx: &mut TestAppContext) {
     assert_eq!(origin.rev_parse(branch.trim()), head);
 }
 
+/// The way past a hook belongs to the branch the commit was refused on: after a switch it
+/// would commit to the other branch, and push that one.
+#[gpui::test]
+fn the_way_past_a_hook_goes_with_the_branch_it_was_offered_on(cx: &mut TestAppContext) {
+    let origin = TestRepo::new_bare();
+    let seed = TestRepo::clone_of(&origin);
+    seed.run("write a.txt one\ncommit initial\ngit push -q origin HEAD");
+    let repo = TestRepo::clone_of(&origin);
+    repo.run(
+        "git switch -q -c feature
+         write .git/hooks/pre-commit #!/bin/sh\\nexit 1\\n
+         chmod +x .git/hooks/pre-commit
+         write a.txt two",
+    );
+    let (app, cx) = TestApp::with(repo, cx);
+    cx.run_until_parked();
+    let before = app.repo().rev_parse("main");
+    keys(cx, "space");
+    write_message(cx, "For the feature", "");
+    keys(cx, "ctrl-shift-enter");
+    assert!(cx.debug_bounds("commit-without-hooks").is_some());
+
+    app.repo().git(&["switch", "-q", "main"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    cx.run_until_parked();
+    if let Some(button) = cx.debug_bounds("commit-without-hooks") {
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert_eq!(app.repo().rev_parse("main"), before, "nothing goes to main");
+    assert_eq!(origin.rev_parse("main"), before);
+}
+
 #[gpui::test]
 fn a_clean_repository_shows_the_empty_state_and_keeps_keys_working(cx: &mut TestAppContext) {
     let (app, cx) = open("write a.txt one\ncommit initial", cx);
