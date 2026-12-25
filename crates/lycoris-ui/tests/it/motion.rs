@@ -403,7 +403,13 @@ fn a_leaving_toast_keeps_its_place_and_does_nothing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(quads(cx), shown);
     assert!(cx.debug_bounds("toast-action").is_none());
+    point_at(button, cx);
+    assert_eq!(quads(cx), shown, "it does not light up");
     cx.simulate_click(button, Modifiers::none());
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        assert_eq!(window.focused(cx), None, "Tab passes it by");
+    });
 }
 
 /// Two buttons with tooltips.

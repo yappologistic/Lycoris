@@ -160,8 +160,7 @@ impl RenderOnce for Toast {
             )
             .when_some(self.action, |toast, (label, handler)| {
                 // Pull the button to the edge so its fill lines up with the toast's padding.
-                // The button of a leaving toast has another id: nothing finds it, and Tab
-                // focus on the real one ends with the toast.
+                // The button of a leaving toast has another id: nothing finds it.
                 let name = if leaving.is_some() {
                     "left"
                 } else {
@@ -173,7 +172,8 @@ impl RenderOnce for Toast {
                             .ghost()
                             .size(ButtonSize::Sm)
                             .surface(Surface::Raised)
-                            .when(leaving.is_none(), |button| button.on_click(handler)),
+                            .picture(leaving.is_some())
+                            .on_click(handler),
                     ),
                 )
             });
