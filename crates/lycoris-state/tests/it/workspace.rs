@@ -175,6 +175,48 @@ async fn a_removed_repository_stops_being_warm(cx: &mut TestAppContext) {
     assert_eq!(active(&workspace, cx), None);
 }
 
+/// Quitting while a removal could still be undone keeps it removed.
+#[gpui::test]
+async fn a_repository_put_aside_is_gone_after_a_quit(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let added = add(&workspace, repo.path(), cx).await.unwrap();
+
+    workspace.update(cx, |workspace, cx| workspace.put_aside(added.id, cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1, "undoable");
+    cx.quit();
+    assert_eq!(fixture.services.db.repos().unwrap(), Vec::new());
+}
+
+/// Adding the folder again while its removal could still be undone brings it back, and it is
+/// not deleted behind the user's back afterwards.
+#[gpui::test]
+async fn adding_a_repository_put_aside_brings_it_back(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let added = add(&workspace, repo.path(), cx).await.unwrap();
+    workspace
+        .update(cx, |workspace, cx| {
+            workspace.set_alias(added.id, "Mine", cx)
+        })
+        .await
+        .unwrap();
+
+    workspace.update(cx, |workspace, cx| workspace.put_aside(added.id, cx));
+    let again = add(&workspace, repo.path(), cx).await.unwrap();
+    assert_eq!(again.id, added.id);
+    let forgotten = workspace.update(cx, |workspace, cx| workspace.forget(added.id, cx));
+    forgotten.await.unwrap();
+
+    assert_eq!(active(&workspace, cx), Some(added.id));
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1);
+    let alias = workspace.read_with(cx, |workspace, _| workspace.alias(added.id).cloned());
+    assert_eq!(alias.as_deref(), Some("Mine"));
+}
+
 #[gpui::test]
 async fn a_moved_repository_is_located(cx: &mut TestAppContext) {
     let repo = TestRepo::script("write a.txt one\ncommit first");

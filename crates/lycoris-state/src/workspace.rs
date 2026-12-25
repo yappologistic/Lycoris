@@ -25,15 +25,15 @@
 //! # Threading
 //!
 //! A GPUI entity. Discovery and database writes run on the background executor; the list in
-//! memory changes on the UI thread, at once for removals (the toast offers undo by adding the
-//! folder again).
+//! memory changes on the UI thread, at once for removals. What the database holds for a removed
+//! repository goes once its removal can no longer be undone ([`Workspace::put_aside`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use futures::channel::oneshot;
-use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
+use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task};
 use lycoris_git::{OpenError, Repository};
 use lycoris_store::{
     AccountKey, BranchPin, BranchSort, DataDb, RepoEntry, RepoId, StoreError, clean_alias,
@@ -114,10 +114,14 @@ pub struct Workspace {
     branch_pins: BranchPins,
     /// For each listed linked worktree, the folder of its repository's main worktree.
     worktree_mains: HashMap<RepoId, PathBuf>,
+    /// Repositories taken off the list whose removal can still be undone, with where they were
+    /// in it ([`Workspace::put_aside`]).
+    aside: HashMap<RepoId, (Entity<RepositoryModel>, usize)>,
     /// Signals when the last arrangement save finished: saves run one after another, in the
     /// order the user made the changes.
     last_arrangement_save: Option<oneshot::Receiver<()>>,
     load: Option<Task<()>>,
+    _quit: Subscription,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -152,6 +156,18 @@ impl Workspace {
             })
             .ok();
         });
+        // A removal nobody undid holds after a restart.
+        let quit = cx.on_app_quit(|this, cx| {
+            let db = this.services.db.clone();
+            let gone: Vec<RepoId> = this.aside.drain().map(|(id, _)| id).collect();
+            cx.background_spawn(async move {
+                for id in gone {
+                    if let Err(error) = db.remove_repo(id) {
+                        tracing::warn!(%error, "couldn't save the repository list at quit");
+                    }
+                }
+            })
+        });
         Workspace {
             services,
             repositories: Vec::new(),
@@ -164,8 +180,10 @@ impl Workspace {
             branch_sorts: HashMap::new(),
             branch_pins: BranchPins::default(),
             worktree_mains: HashMap::new(),
+            aside: HashMap::new(),
             last_arrangement_save: None,
             load: Some(load),
+            _quit: quit,
         }
     }
 
@@ -352,7 +370,8 @@ impl Workspace {
             let already_listed = this
                 .update(cx, |workspace, cx| {
                     let listed = workspace.repository(id, cx).is_some();
-                    if !listed {
+                    // Removed a moment ago: it comes back as it was.
+                    if !listed && !workspace.restore(id, cx) {
                         if let Some(main) = main {
                             workspace.worktree_mains.insert(id, main);
                         }
@@ -374,25 +393,29 @@ impl Workspace {
     }
 
     /// Removes a repository from the list. Its files are never touched. The list
-    /// changes at once; the database follows in the background.
+    /// changes at once; the database follows in the background, with everything it holds for
+    /// the repository (undo history, name, account, drafts).
     pub fn remove(
         &mut self,
         id: RepoId,
         cx: &mut Context<'_, Self>,
     ) -> Task<Result<(), StoreError>> {
+        self.put_aside(id, cx);
+        self.forget(id, cx)
+    }
+
+    /// Takes a repository off the list but keeps everything known about it, for as long as the
+    /// removal can be undone: [`Workspace::bring_back`] undoes it, [`Workspace::forget`] ends
+    /// that. Quitting ends it too.
+    pub fn put_aside(&mut self, id: RepoId, cx: &mut Context<'_, Self>) {
+        let Some(at) = self.position(id, cx) else {
+            return;
+        };
+        let model = self.repositories.remove(at);
         // A view may still hold the model for a moment; parked, it watches nothing.
-        if let Some(model) = self.repository(id, cx).cloned() {
-            model.update(cx, |model, cx| model.set_warm(false, cx));
-        }
-        self.repositories.retain(|model| model.read(cx).id != id);
+        model.update(cx, |model, cx| model.set_warm(false, cx));
+        self.aside.insert(id, (model, at));
         self.recent.retain(|recent| *recent != id);
-        self.last_opened.remove(&id);
-        self.accounts.remove(&id);
-        self.pinned.remove(&id);
-        self.aliases.remove(&id);
-        self.branch_sorts.remove(&id);
-        self.branch_pins.remove_repository(id);
-        self.worktree_mains.remove(&id);
         if self.active == Some(id) {
             self.active = None;
             if let Some(next) = self.recent.first().copied() {
@@ -403,6 +426,52 @@ impl Workspace {
         }
         cx.emit(WorkspaceEvent::RepositoriesChanged);
         cx.notify();
+    }
+
+    /// Puts a repository [put aside](Workspace::put_aside) back where it was in the list and
+    /// makes it active. `false` when it is not aside (any more).
+    pub fn bring_back(&mut self, id: RepoId, cx: &mut Context<'_, Self>) -> bool {
+        let back = self.restore(id, cx);
+        if back {
+            self.activate(id, cx);
+        }
+        back
+    }
+
+    fn restore(&mut self, id: RepoId, cx: &mut Context<'_, Self>) -> bool {
+        let Some((model, at)) = self.aside.remove(&id) else {
+            return false;
+        };
+        // The list may have changed since: pinned ones stay first.
+        let pinned = self.pinned_count(cx);
+        let at = if self.pinned.contains(&id) {
+            at.min(pinned)
+        } else {
+            at.clamp(pinned, self.repositories.len())
+        };
+        self.repositories.insert(at, model);
+        cx.emit(WorkspaceEvent::RepositoriesChanged);
+        cx.notify();
+        true
+    }
+
+    /// Ends the time in which a repository [put aside](Workspace::put_aside) could come back:
+    /// what is known about it goes. Does nothing for a repository in the list.
+    pub fn forget(
+        &mut self,
+        id: RepoId,
+        cx: &mut Context<'_, Self>,
+    ) -> Task<Result<(), StoreError>> {
+        if self.aside.remove(&id).is_none() {
+            return Task::ready(Ok(()));
+        }
+        self.last_opened.remove(&id);
+        self.accounts.remove(&id);
+        self.pinned.remove(&id);
+        self.aliases.remove(&id);
+        self.branch_sorts.remove(&id);
+        self.branch_pins.remove_repository(id);
+        self.worktree_mains.remove(&id);
         let db = self.services.db.clone();
         cx.background_spawn(async move { db.remove_repo(id).map(drop) })
     }
@@ -416,7 +485,18 @@ impl Workspace {
     ) -> Task<Result<(), AddError>> {
         let options = self.services.options.clone();
         let db = self.services.db.clone();
+        // A removed entry of that folder makes room for this one.
+        let taken: Vec<RepoId> = self
+            .aside
+            .iter()
+            .filter(|(_, (model, _))| model.read(cx).path() == path)
+            .map(|(id, _)| *id)
+            .collect();
+        let forgotten: Vec<_> = taken.into_iter().map(|id| self.forget(id, cx)).collect();
         cx.spawn(async move |this, cx| {
+            for removal in forgotten {
+                removal.await.map_err(AddError::Store)?;
+            }
             let work_dir = cx
                 .background_spawn(async move {
                     let work_dir = discover(&path, options)?;

@@ -1,5 +1,5 @@
 //! Removing a repository from the list: immediate, files untouched, with an Undo
-//! toast that adds the folder back.
+//! toast that brings it back as it was.
 //!
 //! The toast is the undo feature's ([`crate::undo::post_with_undo`]), so it follows the same
 //! rules as every other undo offer: one at a time, and its Undo works only while it shows.
@@ -8,6 +8,7 @@
 //! freedesktop trash (`$XDG_DATA_HOME/Trash`, next to the app's data directory) and then
 //! removes it from the list. There is no Undo toast; the file manager's trash restores it.
 
+use futures::channel::oneshot;
 use gpui::{App, Window};
 use lycoris_state::NewNotice;
 use lycoris_store::RepoId;
@@ -20,23 +21,35 @@ const TRASH_BODY: &str = "The whole folder goes to the trash, uncommitted change
                           included. You can restore it from the trash.";
 
 /// Removes repository `id` from the list and offers to undo it. The folder is not touched.
+///
+/// What Lycoris keeps for the repository (its undo history, name, account, pins and commit
+/// draft) is deleted only once the toast is gone, so Undo brings all of it back.
 pub(crate) fn remove(id: RepoId, cx: &mut App) {
     let state = AppState::global(cx);
     let (workspace, notices) = (state.workspace.clone(), state.notices.clone());
-    let Some((name, path)) = workspace.read(cx).repository(id, cx).map(|model| {
-        let model = model.read(cx);
-        (model.name().clone(), model.path().to_owned())
-    }) else {
+    let Some(name) = workspace
+        .read(cx)
+        .repository(id, cx)
+        .map(|model| model.read(cx).name().clone())
+    else {
         return;
     };
-    let removing = workspace.update(cx, |workspace, cx| workspace.remove(id, cx));
-    // Undo adds the folder back; it becomes the active repository again.
+    workspace.update(cx, |workspace, cx| workspace.put_aside(id, cx));
+    // The toast owns the sender: gone with it, there is nothing left to undo.
+    let (undo, undone) = oneshot::channel();
     crate::undo::post_with_undo(
         NewNotice::info(format!("Removed {name} from the list")),
-        move |_, cx| super::add::add_path(path, cx),
+        move |_, _| {
+            let _ = undo.send(());
+        },
         cx,
     );
     cx.spawn(async move |cx| {
+        if undone.await.is_ok() {
+            workspace.update(cx, |workspace, cx| workspace.bring_back(id, cx));
+            return;
+        }
+        let removing = workspace.update(cx, |workspace, cx| workspace.forget(id, cx));
         if let Err(error) = removing.await {
             notices.update(cx, |notices, cx| {
                 notices.post(
