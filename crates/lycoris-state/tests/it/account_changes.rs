@@ -17,9 +17,9 @@ use lycoris_github::{
     TransportError,
 };
 use lycoris_state::{
-    BranchTarget, Capabilities, Collaborators, FetchContext, GitHubContext, GitHubScope,
-    GitHubWrites, OpenPullsState, RepoList, RepositoryBinding, ScopeAnswer, ScopeProblem,
-    ScopeSync, Session, SyncService, WindowActivity,
+    BranchRulesCache, BranchTarget, Capabilities, Collaborators, FetchContext, GitHubContext,
+    GitHubScope, GitHubWrites, OpenPullsState, RepoList, RepositoryBinding, ScopeAnswer,
+    ScopeProblem, ScopeSync, Session, SyncService, WindowActivity,
 };
 use lycoris_store::{AccountKey, CacheDb, CachedDetail, DataDb, MemoryStore, StoreError};
 use parking_lot::Mutex;
@@ -485,6 +485,58 @@ fn lists_read_across_a_sign_out_are_not_cached(cx: &mut TestAppContext) {
         "https://api.github.com/repos/octo/widgets/assignees#octocat",
     ] {
         assert_eq!(fixture.cache.get_response(key).unwrap(), None, "{key}");
+    }
+    fixture.assert_finished();
+}
+
+/// The rules of a branch, kept under the account's own key: neither the rules nor GitHub's
+/// refusal to show them come back after signing out.
+#[gpui::test]
+fn branch_rules_read_across_a_sign_out_are_not_cached(cx: &mut TestAppContext) {
+    let rules =
+        |branch: &str| format!("https://api.github.com/repos/octo/widgets/rules/branches/{branch}");
+    let answer = |branch: &str, status: u16, body: Value| {
+        json!({
+            "request": { "method": "GET", "url": format!("{}?per_page=100", rules(branch)) },
+            "response": { "status": status, "body": body }
+        })
+    };
+    let main = json!([{
+        "type": "non_fast_forward", "ruleset_source_type": "Repository",
+        "ruleset_source": "octo/widgets", "ruleset_id": 42
+    }]);
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat")],
+        [
+            answer("main", 200, main),
+            answer("plans", 404, json!({ "message": "Not Found" })),
+        ],
+    );
+    let repo = RemoteRepo {
+        host: "github.com".to_owned(),
+        owner: "octo".to_owned(),
+        name: "widgets".to_owned(),
+    };
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let activity = cx.new(|_| WindowActivity::new());
+    let known = cx.new(|_| BranchRulesCache::new(session, cache, activity));
+    fixture.gate.hold();
+    known.update(cx, |known, cx| {
+        known.load(&repo, "main", cx);
+        known.load(&repo, "plans", cx);
+    });
+    cx.run_until_parked();
+
+    fixture.sign_out("octocat", cx);
+    assert_eq!(fixture.gate.release(), 2, "both were still out");
+    cx.run_until_parked();
+
+    for branch in ["main", "plans"] {
+        let key = format!("{}#octocat", rules(branch));
+        assert_eq!(fixture.cache.get_response(&key).unwrap(), None, "{branch}");
+        let shown = known.read_with(cx, |known, _| known.rules(&repo, branch));
+        assert_eq!(shown, None, "{branch}");
     }
     fixture.assert_finished();
 }

@@ -195,6 +195,7 @@ impl BranchRulesCache {
         let asked = RepoRef::new(repo.owner.clone(), repo.name.clone());
         let branch = branch.to_owned();
         let done = key.clone();
+        let since = super::logs::clears(cx);
         let task = cx.spawn(async move |this, cx| {
             let (reader, read_key) = (cache.clone(), cache_key.clone());
             let cached = cx
@@ -216,17 +217,27 @@ impl BranchRulesCache {
                     return;
                 }
             }
-            let (writer, write_key) = (cache.clone(), cache_key.clone());
+            let answer = cx
+                .background_spawn(async move {
+                    client.branch_rules(&asked, &branch, etag.as_deref()).await
+                })
+                .await;
+            // Not after signing out, which cleared the cache of what the account could see.
+            let keep = cx.update(|cx| super::logs::clears(cx) == since);
             let read = cx
                 .background_spawn(async move {
-                    match client.branch_rules(&asked, &branch, etag.as_deref()).await {
+                    match answer {
                         Ok(Fetched::Fresh { value, etag, body }) => {
-                            put_response(&writer, &write_key, etag, body.to_vec());
+                            if keep {
+                                put_response(&cache, &cache_key, etag, body.to_vec());
+                            }
                             Read::Fresh(value)
                         }
                         Ok(Fetched::NotModified) => Read::NotModified,
                         Err(error) if is_hidden(&error) => {
-                            forget(&writer, &write_key);
+                            if keep {
+                                forget(&cache, &cache_key);
+                            }
                             Read::Hidden
                         }
                         Err(error) => {
@@ -237,6 +248,12 @@ impl BranchRulesCache {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                if this.session.read(cx).account(&account).is_none() {
+                    // The account that asked is gone: its answer is not shown either.
+                    this.entries.remove(&done);
+                    cx.notify();
+                    return;
+                }
                 this.clock += 1;
                 let used = this.clock;
                 let known = match (read, shown) {
