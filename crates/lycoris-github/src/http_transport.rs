@@ -589,7 +589,14 @@ fn append_within(
 /// connection error (a connect timeout is both). A TLS failure also surfaces as a connection
 /// error in reqwest, but a server that answers with a bad certificate is reachable, so it is
 /// `Other`, not "Offline".
-fn classify(error: reqwest::Error) -> TransportError {
+///
+/// The error keeps the URL without its query. It goes into the log and into details the user
+/// copies, and the query of a link GitHub signed (a job log, an artifact, a release's file)
+/// lets anyone who has it download the file until it expires.
+fn classify(mut error: reqwest::Error) -> TransportError {
+    if let Some(url) = error.url_mut() {
+        url.set_query(None);
+    }
     if error.is_timeout() {
         TransportError::Timeout(error.into())
     } else if error.is_connect() && !is_tls_failure(&error) {
@@ -833,6 +840,30 @@ mod tests {
         let body = UploadBody::new(Box::new(source), length, Box::new(|_| {}));
         let task = runtime.spawn(execute_upload(client, request, body, stall));
         runtime.block_on(task).unwrap()
+    }
+
+    #[test]
+    fn a_failed_request_does_not_repeat_the_signature_of_its_link() {
+        // Nobody listens on the port once the listener is gone.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let url = format!("http://{address}/artifact.zip?sig=FAKEsignature");
+        let source = Chunked {
+            left: 0,
+            len: 0,
+            broken: false,
+        };
+        let error = upload_to(url.parse().unwrap(), source, 0, UPLOAD_STALL).unwrap_err();
+
+        let mut said = format!("{error:?}");
+        let mut cause: Option<&dyn std::error::Error> = Some(&error);
+        while let Some(current) = cause {
+            said.push_str(&format!("\n{current}"));
+            cause = current.source();
+        }
+        assert!(said.contains("/artifact.zip"), "the file is named: {said}");
+        assert!(!said.contains("FAKEsignature"), "{said}");
     }
 
     const CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}";
