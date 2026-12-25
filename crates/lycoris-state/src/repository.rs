@@ -193,6 +193,9 @@ pub struct RepositoryModel {
     pub(crate) repository: Option<Arc<Repository>>,
     snapshot: Option<Arc<RepoSnapshot>>,
     warm: bool,
+    /// Whether the model was warm and is no longer: a read that ends then is handed to who
+    /// asked and not kept ([`release_reads`](Self::release_reads)).
+    parked: bool,
     open: Option<Task<()>>,
     refresh: Option<Task<()>>,
     /// The scope of the read in flight, taken over by a read that replaces it.
@@ -277,6 +280,7 @@ impl RepositoryModel {
             repository: None,
             snapshot: None,
             warm: false,
+            parked: false,
             open: None,
             refresh: None,
             refreshing: RefreshScope::EMPTY,
@@ -362,6 +366,7 @@ impl RepositoryModel {
             return;
         }
         self.warm = warm;
+        self.parked = !warm;
         if warm {
             match self.state {
                 RepoState::Open => {
@@ -379,7 +384,8 @@ impl RepositoryModel {
     /// Drops the diffs, commit file lists and history walks kept for quick reuse: up to
     /// [`DIFF_CACHE_BYTES`] and more per repository, which adds up over the repositories
     /// visited in a session. A parked model keeps its snapshot and the history pages, so
-    /// coming back still draws at once; the rest is read again when it is looked at.
+    /// coming back still draws at once; the rest is read again when it is looked at. Reads
+    /// still running are not kept either (`parked`).
     fn release_reads(&mut self) {
         self.walks = ReadCache::new(LOG_WALKS);
         self.diffs = diff_cache();
@@ -549,7 +555,9 @@ impl RepositoryModel {
             let page = Arc::new(read.page);
             this.update(cx, |model, cx| {
                 model.logs.insert(key, Arc::clone(&page));
-                model.walks.insert(walk_key, read.walk);
+                if !model.parked {
+                    model.walks.insert(walk_key, read.walk);
+                }
                 model.note_walk(read.needs_commit_graph, cx);
             })
             .ok();
@@ -594,8 +602,12 @@ impl RepositoryModel {
                 .background_spawn(async move { repository.diff(&request, &interrupt) })
                 .await
                 .map(Arc::new)?;
-            this.update(cx, |model, _| model.diffs.insert(key, Arc::clone(&diff)))
-                .ok();
+            this.update(cx, |model, _| {
+                if !model.parked {
+                    model.diffs.insert(key, Arc::clone(&diff));
+                }
+            })
+            .ok();
             Ok(diff)
         })
     }
@@ -626,7 +638,9 @@ impl RepositoryModel {
                 .await
                 .map(Arc::new)?;
             this.update(cx, |model, _| {
-                model.commit_files.insert(oid, Arc::clone(&files));
+                if !model.parked {
+                    model.commit_files.insert(oid, Arc::clone(&files));
+                }
             })
             .ok();
             Ok(files)
@@ -659,7 +673,9 @@ impl RepositoryModel {
                 .await
                 .map(Arc::new)?;
             this.update(cx, |model, _| {
-                model.commit_line_counts.insert(oid, Arc::clone(&counts));
+                if !model.parked {
+                    model.commit_line_counts.insert(oid, Arc::clone(&counts));
+                }
             })
             .ok();
             Ok(counts)
@@ -1534,5 +1550,55 @@ mod tests {
         assert!(files.upgrade().is_none(), "the file list is freed");
         let again = model.update(cx, |model, cx| model.log(query, cx));
         assert!(Arc::ptr_eq(&page, &again.await.unwrap()));
+    }
+
+    /// The same for reads still running when the repository is parked: whoever asked gets the
+    /// answer, and nothing keeps it.
+    #[gpui::test]
+    async fn a_read_that_ends_after_parking_is_not_kept(cx: &mut gpui::TestAppContext) {
+        let repo = TestRepo::script(
+            "write a.txt one\ncommit first\nwrite a.txt two\ncommit second\nwrite a.txt three",
+        );
+        let root = tempfile::tempdir().unwrap();
+        let model = opened_model(&repo, root.path(), cx);
+        model.update(cx, |model, cx| model.set_warm(true, cx));
+        cx.run_until_parked();
+        let head = repo.rev_parse("HEAD").parse().unwrap();
+        let first = repo.rev_parse("HEAD~1").parse().unwrap();
+        let query = LogQuery {
+            scope: LogScope::Head,
+            offset: 0,
+            limit: 1,
+        };
+        let request = DiffRequest::new(DiffTarget::Unstaged);
+        let (page, diff, files, counts, range_files, range_counts) =
+            model.update(cx, |model, cx| {
+                (
+                    model.log(query, cx),
+                    model.diff(request, cx),
+                    model.commit_files(head, cx),
+                    model.commit_line_counts(head, cx),
+                    model.range_files(first, head, cx),
+                    model.range_line_counts(first, head, cx),
+                )
+            });
+
+        model.update(cx, |model, cx| model.set_warm(false, cx));
+
+        assert_eq!(page.await.unwrap().commits.len(), 1);
+        let diff = Arc::downgrade(&diff.await.unwrap());
+        assert!(diff.upgrade().is_none(), "the diff is freed");
+        let files = Arc::downgrade(&files.await.unwrap());
+        assert!(files.upgrade().is_none(), "the file list is freed");
+        let counts = Arc::downgrade(&counts.await.unwrap());
+        assert!(counts.upgrade().is_none(), "the line counts are freed");
+        let files = Arc::downgrade(&range_files.await.unwrap());
+        assert!(files.upgrade().is_none(), "the range's file list is freed");
+        let counts = Arc::downgrade(&range_counts.await.unwrap());
+        assert!(counts.upgrade().is_none(), "the range's counts are freed");
+        model.update(cx, |model, _| {
+            let walk = (model.snapshot().unwrap().refs_generation, LogScope::Head);
+            assert!(model.walks.get(&walk).is_none(), "the walk is freed");
+        });
     }
 }
