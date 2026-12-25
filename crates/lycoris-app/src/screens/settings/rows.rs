@@ -11,7 +11,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::StyledExt as _;
+use lycoris_ui::{HoverFill as _, StyledExt as _};
 
 /// One entry of a settings page.
 pub(crate) enum Item {
@@ -266,10 +266,10 @@ impl RenderOnce for Stepper {
                 } else {
                     colors.text_disabled
                 })
+                .hover_fill(enabled.then_some(colors.field_hover))
                 .when(enabled, |button| {
                     button
                         .cursor_pointer()
-                        .hover(move |style| style.bg(colors.field_hover))
                         .on_click(move |_, window, cx| on_step(delta, window, cx))
                 })
                 .child(label)

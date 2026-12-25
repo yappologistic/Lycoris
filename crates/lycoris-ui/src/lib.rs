@@ -15,6 +15,8 @@
 //!   in [`text_actions`].
 //! - Buttons: [`Button`], [`IconButton`], [`ToolbarButton`].
 //! - Loading: [`Spinner`], and [`LoadingGate`] for the show-late, stay-long timing rule.
+//! - Motion: [`HoverFill`] for the fill under the pointer, [`ease_to`] and [`Eased`] for values
+//!   that move to a new target.
 //! - Placeholders: [`Placeholder`], the one way a region shows a spinner, an empty state or a
 //!   problem in place of its content (filled and centred).
 //! - Choices: [`Checkbox`], [`Radio`], [`Toggle`], [`Segmented`], [`Select`].
@@ -76,6 +78,7 @@ mod loading;
 pub mod log_view;
 mod menu;
 pub mod menu_actions;
+mod motion;
 mod nav;
 pub mod numbers;
 mod path_label;
@@ -119,6 +122,7 @@ pub use list::{ListHeader, ListRow, RowHeight, RowSelection, row_menu_anchor};
 pub use loading::{LoadingGate, Spinner};
 pub use log_view::{LogBody, LogContent, LogSection, LogView};
 pub use menu::{Menu, MenuEntry};
+pub use motion::{Eased, HoverFill, HoverFilled, ease_to};
 pub use nav::{NavLabel, NavRow};
 pub use numbers::{DigitGrouping, count, grouped};
 pub use path_label::{DiffHeader, PathLabel, added_text, removed_text};
@@ -133,7 +137,7 @@ pub use tabs::Tabs;
 pub use text_area::{TextArea, TextAreaEvent};
 pub use text_input::{FieldStyle, TextInput, TextInputEvent};
 pub use text_selection::{TextPoint, TextSelection, TextSide};
-pub use tooltip::Tooltip;
+pub use tooltip::{Tooltip, TooltipExt};
 
 /// One-time setup of the component library: registers its key bindings.
 pub fn init(cx: &mut App) {

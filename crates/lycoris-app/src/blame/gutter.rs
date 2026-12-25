@@ -16,7 +16,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{StyledExt as _, Tooltip};
+use lycoris_ui::{HoverFill as _, StyledExt as _, Tooltip};
 
 use super::BlameSheet;
 use super::runs::age_strength;
@@ -72,7 +72,7 @@ pub(super) fn cell(sheet: &Entity<BlameSheet>, row: usize, cx: &App) -> AnyEleme
         .pl(metrics::BLAME_AGE_BAR_WIDTH + metrics::DIFF_LINE_NUMBER_PADDING)
         .pr(metrics::DIFF_LINE_NUMBER_PADDING)
         .when(of_cursor, |cell| cell.bg(colors.sel_panel))
-        .hover(|cell| cell.bg(colors.hover_panel))
+        .hover_fill(colors.hover_panel)
         .when(starts_run && row > 0, |cell| {
             cell.border_t(metrics::HAIRLINE)
                 .border_color(colors.border_subtle)

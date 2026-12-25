@@ -15,7 +15,8 @@ use lycoris_assets::IconName;
 use lycoris_state::{WorkspaceEvent, github_remote};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
-    Icon, Interaction, Menu, MenuEntry, PopoverAnchor, StyledExt as _, ToolbarButton,
+    HoverFill as _, Icon, Interaction, Menu, MenuEntry, PopoverAnchor, StyledExt as _,
+    ToolbarButton,
 };
 
 use super::switcher_popover::SwitcherPopover;
@@ -217,7 +218,7 @@ impl Render for RepositorySwitcher {
             .px_2()
             .rounded(metrics::RADIUS_MD)
             .when(open, |trigger| trigger.bg(colors.pressed))
-            .hover(move |style| style.bg(colors.hover_app))
+            .hover_fill(colors.hover_app)
             .children(owner.map(|owner| {
                 div()
                     .flex_none()

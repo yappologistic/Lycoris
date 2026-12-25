@@ -59,9 +59,9 @@ use lycoris_state::RepositoryModel;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
     Avatar, AvatarSize, Button, ButtonSize, DiffStat, DiffStatSize, EmptyState, FileChange,
-    IconButton, IconButtonSize, ListRow, PathLabel, Placeholder, RowSelection, ScrollbarOverlay,
-    Spinner, StatusLetter, StyledExt as _, TextArea, TextAreaEvent, Tooltip, files_text,
-    menu_actions,
+    HoverFill as _, IconButton, IconButtonSize, ListRow, PathLabel, Placeholder, RowSelection,
+    ScrollbarOverlay, Spinner, StatusLetter, StyledExt as _, TextArea, TextAreaEvent, Tooltip,
+    files_text, menu_actions,
 };
 
 mod page;
@@ -1237,7 +1237,7 @@ impl DetailPane {
                 .font_family(typography.code_family.clone())
                 .text_color(colors.accent_text)
                 .cursor_pointer()
-                .hover(move |style| style.bg(colors.hover_panel))
+                .hover_fill(colors.hover_panel)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(DetailEvent::ParentClicked(parent));
                 }))

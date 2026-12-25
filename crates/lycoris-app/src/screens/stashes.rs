@@ -48,9 +48,9 @@ use lycoris_git::{ChangedFile, DiffRequest, DiffTarget, Oid, StashUse};
 use lycoris_state::{RefreshScope, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, Counter, EmptyState, FileChange, KeyHint, ListRow, Menu, MenuEntry, Placeholder,
-    RowSelection, ScrollbarOverlay, Spinner, Splitter, StatusLetter, StyledExt as _, menu_actions,
-    popover_at,
+    Button, Counter, EmptyState, FileChange, HoverFill as _, KeyHint, ListRow, Menu, MenuEntry,
+    Placeholder, RowSelection, ScrollbarOverlay, Spinner, Splitter, StatusLetter, StyledExt as _,
+    menu_actions, popover_at,
 };
 
 pub use actions::CompareWithWorkingTree;
@@ -792,9 +792,7 @@ impl StashesScreen {
                 .px(cx.theme().row_padding())
                 .rounded(metrics::RADIUS_MD)
                 .when_some(fill, gpui::Styled::bg)
-                .when(fill.is_none(), |row| {
-                    row.hover(move |style| style.bg(colors.hover_panel))
-                })
+                .hover_fill(fill.is_none().then_some(colors.hover_panel))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.focus_handle.focus(window, cx);
                     this.select(oid, cx);

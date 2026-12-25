@@ -27,8 +27,9 @@ use lycoris_github::{
 use lycoris_theme::{ActiveTheme as _, Colors, Typography, metrics};
 use lycoris_ui::github::{CiDot, CiState, LabelChip};
 use lycoris_ui::{
-    Avatar, AvatarSize, Button, ButtonSize, Icon, IconButton, IconButtonSize, Menu, MenuEntry,
-    PopoverAnchor, PopoverPlacement, StyledExt as _, Tooltip, syntax_color, syntax_weight,
+    Avatar, AvatarSize, Button, ButtonSize, HoverFill as _, Icon, IconButton, IconButtonSize, Menu,
+    MenuEntry, PopoverAnchor, PopoverPlacement, StyledExt as _, Tooltip, syntax_color,
+    syntax_weight,
 };
 
 use super::{EditTarget, Timeline, TimelineEvent};
@@ -1062,7 +1063,7 @@ impl Timeline {
                     .px_1()
                     .rounded(metrics::RADIUS_SM)
                     .cursor_pointer()
-                    .hover(|row| row.bg(colors.hover_app))
+                    .hover_fill(colors.hover_app)
                     .on_click(move |_, _, cx| crate::github_status::open_web(&url, cx))
                     .child(avatar_sized(commit.author.as_ref(), AvatarSize::Xs))
                     .child(

@@ -52,8 +52,8 @@ use lycoris_store::SavedView;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::label_color;
 use lycoris_ui::{
-    Icon, PopoverAnchor, PopoverPlacement, PopoverSurface, StyledExt as _, TextInput,
-    TextInputEvent, Tooltip, text_actions,
+    HoverFill as _, Icon, PopoverAnchor, PopoverPlacement, PopoverSurface, StyledExt as _,
+    TextInput, TextInputEvent, Tooltip, text_actions,
 };
 
 use crate::AppState;
@@ -1335,7 +1335,7 @@ impl FilterBar {
             .pr_1p5()
             .rounded(metrics::RADIUS_MD)
             .bg(fill)
-            .when(!open, |trigger| trigger.hover(move |style| style.bg(hover)))
+            .hover_fill((!open).then_some(hover))
             .cursor_pointer()
             .type_style(theme.typography.md())
             .text_color(colors.text_secondary)
@@ -1423,7 +1423,7 @@ impl Render for FilterBar {
                 .cursor_pointer()
                 .type_style(type_md)
                 .text_color(colors.text_secondary)
-                .hover(move |style| style.bg(colors.hover_panel))
+                .hover_fill(colors.hover_panel)
                 .on_click(cx.listener(|this, _, _, cx| this.clear(cx)))
                 .child("Clear")
         });

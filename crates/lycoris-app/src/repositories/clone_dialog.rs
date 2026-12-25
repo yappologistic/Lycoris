@@ -1020,7 +1020,7 @@ impl CloneDialog {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(ProgressBar::new(fraction).label(label))
+                    .child(ProgressBar::new("clone-progress-bar", fraction).label(label))
                     .child(
                         div()
                             .type_style(typography.sm())

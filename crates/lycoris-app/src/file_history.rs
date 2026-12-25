@@ -48,8 +48,8 @@ use lycoris_git::{FileCommit, FileLogOutcome, GitError, HistoryRead, Oid, Reposi
 use lycoris_state::{NewNotice, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Elevation, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, IconButton, IconButtonSize, Menu, MenuEntry, ScrollbarOverlay,
-    StyledExt as _, popover_at,
+    Button, ButtonSize, HoverFill as _, IconButton, IconButtonSize, Menu, MenuEntry,
+    ScrollbarOverlay, StyledExt as _, popover_at,
 };
 
 pub use actions::{
@@ -743,7 +743,7 @@ impl FileHistorySheet {
                         .h(height)
                         .px(padding)
                         .when(selected, |row| row.bg(colors.accent_subtle))
-                        .when(!selected, |row| row.hover(|row| row.bg(colors.hover_panel)))
+                        .hover_fill((!selected).then_some(colors.hover_panel))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.list_focus.focus(window, cx);
                             this.select(index, cx);
