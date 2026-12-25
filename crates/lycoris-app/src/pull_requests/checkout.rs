@@ -132,7 +132,7 @@ pub(crate) fn local_name(
 fn remote_for_repo(snapshot: &RepoSnapshot, host: &str, repo: &RepoRef) -> Option<String> {
     snapshot.remotes.iter().find_map(|remote| {
         let hosted = remote_repo(remote)?;
-        (hosted.host == host && hosted.owner == repo.owner && hosted.name == repo.name)
+        (hosted.host == host && RepoRef::new(hosted.owner, hosted.name) == *repo)
             .then(|| remote.name.to_str_lossy().into_owned())
     })
 }

@@ -7,10 +7,11 @@
 //! git prints `* Unmerged path <path>` for every unmerged path it does not show as a two-way
 //! patch, and before the patch `--ours` prints. Those lines are notices, not patch text, and
 //! never reach the parser.
+//!
+//! The output is parsed while git prints it and never held whole. The lines of a file with far
+//! more of them than any view shows are counted, not kept ([`lycoris_diff::DiffReader`]).
 
-use std::borrow::Cow;
-
-use bstr::{BString, ByteSlice as _};
+use bstr::BString;
 
 use crate::{GitError, Interrupt, Oid, Repository};
 
@@ -105,7 +106,8 @@ impl DiffRequest {
 
 impl Repository {
     /// Computes a diff with `git diff` (no external diff, no textconv, no colour) and parses
-    /// it. Binary files come back as binary content without sizes.
+    /// it. Binary files come back as binary content without sizes, and a text file with more
+    /// lines than are kept as [`lycoris_diff::Content::Omitted`].
     #[tracing::instrument(skip_all, fields(repo = %self.work_dir().display(), target = ?request.target))]
     pub fn diff(
         &self,
@@ -162,18 +164,20 @@ impl Repository {
                 to.to_string(),
             ]),
         }
+        let mut reader = lycoris_diff::DiffReader::new();
         // Paths are file names, not pathspecs (`--no-index` takes plain paths anyway).
         let output = self
             .literal_git()
             .args(&args)
             .arg("--")
             .args(paths.iter().map(bytes_to_os))
+            .on_stdout(|chunk| reader.push(chunk))
             .background_read()
             .run(interrupt)?;
         if !(output.success() || differ_exit.is_some() && output.code() == differ_exit) {
             return Err(output.into_failure());
         }
-        let diff = lycoris_diff::parse(&without_unmerged_notices(&output.stdout));
+        let diff = reader.finish();
         match &request.target {
             DiffTarget::Conflict { path } if diff.files.is_empty() => {
                 self.binary_conflict(path, interrupt)
@@ -190,8 +194,8 @@ impl Repository {
         path: &BString,
         interrupt: &Interrupt,
     ) -> Result<lycoris_diff::Diff, GitError> {
-        let output = self
-            .literal_git()
+        let mut reader = lycoris_diff::DiffReader::new();
+        self.literal_git()
             .args([
                 "diff",
                 "--cc",
@@ -201,10 +205,11 @@ impl Repository {
                 "--",
             ])
             .arg(bytes_to_os(path))
+            .on_stdout(|chunk| reader.push(chunk))
             .background_read()
             .run(interrupt)?
             .ensure_success()?;
-        let mut diff = lycoris_diff::parse(&without_unmerged_notices(&output.stdout));
+        let mut diff = reader.finish();
         diff.files
             .retain(|file| matches!(file.content, lycoris_diff::Content::Binary { .. }));
         Ok(diff)
@@ -238,23 +243,6 @@ pub(crate) fn is_shallow_boundary(repo: &gix::Repository, oid: Oid) -> Result<bo
         .map_err(|error| GitError::gix("cannot read the shallow boundary", error))?;
     let oid = gix::ObjectId::from(oid);
     Ok(boundary.is_some_and(|commits| commits.iter().any(|commit| *commit == oid)))
-}
-
-/// `output` without git's `* Unmerged path <path>` notices (see the module docs). No patch
-/// line starts with `*`: hunk lines start with their marker columns, headers with keywords.
-fn without_unmerged_notices(output: &[u8]) -> Cow<'_, [u8]> {
-    const NOTICE: &[u8] = b"* Unmerged path ";
-    if output.find(NOTICE).is_none() {
-        return Cow::Borrowed(output);
-    }
-    Cow::Owned(
-        output
-            .split_inclusive(|&byte| byte == b'\n')
-            .filter(|line| !line.starts_with(NOTICE))
-            .flatten()
-            .copied()
-            .collect(),
-    )
 }
 
 /// A path as an argument: git paths are bytes, and so are Unix arguments.

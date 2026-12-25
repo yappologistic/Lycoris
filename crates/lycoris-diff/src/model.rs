@@ -71,6 +71,18 @@ pub enum Content {
     /// any file, a malformed file section, or a combined (`diff --cc`) merge diff of text,
     /// which has no two-sided line model.
     Unparsed(BString),
+    /// A text change whose lines were counted but not kept, because there are far more than any
+    /// view shows ([`DiffReader`](crate::DiffReader)).
+    Omitted {
+        /// Added lines.
+        added: usize,
+        /// Removed lines.
+        removed: usize,
+        /// Lines in all, context included.
+        lines: u64,
+        /// The bytes of those lines with their newlines.
+        bytes: u64,
+    },
 }
 
 /// One `@@` hunk.
@@ -240,16 +252,19 @@ impl FileDiff {
             .map(|path| path.as_bstr())
     }
 
-    /// The hunks of a text change; empty for binary and unparsed content.
+    /// The hunks of a text change; empty for binary, unparsed and omitted content.
     pub fn hunks(&self) -> &[Hunk] {
         match &self.content {
             Content::Text(hunks) => hunks,
-            Content::Binary { .. } | Content::Unparsed(_) => &[],
+            Content::Binary { .. } | Content::Unparsed(_) | Content::Omitted { .. } => &[],
         }
     }
 
     /// Added and removed line counts over all hunks.
     pub fn stats(&self) -> DiffStats {
+        if let Content::Omitted { added, removed, .. } = self.content {
+            return DiffStats { added, removed };
+        }
         let mut stats = DiffStats::default();
         for line in self.hunks().iter().flat_map(|hunk| &hunk.lines) {
             match line.kind {

@@ -9,8 +9,8 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
@@ -38,6 +38,8 @@ pub struct TemplatePicker {
     open: bool,
     /// The highlighted row among the shown options.
     highlighted: usize,
+    /// Keeps the highlighted row in view.
+    scroll: ScrollHandle,
     query: Entity<TextInput>,
     _query_events: Subscription,
 }
@@ -75,6 +77,7 @@ impl TemplatePicker {
         let query_events = cx.subscribe(&query, |this, _, event, cx| {
             if *event == TextInputEvent::Changed {
                 this.highlighted = 0;
+                this.scroll.scroll_to_item(0);
                 cx.notify();
             }
         });
@@ -85,6 +88,7 @@ impl TemplatePicker {
             disabled: false,
             open: false,
             highlighted: 0,
+            scroll: ScrollHandle::new(),
             query,
             _query_events: query_events,
         }
@@ -145,6 +149,7 @@ impl TemplatePicker {
         self.open = true;
         self.query.update(cx, |query, cx| query.set_text("", cx));
         self.highlighted = self.selected;
+        self.scroll.scroll_to_item(self.highlighted);
         self.query.focus_handle(cx).focus(window, cx);
         cx.notify();
     }
@@ -177,6 +182,7 @@ impl TemplatePicker {
             .filter(|next| *next < count)
         {
             self.highlighted = next;
+            self.scroll.scroll_to_item(next);
             cx.notify();
         }
     }
@@ -343,6 +349,7 @@ impl Render for TemplatePicker {
                                 .mt_1()
                                 .max_h(metrics::TEMPLATE_LIST_HEIGHT)
                                 .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
                                 .flex()
                                 .flex_col()
                                 .children(rows)

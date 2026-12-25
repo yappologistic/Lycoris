@@ -21,8 +21,8 @@ use lycoris_assets::{Emoji, IconName};
 use lycoris_github::{Reaction, ReactionContent};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    IconButton, IconButtonSize, PopoverAnchor, PopoverPadding, PopoverSurface, StyledExt as _,
-    Tooltip,
+    HoverFill as _, IconButton, IconButtonSize, PopoverAnchor, PopoverPadding, PopoverSurface,
+    StyledExt as _, Tooltip,
 };
 
 /// Adds (`true`) or removes the viewer's reaction.
@@ -215,9 +215,9 @@ impl RenderOnce for ReactionBar {
                 .tooltip(Tooltip::builder(tooltip, None))
                 .children(emoji(content, metrics::ICON_SM, &images))
                 .child(reaction.count.to_string())
+                .hover_fill((can_react && !mine).then_some(colors.field_hover))
                 .when(can_react, |pill| {
                     pill.cursor_pointer()
-                        .when(!mine, |pill| pill.hover(|pill| pill.bg(colors.field_hover)))
                         .on_click(move |_, window, cx| on_toggle(content, !mine, window, cx))
                 })
         }))

@@ -5,7 +5,8 @@
 //!
 //! - [`parse`] turns unified diff bytes into a [`Diff`]: [`FileDiff`]s with paths, status,
 //!   modes, rename similarity and [`Content`] (text [`Hunk`]s of [`Line`]s, binary, or kept
-//!   raw). It also reads bare hunk lists and combined merge diffs.
+//!   raw). It also reads bare hunk lists and combined merge diffs. [`DiffReader`] parses git's
+//!   output as it arrives and does not keep the lines of a file too large to show.
 //! - [`selection_patch`] builds the patch that stages, unstages or discards a
 //!   [`LineSelection`]; this is what hunk and line staging pipe to `git apply`.
 //! - [`intraline`] finds the changed words between a removed line and its added partner;
@@ -26,7 +27,8 @@
 //! # Invariants
 //!
 //! - Parsing never panics and never loses input: anything it does not understand becomes an
-//!   explicit [`Content::Unparsed`] entry the UI can show raw.
+//!   explicit [`Content::Unparsed`] entry the UI can show raw, and lines [`DiffReader`] does
+//!   not keep are counted in [`Content::Omitted`].
 //! - A patch built from a line selection applies with `git apply --cached --check` against the
 //!   index the diff was taken from. Selecting every changed line yields the full content
 //!   patch; selecting none yields no patch; staging a selection and then discarding its
@@ -41,6 +43,7 @@ mod intraline;
 mod model;
 mod parse;
 mod path;
+mod reader;
 mod selection;
 mod size;
 
@@ -50,5 +53,6 @@ pub use model::{
     Mode, SplitRow,
 };
 pub use parse::parse;
+pub use reader::DiffReader;
 pub use selection::{LineId, LineSelection, PatchMode, selection_patch};
 pub use size::{SizeClass, size_class};

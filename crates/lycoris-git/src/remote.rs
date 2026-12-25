@@ -2,6 +2,8 @@
 //! answers (and whether it has a branch yet), and recognising which hosted repository a
 //! remote URL names.
 
+use std::hash::{Hash, Hasher};
+
 use bstr::{BStr, BString, ByteSlice};
 use gix::remote::Direction;
 
@@ -21,8 +23,9 @@ pub struct Remote {
     pub push_url: BString,
 }
 
-/// The hosted repository a remote URL points at: `host/owner/name`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// The hosted repository a remote URL points at: `host/owner/name`. Two that differ only in
+/// the case of the owner or the name are equal: they are the same repository.
+#[derive(Clone, Debug)]
 pub struct RemoteRepo {
     /// The host name in lower case, without a port or user (`github.com`, `ghe.example.com`).
     /// GitHub's SSH-over-HTTPS endpoint `ssh.github.com` and the web name `www.github.com` are
@@ -32,6 +35,31 @@ pub struct RemoteRepo {
     pub owner: String,
     /// The repository name, without a `.git` suffix.
     pub name: String,
+}
+
+/// GitHub's names ignore ASCII case: `git clone` of `Ada/Widgets` works for `ada/widgets`, and
+/// GitHub's answers spell the name its own way.
+impl PartialEq for RemoteRepo {
+    fn eq(&self, other: &RemoteRepo) -> bool {
+        self.host == other.host
+            && self.owner.eq_ignore_ascii_case(&other.owner)
+            && self.name.eq_ignore_ascii_case(&other.name)
+    }
+}
+
+impl Eq for RemoteRepo {}
+
+impl Hash for RemoteRepo {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.host.hash(state);
+        for part in [&self.owner, &self.name] {
+            for byte in part.bytes() {
+                state.write_u8(byte.to_ascii_lowercase());
+            }
+            // No name holds this byte, so where one ends counts too.
+            state.write_u8(0xff);
+        }
+    }
 }
 
 impl Repository {

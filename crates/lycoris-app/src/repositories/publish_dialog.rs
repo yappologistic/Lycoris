@@ -543,9 +543,11 @@ impl Render for PublishDialog {
                     .child(error)
             }))
             .footer(
-                Button::new("publish-cancel", "Cancel").on_click(|_, window, cx| {
-                    close_dialog(window, cx);
-                }),
+                Button::new("publish-cancel", "Cancel")
+                    .ghost()
+                    .on_click(|_, window, cx| {
+                        close_dialog(window, cx);
+                    }),
             )
             .footer(
                 Button::new("publish-confirm", "Publish repository")

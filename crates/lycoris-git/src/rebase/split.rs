@@ -110,8 +110,8 @@ impl Repository {
     /// (module docs).
     ///
     /// [`PlanError::NotAnAncestor`] when the commit is not on the current branch,
-    /// [`PlanError::ContainsMerges`] when a merge lies above it, and [`GitError::NotFound`]
-    /// for a commit whose parent a shallow clone never fetched. A part that is not the
+    /// [`PlanError::ContainsMerges`] when a merge lies above it, and [`GitError::Refused`]
+    /// for the commit a shallow clone's history is cut at. A part that is not the
     /// commit's own change is git's failure to apply it.
     ///
     /// Destructive: the write queue records an oplog entry first (`OpKind::HistoryEdit` with
@@ -125,13 +125,7 @@ impl Repository {
         if !self.is_ancestor(target, head)? {
             return Err(PlanError::NotAnAncestor { base: target });
         }
-        // Read as a root it would be split into two commits without the history below it.
-        if crate::diff::is_shallow_boundary(&self.gix(), target)? {
-            return Err(GitError::NotFound {
-                what: format!("the parent of {target}, which this shallow clone has not fetched"),
-            }
-            .into());
-        }
+        self.refuse_at_cut(target)?;
         let original = self.raw_commit(target)?;
         if original.parents.len() > 1 {
             return Ok(SplitOutcome::IsMerge);

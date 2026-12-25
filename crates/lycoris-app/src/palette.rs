@@ -128,6 +128,8 @@ pub struct Palette {
     /// What the last finished query matched among the files, to narrow from.
     file_matches: Option<FileMatches>,
     rows: Vec<(Group, Item)>,
+    /// The query `rows` answer.
+    answered: String,
     selected: usize,
     secondary: Option<Secondary>,
     scroll: ScrollHandle,
@@ -164,6 +166,7 @@ impl Palette {
             files: None,
             file_matches: None,
             rows: Vec::new(),
+            answered: String::new(),
             selected: 0,
             secondary: None,
             scroll: ScrollHandle::new(),
@@ -308,11 +311,12 @@ impl Palette {
     /// Lists the rows for the current query: at once for an empty query, else from a
     /// background search that replaces (and stops) the previous one.
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
-        let query = search::parse(self.mode, self.query(cx));
+        let typed = self.query(cx).to_owned();
+        let query = search::parse(self.mode, &typed);
         self.search = None;
         if query.text.is_empty() {
             let results = search::search(&query, &self.sources, None, None, &Interrupt::new());
-            self.apply(results.unwrap_or_default(), cx);
+            self.apply(typed, results.unwrap_or_default(), cx);
             return;
         }
         let interrupt = Interrupt::new();
@@ -331,7 +335,7 @@ impl Palette {
             };
             let _ = this.update(cx, |palette, cx| {
                 palette.search = None;
-                palette.apply(results, cx);
+                palette.apply(typed, results, cx);
                 match palette.pending.take() {
                     Some(Pending::Confirm) => palette.confirm(cx),
                     Some(Pending::Secondary) => palette.show_secondary(cx),
@@ -345,13 +349,29 @@ impl Palette {
         });
     }
 
-    /// Shows `results` and selects the first row.
-    fn apply(&mut self, results: Results, cx: &mut Context<'_, Self>) {
+    /// Shows `results` and selects the first row. The same query answered again, now that the
+    /// files are read, leaves the highlight on the row the user went to, and the actions Tab
+    /// lists open.
+    fn apply(&mut self, typed: String, results: Results, cx: &mut Context<'_, Self>) {
         if results.files.is_some() {
             self.file_matches = results.files;
         }
+        let same = std::mem::replace(&mut self.answered, typed) == self.answered;
+        let chosen = if same && self.selected > 0 {
+            self.rows.get(self.selected).map(|(_, item)| item.clone())
+        } else {
+            None
+        };
         self.rows = results.rows;
-        self.select(0, cx);
+        let row = chosen
+            .and_then(|chosen| self.rows.iter().position(|(_, item)| *item == chosen))
+            .unwrap_or(0);
+        if self.secondary.is_some() {
+            self.selected = row;
+            cx.notify();
+        } else {
+            self.select(row, cx);
+        }
     }
 
     /// The number of rows listed (secondary actions while they show).

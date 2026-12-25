@@ -126,7 +126,7 @@ impl LineSelection {
     pub fn with_eof_partners(&self, file: &FileDiff, mode: PatchMode) -> LineSelection {
         let mut selection = self.clone();
         for (hunk_index, hunk) in file.hunks().iter().enumerate() {
-            while let Some(line) = eof_conflict(hunk, hunk_index, &selection, mode) {
+            for line in eof_partners(hunk, hunk_index, self, mode) {
                 selection.insert(LineId {
                     hunk: hunk_index,
                     line,
@@ -182,57 +182,57 @@ fn emit(kind: LineKind, selected: bool, mode: PatchMode) -> Emit {
     }
 }
 
-/// Finds an unselected line that must join the selection so that no line marked "no newline
-/// at end of file" is followed by another line on the same side of the patch.
+/// The unselected lines that must join the selection so that no line marked "no newline at
+/// end of file" is followed by another line on the same side of the patch.
 ///
 /// Only one side can go wrong: the side the patch changes relative to the diff (the new side
 /// when staging, the old side otherwise); the other side is the diff's own and already valid.
 /// The lines that can leave that side by being selected are the unselected `-` lines when
 /// staging (they would turn into context) and the unselected `+` lines otherwise.
-fn eof_conflict(
+fn eof_partners(
     hunk: &Hunk,
     hunk_index: usize,
     selection: &LineSelection,
     mode: PatchMode,
-) -> Option<usize> {
+) -> Vec<usize> {
+    let mut partners = Vec::new();
     if !hunk.lines.iter().any(|line| line.no_newline_at_eof) {
-        return None;
+        return partners;
     }
-    let selected = |index: usize| {
-        selection.contains(LineId {
-            hunk: hunk_index,
-            line: index,
-        })
-    };
-    let leaves_when_selected = match mode {
-        PatchMode::Stage => LineKind::Removed,
-        PatchMode::Unstage | PatchMode::Discard => LineKind::Added,
-    };
-    // The lines on the changing side, in order.
-    let side: Vec<(usize, &Line)> = hunk
+    // The lines on the changing side, in order, each with whether it can leave that side.
+    let mut side = hunk
         .lines
         .iter()
         .enumerate()
-        .filter(
-            |&(index, line)| match emit(line.kind, selected(index), mode) {
-                Emit::Context => true,
-                Emit::Added => mode == PatchMode::Stage,
-                Emit::Removed => mode != PatchMode::Stage,
-                Emit::Dropped => false,
-            },
-        )
-        .collect();
-    let (position, &(index, line)) = side
-        .iter()
-        .enumerate()
-        .find(|(position, (_, line))| line.no_newline_at_eof && position + 1 < side.len())?;
-    if line.kind == leaves_when_selected && !selected(index) {
-        return Some(index);
+        .filter_map(|(index, line)| {
+            let selected = selection.contains(LineId {
+                hunk: hunk_index,
+                line: index,
+            });
+            match emit(line.kind, selected, mode) {
+                Emit::Context => Some((index, line, line.kind.is_change())),
+                Emit::Added if mode == PatchMode::Stage => Some((index, line, false)),
+                Emit::Removed if mode != PatchMode::Stage => Some((index, line, false)),
+                _ => None,
+            }
+        })
+        .peekable();
+    while let Some((index, line, can_leave)) = side.next() {
+        if !line.no_newline_at_eof || side.peek().is_none() {
+            continue;
+        }
+        if can_leave {
+            partners.push(index);
+            continue;
+        }
+        // It stays, so every line after it that can leave has to.
+        partners.extend(
+            side.by_ref()
+                .filter(|&(_, _, can_leave)| can_leave)
+                .map(|(index, _, _)| index),
+        );
     }
-    side.get(position + 1..)?
-        .iter()
-        .find(|(index, line)| line.kind == leaves_when_selected && !selected(*index))
-        .map(|&(index, _)| index)
+    partners
 }
 
 /// Builds the patch that stages, unstages or discards the selected lines of `file`.

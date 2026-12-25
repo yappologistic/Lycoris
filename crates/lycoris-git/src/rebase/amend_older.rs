@@ -22,7 +22,7 @@
 use std::path::Path;
 
 use super::{PlanError, TodoItem, TodoList, Verb};
-use crate::{GitError, IntegrationOutcome, Interrupt, Oid, Repository};
+use crate::{IntegrationOutcome, Interrupt, Oid, Repository};
 
 /// The file in `<git dir>/rebase-merge/` that marks a stopped amend of an older commit; it
 /// holds the full id of the commit the `fixup!` commit was made on (module docs).
@@ -55,7 +55,9 @@ impl Repository {
     ///
     /// Refuses, before changing anything, with [`AmendOlder::NothingStaged`],
     /// [`AmendOlder::NotOnBranch`], and [`PlanError::ContainsMerges`] when a merge lies between
-    /// the target and HEAD (or the target is one).
+    /// the target and HEAD (or the target is one), and with
+    /// [`GitError::Refused`](crate::GitError::Refused) when a shallow clone's history is cut at
+    /// the target.
     ///
     /// Destructive: the write queue records one oplog entry first, `OpKind::Amend` with
     /// `CaptureScope::new().with_paths(PathScope::AllChanges)`. When the edit ends without
@@ -70,14 +72,7 @@ impl Repository {
         if !self.is_ancestor(target, head)? {
             return Ok(AmendOlder::NotOnBranch);
         }
-        // A shallow clone's cut-off commit reads as a root, but it has a parent that was
-        // never downloaded: rewriting it as a root would cut the branch's history off there.
-        if crate::diff::is_shallow_boundary(&self.gix(), target)? {
-            return Err(GitError::NotFound {
-                what: format!("the parent of {target}, which this shallow clone has not fetched"),
-            }
-            .into());
-        }
+        self.refuse_at_cut(target)?;
         let base = self.first_parent(target)?;
         // Refuses a range with merges before the fixup commit exists.
         self.edit_range(base, head)?;

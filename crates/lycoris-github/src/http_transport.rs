@@ -589,7 +589,24 @@ fn append_within(
 /// connection error (a connect timeout is both). A TLS failure also surfaces as a connection
 /// error in reqwest, but a server that answers with a bad certificate is reachable, so it is
 /// `Other`, not "Offline".
-fn classify(error: reqwest::Error) -> TransportError {
+///
+/// The error keeps the URL without its query. It goes into the log and into details the user
+/// copies, and the query of a link GitHub signed (an artifact, a release's file) lets anyone
+/// who has it download the file until it expires. A redirect that is not followed can hold
+/// another reqwest error with the whole address, which cannot be changed: only its text stays.
+fn classify(mut error: reqwest::Error) -> TransportError {
+    if let Some(url) = error.url_mut() {
+        url.set_query(None);
+    }
+    if error.is_redirect() {
+        let mut said = error.to_string();
+        if let Some(why) = error.source()
+            && !why.is::<reqwest::Error>()
+        {
+            said = format!("{said}: {why}");
+        }
+        return TransportError::Other(said.into());
+    }
     if error.is_timeout() {
         TransportError::Timeout(error.into())
     } else if error.is_connect() && !is_tls_failure(&error) {
@@ -833,6 +850,72 @@ mod tests {
         let body = UploadBody::new(Box::new(source), length, Box::new(|_| {}));
         let task = runtime.spawn(execute_upload(client, request, body, stall));
         runtime.block_on(task).unwrap()
+    }
+
+    /// `error` with every cause below it, as the log and the copied details show it.
+    fn all_it_says(error: &TransportError) -> String {
+        let mut said = format!("{error:?}");
+        let mut cause: Option<&dyn std::error::Error> = Some(error);
+        while let Some(current) = cause {
+            said = format!("{said}\n{current}");
+            cause = current.source();
+        }
+        said
+    }
+
+    #[test]
+    fn a_failed_request_does_not_repeat_the_signature_of_its_link() {
+        // Nobody listens on the port once the listener is gone.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let url = format!("http://{address}/artifact.zip?sig=FAKEsignature");
+        let source = Chunked {
+            left: 0,
+            len: 0,
+            broken: false,
+        };
+        let error = upload_to(url.parse().unwrap(), source, 0, UPLOAD_STALL).unwrap_err();
+
+        let said = all_it_says(&error);
+        assert!(said.contains("/artifact.zip"), "the file is named: {said}");
+        assert!(!said.contains("FAKEsignature"), "{said}");
+    }
+
+    /// A redirect away from HTTPS ends in one reqwest error inside another, each with the
+    /// address. A server here cannot speak HTTPS, so the policy makes the two as reqwest does:
+    /// the inner one is its own refusal of the address.
+    #[test]
+    fn a_refused_redirect_does_not_repeat_the_signature_of_its_link() {
+        const SIGNED: &str = "http://storage.example.com/artifact.zip?sig=FAKEsignature";
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let https = reqwest::Client::builder().https_only(true).build().unwrap();
+        let refused = runtime.block_on(https.get(SIGNED).send()).unwrap_err();
+        assert!(refused.to_string().contains("FAKEsignature"), "{refused}");
+        let refused = Mutex::new(Some(refused));
+        let policy = reqwest::redirect::Policy::custom(move |attempt| {
+            let refused = refused.lock().take().unwrap();
+            attempt.error(refused)
+        });
+        let client = reqwest::Client::builder().redirect(policy).build().unwrap();
+        let (url, server) = serve(
+            0,
+            "HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\
+             Location: http://storage.example.com/artifact.zip?sig=FAKEsignature\r\n\r\n",
+        );
+
+        let request = Request::new(http::Method::GET, url, "GET artifact");
+        let task = runtime.spawn(execute(client, request));
+        let error = runtime.block_on(task).unwrap().unwrap_err();
+        server.join().unwrap();
+
+        let said = all_it_says(&error);
+        assert!(said.contains("redirect"), "{said}");
+        assert!(!said.contains("FAKEsignature"), "{said}");
     }
 
     const CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}";

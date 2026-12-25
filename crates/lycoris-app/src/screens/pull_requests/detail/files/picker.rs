@@ -15,7 +15,9 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_github::PushedCommit;
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{Button, ButtonSize, PopoverAnchor, PopoverSurface, StyledExt as _};
+use lycoris_ui::{
+    Button, ButtonSize, HoverFill as _, PopoverAnchor, PopoverSurface, StyledExt as _,
+};
 
 use super::{CommitRange, PullFilesView};
 use crate::conversation::rows::short_oid;
@@ -148,7 +150,7 @@ fn list(
             .rounded(metrics::RADIUS_MD)
             .type_style(typography.md())
             .text_color(colors.text_primary)
-            .hover(|row| row.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .when(checked, |row| row.bg(colors.accent_subtle))
             .child(text)
     };
@@ -204,7 +206,7 @@ fn list(
             .h(cx.theme().list_row_height())
             .px_2()
             .rounded(metrics::RADIUS_MD)
-            .hover(|row| row.bg(colors.hover_panel))
+            .hover_fill(colors.hover_panel)
             .when(picked, |row| row.bg(colors.accent_subtle))
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
                 let shift = event.modifiers.shift;

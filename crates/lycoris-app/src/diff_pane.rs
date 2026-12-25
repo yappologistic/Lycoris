@@ -9,7 +9,9 @@
 //!   read off the UI thread; a commit's or a stash's file alone, never its whole patch) and
 //!   hands the file's entry to the view. Showing the same file again after
 //!   a refresh keeps the view untouched when its diff did not change, so a selection in
-//!   progress survives unrelated status changes. [`DiffPane::show_diff`] shows a diff the
+//!   progress survives unrelated status changes. Showing another file leaves the last one's
+//!   diff up until the new one is read, unless that takes longer than
+//!   [`motion::LOADING_DELAY`]. [`DiffPane::show_diff`] shows a diff the
 //!   caller already holds (a pull request's patch).
 //! - **Header**: the path and `+N −N` from the view, an optional screen toolbar
 //!   ([`DiffPane::set_toolbar`]), the Unified/Split control and the more menu (hide
@@ -72,7 +74,7 @@ use lycoris_diff::{Content, FileDiff, FileStatus, LineSelection, PatchMode, sele
 use lycoris_git::{DiffRequest, DiffTarget, FileSource, Oid, Whitespace};
 use lycoris_state::{ReadError, RepositoryModel, SettingsModel};
 use lycoris_store::{DiffSettings, DiffView as DiffLayoutSetting, Settings};
-use lycoris_theme::{ActiveTheme as _, metrics};
+use lycoris_theme::{ActiveTheme as _, metrics, motion};
 use lycoris_ui::{
     Button, ButtonSize, DiffLayout, DiffView, DiffViewEvent, IconButton, IconButtonSize,
     LineSelectionMode, Menu, MenuEntry, PopoverAnchor, PopoverPlacement, Segmented, StyledExt as _,
@@ -176,6 +178,18 @@ pub enum DiffSource {
 }
 
 impl DiffSource {
+    /// The commit or the stash entry this shows a change of.
+    fn entry(&self) -> Option<Oid> {
+        match self {
+            Self::Commit(oid) | Self::Stash(oid) | Self::StashUntracked(oid) => Some(*oid),
+            Self::Unstaged
+            | Self::Staged
+            | Self::Untracked(_)
+            | Self::Conflict(_)
+            | Self::Range { .. } => None,
+        }
+    }
+
     /// The engine's diff target for this source.
     pub fn target(&self) -> DiffTarget {
         match self {
@@ -332,8 +346,13 @@ pub struct DiffPane {
     toolbar: Option<AnyView>,
     model: Option<WeakEntity<RepositoryModel>>,
     file: Option<DiffFile>,
+    /// The file whose diff was last put into the view: the one shown before while `file` is
+    /// read.
+    viewed: Option<DiffFile>,
     load: Load,
     load_task: Option<Task<()>>,
+    /// Takes another file's diff away once the shown one has been read for a while.
+    outstayed_task: Option<Task<()>>,
     /// The mode the host asked for; applied while the diff can build patches.
     selection_mode: Option<LineSelectionMode>,
     full_file: bool,
@@ -412,8 +431,10 @@ impl DiffPane {
             toolbar: None,
             model: None,
             file: None,
+            viewed: None,
             load: Load::Idle,
             load_task: None,
+            outstayed_task: None,
             selection_mode: None,
             full_file: false,
             width: Rc::new(Cell::new(Pixels::MAX)),
@@ -495,6 +516,22 @@ impl DiffPane {
             self.pending_context.clear();
             self.pending_line = None;
             self.new_side_task = None;
+            // One wait for all the files stepped through, however many there are.
+            if self.outstayed_task.is_none() {
+                self.outstayed_task = Some(cx.spawn(async move |pane, cx| {
+                    cx.background_executor().timer(motion::LOADING_DELAY).await;
+                    pane.update(cx, |pane, cx| {
+                        pane.outstayed_task = None;
+                        if pane.load == Load::Loading {
+                            pane.view.update(cx, |view, cx| {
+                                view.set_media(None, cx);
+                                view.clear(cx);
+                            });
+                        }
+                    })
+                    .ok();
+                }));
+            }
         }
         self.model = Some(model.downgrade());
         self.file = Some(file);
@@ -548,6 +585,7 @@ impl DiffPane {
         self.pull_media = pull_media;
         self.model = None;
         self.file = None;
+        self.viewed = None;
         self.new_side = None;
         self.pending_context.clear();
         self.load_task = None;
@@ -571,6 +609,7 @@ impl DiffPane {
         self.new_side = None;
         self.pending_context.clear();
         self.load_task = None;
+        self.outstayed_task = None;
         self.load = Load::Idle;
         self.view.update(cx, DiffView::clear);
         cx.notify();
@@ -692,14 +731,27 @@ impl DiffPane {
         result: Result<(Option<Arc<FileDiff>>, bool, DiffFile), ReadError>,
         cx: &mut Context<'_, Self>,
     ) {
+        // A diff taken away while this one was read has to go back in, even an equal one.
+        let empty = self.view.read(cx).file().is_none();
+        match &result {
+            Ok((_, _, file)) if self.file.as_ref() != Some(file) => return,
+            _ => self.outstayed_task = None,
+        }
         match result {
-            Ok((_, _, file)) if self.file.as_ref() != Some(&file) => return,
             Ok((Some(diff), unchanged, file)) => {
                 self.load = Load::Loaded;
                 // Before the diff goes in, so the first frame of a binary file is its media.
                 self.pull_media = None;
                 self.update_media(&diff, cx);
-                if !unchanged {
+                // What another commit did to the same path starts at its top, with nothing
+                // unfolded, even when it is the same change.
+                let viewed = self.viewed.replace(file.clone());
+                let another_commit =
+                    viewed.is_some_and(|viewed| viewed.source.entry() != file.source.entry());
+                if another_commit {
+                    self.view.update(cx, DiffView::clear);
+                }
+                if !unchanged || empty || another_commit {
                     let expandable = file.source.new_side().is_some()
                         && !self.full_file
                         && matches!(diff.content, Content::Text(_));
@@ -730,6 +782,14 @@ impl DiffPane {
                 tracing::warn!(%error, "could not read a diff");
                 self.load = Load::Failed(error.to_string().into());
                 self.pending_line = None;
+                // The error is about the file asked for: another one's diff is not left
+                // under it.
+                if self.viewed != self.file {
+                    self.view.update(cx, |view, cx| {
+                        view.set_media(None, cx);
+                        view.clear(cx);
+                    });
+                }
             }
         }
         if self.load == Load::Loaded

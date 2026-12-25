@@ -6,7 +6,7 @@
 
 use bstr::{BString, ByteSlice as _};
 
-use crate::ref_scan::RefTargets;
+use crate::ref_scan::{RefTargets, present};
 use crate::{GitError, Interrupt, Listed, Oid, RefError, Repository, Signature, UnreadableRef};
 
 /// A tag, as `git for-each-ref refs/tags` lists it.
@@ -69,6 +69,10 @@ impl Repository {
     /// ref; only a failure to list at all is an error. A tag whose target the commit-graph
     /// lists is known to be a commit without reading it.
     pub fn list_tags(&self) -> Result<Listed<Tag>, GitError> {
+        self.list_refs(|| self.read_tags())
+    }
+
+    fn read_tags(&self) -> Result<Listed<Tag>, GitError> {
         let repo = self.gix();
         let platform = repo
             .references()
@@ -79,7 +83,7 @@ impl Repository {
         let targets = RefTargets::new(self, &repo);
         let mut tags = Vec::new();
         let mut unreadable = Vec::new();
-        for reference in iter {
+        for reference in iter.filter_map(|listed| present(&repo, listed)) {
             let mut reference = match reference {
                 Ok(reference) => reference,
                 Err(error) => {

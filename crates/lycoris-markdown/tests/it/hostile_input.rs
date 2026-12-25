@@ -134,6 +134,47 @@ fn unclosed_tags_tokenize_in_linear_time() {
     );
 }
 
+/// A commit message is parsed while its view is drawn. Each closing parenthesis cut from the
+/// end of a URL counted all of them again, and each `http://` that starts no URL read the text
+/// after it again (17 s for 256 KB, optimized).
+#[test]
+fn urls_in_a_commit_message_parse_in_linear_time() {
+    for (repeated, link) in [
+        (")", Some("http://example.com/a".to_owned())),
+        (".)", Some("http://example.com/a".to_owned())),
+        (
+            "()",
+            Some(format!("http://example.com/a{}", "()".repeat(1 << 19))),
+        ),
+        ("http://", None),
+        ("http://)", None),
+        ("https://(http://).", None),
+    ] {
+        let start = if link.is_some() {
+            "http://example.com/a"
+        } else {
+            ""
+        };
+        let count = (1 << 20) / repeated.len();
+        let message = format!("see {start}{} end", repeated.repeat(count));
+        let started = Instant::now();
+        let inlines = lycoris_markdown::parse_commit_message(&message);
+        let took = started.elapsed();
+        eprintln!("{repeated:?} up to 1 MB: {took:?}");
+        if let Some(expected) = link {
+            let found = matches!(
+                inlines.get(1),
+                Some(Inline::Link(link)) if link.content == [Inline::Text(expected)]
+            );
+            assert!(found, "{repeated:?}: {} pieces", inlines.len());
+        }
+        assert!(
+            took < Duration::from_secs(1),
+            "{repeated:?} up to 1 MB took {took:?}"
+        );
+    }
+}
+
 /// How deep `document` nests, counting every block inside a block and every inline inside
 /// an inline, walked without recursion so that a too-deep tree fails the assertion rather
 /// than the test's own stack.

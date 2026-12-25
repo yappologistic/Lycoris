@@ -308,6 +308,86 @@ fn shift_f10_on_the_conflicts_panel_offers_its_resolutions(cx: &mut TestAppConte
     assert_eq!(xy(app.repo(), "a.txt"), "M.", "marked resolved as edited");
 }
 
+/// The menu was opened for one file. When that file is resolved elsewhere meanwhile, the
+/// selection moves on to the next one, which the menu must not resolve in its place.
+#[gpui::test]
+fn the_resolutions_menu_never_resolves_another_file(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&many_conflicts(2), cx);
+    refresh(cx);
+    let before = app.repo().read("f01.txt");
+    keys(cx, "shift-f10");
+    assert!(!panel_has_focus(&app, cx), "the menu has the focus");
+
+    app.repo().git(&["add", "f00.txt"]);
+    refresh(cx);
+    assert!(
+        panel_has_focus(&app, cx),
+        "its file is gone: so is the menu"
+    );
+    keys(cx, "enter");
+    assert_eq!(xy(app.repo(), "f01.txt"), "UU");
+    assert_eq!(app.repo().read("f01.txt"), before);
+}
+
+/// The other repository has a conflict in a file of the same name: the menu was not about it.
+#[gpui::test]
+fn the_resolutions_menu_closes_when_the_repository_changes(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&many_conflicts(1), cx);
+    let a = active_id(cx);
+    let other = TestRepo::script(&many_conflicts(1));
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(other.path().to_owned(), cx));
+    cx.run_until_parked();
+    let b = active_id(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+    let panel =
+        changes_screen(&app, cx).read_with(cx, |changes, _| changes.conflict_panel().clone());
+    cx.update(|window, cx| panel.focus_handle(cx).focus(window, cx));
+    cx.run_until_parked();
+    keys(cx, "shift-f10");
+    assert!(!panel_has_focus(&app, cx), "the menu has the focus");
+
+    activate(b, cx);
+    cx.run_until_parked();
+    let before = other.read("f00.txt");
+    keys(cx, "down enter");
+    assert_eq!(
+        xy(&other, "f00.txt"),
+        "UU",
+        "the menu was for the other one"
+    );
+    assert_eq!(other.read("f00.txt"), before);
+}
+
+/// Two files marked resolved one right after the other: the first still has markers, which is
+/// said although the second is on its way already.
+#[gpui::test]
+fn a_refused_resolution_is_said_when_the_next_file_follows_at_once(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&many_conflicts(2), cx);
+    let conflicted = app.repo().read("f00.txt");
+    app.repo().write("f00.txt", "merged\n");
+    app.repo().write("f01.txt", "merged\n");
+    refresh(cx);
+    let panel = conflict_panel(cx);
+    cx.run_until_parked();
+    // Undone in the editor since the panel looked.
+    app.repo().write("f00.txt", &conflicted);
+    panel.update(cx, |panel, cx| {
+        panel.resolve(Resolution::MarkResolved, cx);
+        panel.select(1, cx);
+        panel.resolve(Resolution::MarkResolved, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(xy(app.repo(), "f00.txt"), "UU");
+    assert_eq!(xy(app.repo(), "f01.txt"), "M.");
+    let said: Vec<String> = all_notices(cx)
+        .iter()
+        .map(|notice| notice.title.to_string())
+        .collect();
+    let refusal = "f00.txt still has conflict markers; edit them out first";
+    assert!(said.contains(&refusal.to_owned()), "{said:?}");
+}
+
 /// A stash applied with conflicts on `files` files, `f00.txt` and on.
 fn many_conflicts(files: usize) -> String {
     let mut script = String::new();
@@ -568,6 +648,38 @@ fn commit_and_push_pushes_the_repository_that_committed(cx: &mut TestAppContext)
         app.repo().rev_parse("HEAD"),
         "A's commit was pushed"
     );
+}
+
+/// Two pushes asked for one right after the other in two repositories both go: the second
+/// does not replace the first while git still reads where that one goes.
+#[gpui::test]
+fn pushes_started_in_two_repositories_at_once_both_go(cx: &mut TestAppContext) {
+    let script = "write a.txt one\ncommit first";
+    let (origin_a, clone_a) = remote_and_clone(script);
+    let (origin_b, clone_b) = remote_and_clone(script);
+    for clone in [&clone_a, &clone_b] {
+        clone.run("write a.txt two\ncommit local");
+    }
+    let (app, cx) = TestApp::with(clone_a, cx);
+    let a = active_id(cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(clone_b.path().to_owned(), cx));
+    cx.run_until_parked();
+    let b = active_id(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+
+    let push = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let push = cx.build_action("sync::Push", None).unwrap();
+            window.dispatch_action(push, cx);
+        });
+    };
+    push(cx);
+    activate(b, cx);
+    push(cx);
+    cx.run_until_parked();
+    assert_eq!(origin_b.rev_parse("main"), clone_b.rev_parse("HEAD"));
+    assert_eq!(origin_a.rev_parse("main"), app.repo().rev_parse("HEAD"));
 }
 
 #[gpui::test]

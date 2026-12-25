@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, Global, SharedString, Subscription};
-use lycoris_git::RemoteRepo;
+use lycoris_git::{PushRoute, RemoteRepo};
 use lycoris_github::BranchRules;
 use lycoris_state::{BranchRulesCache, BranchTarget, RepositoryModel};
 
@@ -107,21 +107,21 @@ pub fn direct_push_note(cx: &App) -> Option<SharedString> {
         .then(|| format!("You can't push to {} directly", target.branch).into())
 }
 
-/// Whether GitHub's rules, as already read, keep direct pushes off `branch` of the followed
-/// repository: the push guard asks before a push lands there under another name. Only
+/// Whether GitHub's rules, as already read, keep direct pushes off the branch `route` leads
+/// to on `model`'s remote: the push guard asks before a push lands there under another name. Only
 /// rules read earlier count (the branch was checked out this run); nothing is asked of
 /// GitHub here.
-pub(crate) fn protects(branch: &str, cx: &App) -> bool {
+pub(crate) fn protects(model: &Entity<RepositoryModel>, route: &PushRoute, cx: &App) -> bool {
     let Some(rules) = cx.try_global::<Rules>() else {
         return false;
     };
-    let Some(target) = AppState::global(cx).sync.read(cx).target().cloned() else {
+    let Some(repo) = crate::forks::remote_repo(model, &route.remote, cx) else {
         return false;
     };
     rules
         .cache
         .read(cx)
-        .rules(&remote_repo(&target), branch)
+        .rules(&repo, &route.destination)
         .is_some_and(|rules| rules.blocks_direct_push())
 }
 

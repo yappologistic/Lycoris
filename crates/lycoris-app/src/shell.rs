@@ -73,6 +73,7 @@ mod pane_focus;
 mod sidebar;
 mod status_bar;
 mod titlebar;
+mod toasts;
 mod window_frame;
 
 use std::collections::{BTreeMap, HashMap};
@@ -80,11 +81,10 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    Action, AnyElement, AnyView, App, AppContext as _, BorrowAppContext as _, Context,
-    DismissEvent, Entity, ExternalPaths, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, PathBuilder, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, actions, canvas, deferred,
-    div, point, prelude::FluentBuilder as _,
+    Action, AnyView, App, AppContext as _, BorrowAppContext as _, Context, DismissEvent, Entity,
+    ExternalPaths, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, Pixels, Point, Render, SharedString, Styled, Subscription, Task, Window, actions,
+    canvas, deferred, div, point, prelude::FluentBuilder as _,
 };
 use lycoris_state::{
     RefreshScope, SettingsModel, SyncService, WindowActivity, Workspace, WorkspaceEvent,
@@ -109,7 +109,7 @@ use crate::{
     ui_state,
 };
 
-pub(crate) use dialogs::{close_dialog, dialog_handler};
+pub(crate) use dialogs::{close_dialog, close_if_shown, dialog_handler, is_open};
 pub use window_frame::ForceClientDecorations;
 
 actions!(
@@ -341,6 +341,8 @@ pub struct Shell {
     badges: Vec<(Screen, Option<SidebarBadge>)>,
     palette: Option<OpenPalette>,
     dialog: Option<OpenDialog>,
+    /// The toast at the bottom left of the sheet, and the one fading out.
+    toasts: toasts::ToastLayer,
     /// The sidebar's focus: the first stop of F6 (`panes`).
     sidebar_focus: FocusHandle,
     /// The sidebar row the keyboard cursor is on while the sidebar has focus; `None` starts
@@ -448,6 +450,7 @@ impl Shell {
             badges: Vec::new(),
             palette: None,
             dialog: None,
+            toasts: toasts::ToastLayer::default(),
             sidebar_focus: cx.focus_handle(),
             sidebar_cursor: None,
             sidebar_scroll: sidebar::SidebarScroll::default(),
@@ -914,29 +917,6 @@ impl Shell {
     }
 }
 
-/// The current toast, anchored 16 px above the status bar at the sheet's left edge. Hovering
-/// it pauses its timer.
-fn toast_layer(cx: &mut Context<'_, Shell>) -> Option<AnyElement> {
-    let notices = AppState::global(cx).notices.clone();
-    let notice = notices.read(cx).current_toast()?.clone();
-    let id = notice.id;
-    Some(
-        div()
-            .id("toast-layer")
-            .debug_selector(|| "toast".into())
-            .absolute()
-            .bottom_4()
-            .left_4()
-            .on_hover(move |hovered, _, cx| {
-                notices.update(cx, |notices, cx| {
-                    notices.set_toast_hovered(id, *hovered, cx);
-                });
-            })
-            .child(notices::toast(&notice))
-            .into_any_element(),
-    )
-}
-
 /// The window's title: the active repository's shown name (its alias, else its folder) and
 /// the app's, or the app's alone without one.
 fn window_title(cx: &App) -> String {
@@ -1030,7 +1010,11 @@ impl Render for Shell {
         let refresh = cx.listener(Self::refresh);
         let palette = self.palette.as_ref().map(|open| open.palette.clone());
         let dialog = self.dialog.as_ref().map(|open| open.view.clone());
-        let toast = toast_layer(cx);
+        let closing_scrim = match &dialog {
+            Some(_) => None,
+            None => lycoris_ui::dialog::closing_scrim(window, cx),
+        };
+        let toasts = self.toasts.render(window, cx);
         let theme = cx.theme();
         let colors = theme.colors;
         let typography = &theme.typography;
@@ -1102,7 +1086,7 @@ impl Render for Shell {
                                 .min_h_0()
                                 .children(sheet_view),
                         )
-                        .children(toast)
+                        .children(toasts)
                         .child(sheet_corners(
                             colors.bg_app,
                             &lycoris_theme::sheet_shadow(cx.theme().appearance),
@@ -1113,6 +1097,7 @@ impl Render for Shell {
             // The dialog draws its own scrim over this whole element, deferred above the
             // regions.
             .children(dialog)
+            .children(closing_scrim)
             // The hover card of a reference in a text, placed in window coordinates.
             .children(crate::hovercards::overlay(cx))
             .when_some(palette, |shell, palette| {

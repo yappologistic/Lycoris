@@ -45,8 +45,9 @@ impl Repository {
     ///
     /// Refuses, before changing anything: a plan that fails [`TodoList::validate`]
     /// ([`PlanError::Invalid`]); a plan whose commits are no longer exactly `base..HEAD`
-    /// ([`PlanError::Stale`]); a range with merges ([`PlanError::ContainsMerges`]); a `scratch`
-    /// path containing `'` ([`PlanError::UnsafeScratch`]).
+    /// ([`PlanError::Stale`]); a range with merges ([`PlanError::ContainsMerges`]) or with the
+    /// commit a shallow clone's history is cut at ([`GitError::Refused`]); a `scratch` path
+    /// containing `'` ([`PlanError::UnsafeScratch`]).
     ///
     /// Then [`IntegrationOutcome::Done`] with the new HEAD, `UpToDate` when the plan changes
     /// nothing, `Stopped` at a conflict or at an [`Verb::Edit`] commit (no conflicts), or

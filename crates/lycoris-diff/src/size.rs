@@ -50,6 +50,7 @@ pub fn size_class(diff: &FileDiff) -> SizeClass {
                 u64::try_from(raw.len()).unwrap_or(u64::MAX),
                 u64::try_from(raw.lines().count()).unwrap_or(u64::MAX),
             ),
+            Content::Omitted { lines, bytes, .. } => (*bytes, *lines),
             Content::Binary { .. } => return SizeClass::Normal,
         };
     TIERS
