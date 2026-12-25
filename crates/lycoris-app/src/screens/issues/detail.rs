@@ -40,8 +40,8 @@ use lycoris_github::{
     RepoPermission, RepoRef, StateChange, SubIssueProgress, TimelineItem, WriteRequest,
 };
 use lycoris_state::{
-    IssueDetailScope, IssueDetailValue, NewNotice, NewWrite, ScopeEvent, ScopeProblem, ScopeSync,
-    TaskToggle, WriteError, toggle_issue_task,
+    IssueDetailScope, IssueDetailValue, IssueListScope, NewNotice, NewWrite, ScopeEvent,
+    ScopeProblem, ScopeSync, TaskToggle, WriteError, toggle_issue_task,
 };
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::github::StatePill;
@@ -52,7 +52,7 @@ use lycoris_ui::{
 
 use super::actions::{
     Back, Close, CloseNotPlanned, Comment as CommentAction, CopyLink, CreateBranch, EditTitle,
-    OpenIssue, OpenOnGitHub, Reopen,
+    OpenIssue, OpenOnGitHub, Pin, Reopen, Unpin,
 };
 use super::branch::{BranchTarget, LinkTarget};
 use super::row::item_state;
@@ -564,6 +564,8 @@ impl IssueDetailView {
             composer.set_locked(lock, window, cx);
             composer.set_participants(participants(detail), cx);
         });
+        let viewer = crate::screens::pull_requests::detail::viewer_account(&self.repo, cx);
+        let myself = viewer.map(|(_, viewer)| viewer);
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_metadata(
                 Metadata {
@@ -571,7 +573,9 @@ impl IssueDetailView {
                     labels: detail.labels.clone(),
                     milestone: detail.milestone.clone(),
                     linked: detail.linked_pulls.clone(),
+                    subscription: detail.subscription,
                     can_edit: detail.viewer.can_label || detail.viewer.can_assign,
+                    self_assignable: myself.filter(|_| detail.viewer.can_assign),
                     author: detail
                         .summary
                         .author
@@ -600,6 +604,18 @@ impl IssueDetailView {
         edit: impl Fn(&mut IssueDetail) + 'static,
         cx: &mut Context<'_, Self>,
     ) -> Option<Task<Result<(), WriteError>>> {
+        self.send_refreshing(label, request, None, edit, cx)
+    }
+
+    /// [`Self::send`]; `also` is the sync key of another scope the write changes.
+    fn send_refreshing(
+        &mut self,
+        label: String,
+        request: WriteRequest,
+        also: Option<String>,
+        edit: impl Fn(&mut IssueDetail) + 'static,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Task<Result<(), WriteError>>> {
         let Some(account) = AppState::global(cx)
             .session
             .read(cx)
@@ -612,7 +628,10 @@ impl IssueDetailView {
             return None;
         };
         self.error = None;
-        let write = NewWrite::new(account, label, request);
+        let mut write = NewWrite::new(account, label, request);
+        if let Some(key) = also {
+            write = write.refreshes(key);
+        }
         let task = self.sync.update(cx, |sync, cx| {
             sync.write(
                 write,
@@ -1095,7 +1114,22 @@ impl IssueDetailView {
                 },
                 cx,
             ),
-            // The issue's sidebar has no subscription, reviewers or draft state.
+            MetaSidebarEvent::Subscribe(state) => {
+                let Some(id) = self.detail(cx).map(|detail| detail.id.clone()) else {
+                    return;
+                };
+                let label = match state {
+                    lycoris_github::Subscription::Subscribed => format!("Subscribe to #{number}"),
+                    _ => format!("Unsubscribe from #{number}"),
+                };
+                self.send(
+                    label,
+                    WriteRequest::set_subscription(&id, state),
+                    move |detail| detail.subscription = Some(state),
+                    cx,
+                )
+            }
+            // The issue's sidebar has no reviewers or draft state.
             _ => None,
         };
         if let Some(task) = task {
@@ -1114,6 +1148,9 @@ impl IssueDetailView {
                 .shown_summary(cx)
                 .is_some_and(|summary| summary.state.is_open()))
         .then(|| cx.entity().downgrade());
+        let pin = self
+            .can_pin(cx)
+            .map(|pinned| (pinned, cx.entity().downgrade()));
         // Lock and Unlock for write access; `Some(locked)` when offered.
         let lock = self
             .detail(cx)
@@ -1137,18 +1174,30 @@ impl IssueDetailView {
             } else {
                 menu
             };
+            let menu = if pin.is_some() || lock.is_some() {
+                menu.separator()
+            } else {
+                menu
+            };
+            let menu = match pin {
+                Some((pinned, view)) => {
+                    let label = if pinned { "Unpin issue" } else { "Pin issue" };
+                    menu.entry(MenuEntry::new(label, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.set_pinned(!pinned, cx));
+                    }))
+                }
+                None => menu,
+            };
             let menu = match lock {
                 Some((true, view)) => {
-                    menu.separator()
-                        .entry(MenuEntry::new(lock::UNLOCK_ENTRY, move |_, cx| {
-                            let _ = view.update(cx, |view, cx| view.set_locked(None, cx));
-                        }))
+                    menu.entry(MenuEntry::new(lock::UNLOCK_ENTRY, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.set_locked(None, cx));
+                    }))
                 }
                 Some((false, view)) => {
-                    menu.separator()
-                        .entry(MenuEntry::new(lock::LOCK_ENTRY, move |window, cx| {
-                            let _ = view.update(cx, |view, cx| view.open_lock_dialog(window, cx));
-                        }))
+                    menu.entry(MenuEntry::new(lock::LOCK_ENTRY, move |window, cx| {
+                        let _ = view.update(cx, |view, cx| view.open_lock_dialog(window, cx));
+                    }))
                 }
                 None => menu,
             };
@@ -1206,6 +1255,48 @@ impl IssueDetailView {
         // The outcome shows through the scope (`WriteFailed` rolls the edit back).
         if let Some(task) = self.send(label, request, move |detail| detail.locked = locked, cx) {
             task.detach();
+        }
+    }
+
+    /// Whether the issue is pinned, when the viewer may change that (write access, as GitHub
+    /// asks for); `None` also on a server that does not say.
+    fn can_pin(&self, cx: &App) -> Option<bool> {
+        self.detail(cx)
+            .filter(|detail| lock::can_lock(detail.viewer.permission))
+            .and_then(|detail| detail.pinned)
+    }
+
+    /// Pins the issue above the repository's issue list, or unpins it. A refusal (GitHub keeps
+    /// at most three pinned) shows under the title.
+    pub(crate) fn set_pinned(&mut self, pinned: bool, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.detail(cx).map(|detail| detail.id.clone()) else {
+            return;
+        };
+        let (label, request) = if pinned {
+            (
+                format!("Pin #{}", self.number),
+                WriteRequest::pin_issue(&id),
+            )
+        } else {
+            (
+                format!("Unpin #{}", self.number),
+                WriteRequest::unpin_issue(&id),
+            )
+        };
+        let edit = move |detail: &mut IssueDetail| detail.pinned = Some(pinned);
+        // The pinned issues are read with the open ones, whoever shows them by then.
+        let list = IssueListScope::open_issues_key(&self.repo.host, self.repo_ref());
+        if let Some(task) = self.send_refreshing(label, request, Some(list), edit, cx) {
+            cx.spawn(async move |this, cx| {
+                if task.await.is_err() {
+                    // No answer, or a refusal because it is so already: ask what it is now.
+                    this.update(cx, |this, cx| {
+                        this.sync.update(cx, ScopeSync::refresh_after_write);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
     }
 
@@ -1500,6 +1591,7 @@ impl Render for IssueDetailView {
         // Close and reopen are handled only while the viewer may make that change, so the
         // palette offers exactly what the composer's buttons offer.
         let can = |change: StateChange| self.composer_changes.contains(&change);
+        let pin = self.can_pin(cx);
         let (close, close_not_planned, reopen) = (
             can(StateChange::CloseCompleted),
             can(StateChange::CloseNotPlanned),
@@ -1523,6 +1615,12 @@ impl Render for IssueDetailView {
             .on_action(cx.listener(|this, _: &EditTitle, window, cx| {
                 this.edit_title(window, cx);
             }))
+            .when(pin == Some(false), |detail| {
+                detail.on_action(cx.listener(|this, _: &Pin, _, cx| this.set_pinned(true, cx)))
+            })
+            .when(pin == Some(true), |detail| {
+                detail.on_action(cx.listener(|this, _: &Unpin, _, cx| this.set_pinned(false, cx)))
+            })
             .when(close, |detail| {
                 detail.on_action(cx.listener(|this, _: &Close, _, cx| {
                     this.change_state(StateChange::CloseCompleted, cx);
@@ -1573,15 +1671,25 @@ impl std::fmt::Debug for DuplicateDialog {
     }
 }
 
-/// The issue number typed into the duplicate dialog: `123`, `#123` or the issue's address.
-pub(crate) fn parse_issue_number(text: &str) -> Option<u64> {
+/// The issue named in the duplicate dialog: `123` or `#123` in `repo`, or an issue's address,
+/// which may be in another repository. The address of anything but an issue is `None`.
+pub(crate) fn parse_original(text: &str, repo: &RemoteRepo) -> Option<(RemoteRepo, u64)> {
     let text = text.trim();
-    let digits = text.rsplit('/').next().unwrap_or(text);
-    digits
-        .trim_start_matches('#')
-        .parse()
-        .ok()
-        .filter(|number| *number > 0)
+    let (repo, number) = if let Ok(number) = text.strip_prefix('#').unwrap_or(text).parse() {
+        (repo.clone(), number)
+    } else {
+        let address = crate::goto::url::parse(text)?;
+        let crate::goto::url::Link::Issue(number) = address.link else {
+            return None;
+        };
+        let repo = RemoteRepo {
+            host: address.host,
+            owner: address.owner,
+            name: address.repo,
+        };
+        (repo, number)
+    };
+    (number > 0).then_some((repo, number))
 }
 
 impl DuplicateDialog {
@@ -1618,12 +1726,20 @@ impl DuplicateDialog {
         if self.task.is_some() {
             return;
         }
-        let Some(original) = parse_issue_number(self.field.read(cx).text()) else {
-            self.error = Some("Enter the number of the issue this one duplicates.".into());
+        let Some((repo, original)) = parse_original(self.field.read(cx).text(), &self.repo) else {
+            self.error =
+                Some("Enter the number or the link of the issue this one duplicates.".into());
             cx.notify();
             return;
         };
-        if original == self.number {
+        if !repo.host.eq_ignore_ascii_case(&self.repo.host) {
+            self.error = Some(format!("That issue is not on {}.", self.repo.host).into());
+            cx.notify();
+            return;
+        }
+        let here = repo.owner.eq_ignore_ascii_case(&self.repo.owner)
+            && repo.name.eq_ignore_ascii_case(&self.repo.name);
+        if here && original == self.number {
             self.error = Some("An issue can't duplicate itself.".into());
             cx.notify();
             return;
@@ -1637,7 +1753,12 @@ impl DuplicateDialog {
             cx.notify();
             return;
         };
-        let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
+        let place = if here {
+            "here".to_owned()
+        } else {
+            format!("in {}/{}", repo.owner, repo.name)
+        };
+        let repo = RepoRef::new(repo.owner, repo.name);
         let view = self.view.clone();
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let answer = client.issue_detail(&repo, original).await;
@@ -1652,7 +1773,7 @@ impl DuplicateDialog {
                     }
                     Ok(None) => this.error = Some("GitHub didn't give that issue's id.".into()),
                     Err(lycoris_github::ApiError::NotFound) => {
-                        this.error = Some(format!("There is no issue #{original} here.").into());
+                        this.error = Some(format!("There is no issue #{original} {place}.").into());
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
@@ -1974,13 +2095,14 @@ impl Render for IssueMeta {
 
 #[cfg(test)]
 mod tests {
+    use lycoris_git::RemoteRepo;
     use lycoris_github::{
         CloseReason, FromBody as _, IssueDetail, IssueState, IssueViewer, LockReason, Reaction,
         ReactionContent, RepoPermission, StateChange, SubIssueProgress,
     };
 
     use super::{
-        apply_reaction, closed_text, comment_lock, composer_actions, parse_issue_number,
+        apply_reaction, closed_text, comment_lock, composer_actions, parse_original,
         sub_issues_title,
     };
 
@@ -2111,14 +2233,33 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_numbers_come_bare_with_a_hash_or_as_an_address() {
-        assert_eq!(parse_issue_number(" #198 "), Some(198));
-        assert_eq!(parse_issue_number("198"), Some(198));
+    fn an_original_is_a_number_here_or_the_address_of_an_issue_anywhere() {
+        let repo = |owner: &str, name: &str| RemoteRepo {
+            host: "github.com".to_owned(),
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        };
+        let here = repo("octo-org", "hello-world");
+        let parse = |text| parse_original(text, &here);
+        assert_eq!(parse(" #198 "), Some((here.clone(), 198)));
+        assert_eq!(parse("198"), Some((here.clone(), 198)));
         assert_eq!(
-            parse_issue_number("https://github.com/octo-org/hello-world/issues/198"),
-            Some(198)
+            parse("https://github.com/octo-org/hello-world/issues/198#issuecomment-1"),
+            Some((here.clone(), 198))
         );
-        assert_eq!(parse_issue_number("#0"), None);
-        assert_eq!(parse_issue_number("abc"), None);
+        // Never the issue of that number in this repository.
+        assert_eq!(
+            parse("https://github.com/octo-org/other/issues/198"),
+            Some((repo("octo-org", "other"), 198))
+        );
+        for text in [
+            "#0",
+            "abc",
+            "",
+            "https://github.com/octo-org/hello-world/pull/198",
+            "https://github.com/octo-org/hello-world/198",
+        ] {
+            assert_eq!(parse(text), None, "{text}");
+        }
     }
 }

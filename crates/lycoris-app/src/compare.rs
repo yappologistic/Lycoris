@@ -53,8 +53,8 @@ use lycoris_git::{BranchKind, ChangedFile, ComparedSide, Comparison, GitError, M
 use lycoris_state::{NewNotice, ReadError, RepoSnapshot, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Elevation, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, IconButton, IconButtonSize, Placeholder, ScrollbarOverlay, StyledExt as _,
-    Tabs, Tooltip,
+    Button, ButtonSize, HoverFill as _, IconButton, IconButtonSize, Placeholder, ScrollbarOverlay,
+    StyledExt as _, Tabs, Tooltip,
 };
 
 pub use actions::{
@@ -552,13 +552,19 @@ impl CompareSheet {
         let named = Target::named(&self.target.name, &snapshot);
         // A typed commit id stays what it resolved to.
         let other = named.oid.or(self.target.oid);
+        // Named again even when no commit moved: another branch at the same commit may be
+        // checked out by now, or the compared branch may be gone.
+        let current: SharedString = current_name(&snapshot.head).into();
+        if self.current != current || self.target.mergeable != named.mergeable {
+            self.current = current;
+            self.target.mergeable = named.mergeable;
+            cx.notify();
+        }
         if base == self.base && other == self.target.oid {
             return;
         }
         self.base = base;
-        self.current = current_name(&snapshot.head).into();
         self.target.oid = other;
-        self.target.mergeable = named.mergeable;
         self.load(cx);
     }
 
@@ -876,9 +882,7 @@ impl CompareSheet {
                         .h(height)
                         .px(padding)
                         .when(is_selected, |row| row.bg(colors.accent_subtle))
-                        .when(!is_selected, |row| {
-                            row.hover(|row| row.bg(colors.hover_panel))
-                        })
+                        .hover_fill((!is_selected).then_some(colors.hover_panel))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.list_focus.focus(window, cx);
                             this.select(index, cx);

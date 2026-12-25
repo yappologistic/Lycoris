@@ -50,6 +50,8 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - 42 colour themes, 21 dark and 21 light; the light and the dark theme are chosen separately (Settings → Appearance).
 - The font pickers show each font's name in that font.
 - See [Configuration](configuration.md#themes) for the theme names.
+- Short, quiet transitions; menus, the palette, selecting, staging and moving between screens are instant.
+  When the desktop asks for less motion (GNOME: Settings → Accessibility → Reduce Animation), nothing moves.
 
 ## Changes and commit
 
@@ -272,8 +274,10 @@ The current branch's pull request and its checks sit in the title bar.
   A title and text you leave unsent are there when you open it again, also after a restart.
   The answers in an issue form stay while you look at another repository or issue, but not after a restart; `Esc` leaves a form with answers open.
 - Comment, close with a reason, reopen and lock.
+- Subscribe to an issue's notifications or unsubscribe, and assign yourself while nobody is assigned, from its sidebar; a pull request has both too.
 - Rename an issue in place: click its title or press `F2`.
 - Create a branch for an issue, linked on GitHub when you may.
+- Pin an issue above the list, or unpin it, from its `⋯` menu or the palette when you may write to the repository; GitHub keeps at most three pinned.
 - Issue types, pinned issues, sub-issues, dependencies and field values are shown.
   The arrow keys reach the pinned issues too.
 

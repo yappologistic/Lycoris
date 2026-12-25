@@ -84,6 +84,9 @@ pub struct FilePicker {
     failed: Option<SharedString>,
     read: Option<Task<()>>,
     rank: Option<Task<()>>,
+    /// Enter came while the files were being read or the latest text ranked: the pick waits
+    /// for that ranking instead of taking a row of the text before it.
+    confirm_waiting: bool,
     _events: Subscription,
 }
 
@@ -110,9 +113,11 @@ impl FilePicker {
                 .search()
         });
         field.focus_handle(cx).focus(window, cx);
-        let events = cx.subscribe(&field, |this: &mut Self, _, event, cx| {
+        let events = cx.subscribe_in(&field, window, |this: &mut Self, _, event, window, cx| {
             if *event == TextInputEvent::Changed {
-                this.rank(cx);
+                // Typing after Enter means the text it waited on is no longer wanted.
+                this.confirm_waiting = false;
+                this.rank(window, cx);
             }
         });
         let reading = cx.background_spawn(async move {
@@ -128,17 +133,18 @@ impl FilePicker {
                 prepared,
             })
         });
-        let read = cx.spawn(async move |this, cx| {
+        let read = cx.spawn_in(window, async move |this, cx| {
             let files = reading.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.read = None;
                 match files {
                     Ok(files) => {
                         this.files = Some(Arc::new(files));
-                        this.rank(cx);
+                        this.rank(window, cx);
                     }
                     Err(error) => {
                         this.failed = Some(format!("Couldn't list the files: {error}").into());
+                        this.confirm_waiting = false;
                     }
                 }
                 cx.notify();
@@ -154,6 +160,7 @@ impl FilePicker {
             failed: None,
             read: Some(read),
             rank: None,
+            confirm_waiting: false,
             _events: events,
         }
     }
@@ -180,18 +187,22 @@ impl FilePicker {
     }
 
     /// Ranks the files against the field's text in the background; the latest query wins.
-    fn rank(&mut self, cx: &mut Context<'_, Self>) {
+    /// An Enter that waited for this ranking picks once it is in.
+    fn rank(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(files) = self.files.clone() else {
             return;
         };
         let query = self.field.read(cx).text().to_owned();
         let ranking = cx.background_spawn(async move { best_matches(&files, &query) });
-        self.rank = Some(cx.spawn(async move |this, cx| {
+        self.rank = Some(cx.spawn_in(window, async move |this, cx| {
             let matches = ranking.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.matches = matches;
                 this.highlighted = 0;
                 this.rank = None;
+                if std::mem::take(&mut this.confirm_waiting) {
+                    this.confirm(window, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -211,8 +222,18 @@ impl FilePicker {
         cx.notify();
     }
 
-    /// Opens the highlighted file; the sheet takes this dialog's place.
+    /// Opens the highlighted file; the sheet takes this dialog's place. While the files are
+    /// read or ranked for the text typed last, the rows are those of the text before it: the
+    /// pick waits. With nothing typed there is nothing to wait for.
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.rank.is_some() || self.read.is_some() {
+            self.confirm_waiting = !self.field.read(cx).text().trim().is_empty();
+            return;
+        }
+        self.open_highlighted(window, cx);
+    }
+
+    fn open_highlighted(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let picked = self.files.as_ref().and_then(|files| {
             let index = *self.matches.get(self.highlighted)?;
             files.paths.get(index).cloned()
@@ -231,7 +252,8 @@ impl FilePicker {
 
     fn pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.highlighted = row;
-        self.confirm(window, cx);
+        self.confirm_waiting = false;
+        self.open_highlighted(window, cx);
     }
 }
 

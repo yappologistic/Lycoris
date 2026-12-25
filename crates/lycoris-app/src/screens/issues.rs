@@ -45,7 +45,7 @@ use lycoris_ui::{EmptyState, Placeholder};
 
 pub use actions::{
     AcceptCompletion, Back, Close, CloseNotPlanned, Comment, CopyLink, Create, CreateBranch,
-    EditTitle, Filter, Issues, Open, OpenIssue, OpenOnGitHub, Reopen, SubmitIssue,
+    EditTitle, Filter, Issues, Open, OpenIssue, OpenOnGitHub, Pin, Reopen, SubmitIssue, Unpin,
 };
 pub use branch::IssueBranchDialog;
 pub use create::IssueCreateView;
@@ -141,6 +141,10 @@ pub(crate) fn init(cx: &mut App) {
         .synonyms(&["won't fix", "wontfix", "reject issue"])
         .available(Availability::InFocus),
         Command::new(Reopen, "Reopen issue", Category::Issues).available(Availability::InFocus),
+        Command::new(Pin, "Pin issue", Category::Issues)
+            .synonyms(&["stick issue to the top"])
+            .available(Availability::InFocus),
+        Command::new(Unpin, "Unpin issue", Category::Issues).available(Availability::InFocus),
         Command::new(Comment, "Comment on issue", Category::Issues)
             .synonyms(&["reply", "write comment", "composer"])
             .available(Availability::InFocus),

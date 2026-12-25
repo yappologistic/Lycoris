@@ -641,6 +641,45 @@ fn the_header_has_no_close_button_and_its_menu_closes_as_a_duplicate(cx: &mut Te
     );
 }
 
+/// A link into another repository names that repository's issue, never the issue of the same
+/// number in this one.
+#[gpui::test]
+fn a_duplicate_can_be_the_link_of_an_issue_in_another_repository(cx: &mut TestAppContext) {
+    let mut original: Value =
+        serde_json::from_str(&detail(98, "Gadgets stop too", "OPEN", None)).unwrap();
+    original["request"]["body"]["variables"]["name"] = json!("gadgets");
+    original["response"]["body"]["data"]["repository"]["issue"]["fullDatabaseId"] =
+        json!("4400000098");
+    let closing = json!({
+        "state": "closed", "state_reason": "duplicate", "duplicate_issue_id": 4_400_000_098_u64
+    });
+    let (app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&rows(), true),
+            detail_probe(12),
+            detail_12(),
+            original.to_string(),
+            patch_12(&closing, "closed", "duplicate"),
+            detail_probe(12),
+            detail(12, "The widget stops spinning", "CLOSED", Some("DUPLICATE")),
+        ],
+        cx,
+    );
+    open_12(&app, cx);
+    click("issue-more", cx);
+    press("end enter", cx);
+    cx.simulate_input("https://github.com/ada/gadgets/issues/98");
+    click("issue-duplicate-confirm", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    assert_eq!(
+        sent(&transport, "PATCH", &format!("{ISSUES}/12")),
+        [closing],
+        "the id of the issue the link names"
+    );
+}
+
 #[gpui::test]
 fn a_comment_goes_out_with_its_documented_body(cx: &mut TestAppContext) {
     let comment_url = format!("{ISSUES}/12/comments");
@@ -2332,4 +2371,84 @@ fn a_refused_close_takes_back_its_toast_and_the_row_of_a_later_page(cx: &mut Tes
             .map(|row| row.state)
     });
     assert_eq!(state, Some(IssueState::Open));
+}
+
+/// Close, reopen and close again before GitHub answered any of them, and GitHub refuses the
+/// first: the row of a later page shows the state of the changes still on their way, not the
+/// one from before the refused close.
+#[gpui::test]
+fn a_refused_close_leaves_the_row_to_the_changes_sent_after_it(cx: &mut TestAppContext) {
+    let page = |after: Option<&str>, next: Option<&str>, nodes: Value| {
+        graphql(
+            "IssueList",
+            json!({ "owner": "ada", "name": "widgets", "states": ["OPEN"], "after": after }),
+            json!({
+                "rateLimit": rate_limit(),
+                "repository": {
+                    "hasIssuesEnabled": true,
+                    "viewerPermission": "WRITE",
+                    "issues": {
+                        "totalCount": 2,
+                        "pageInfo": { "endCursor": next, "hasNextPage": next.is_some() },
+                        "nodes": nodes
+                    }
+                }
+            }),
+        )
+    };
+    let (app, gate, cx) = crate::pull_request_detail::gated_over(
+        vec![
+            probe(),
+            page(
+                None,
+                Some("two"),
+                json!([row(12, "The widget stops spinning")]),
+            ),
+            page(
+                Some("two"),
+                None,
+                json!([row(11, "Document the spin rate")]),
+            ),
+            detail_probe(11),
+            detail(11, "Document the spin rate", "OPEN", None),
+            exchange(
+                json!({ "method": "PATCH", "url": format!("{ISSUES}/11") }),
+                403,
+                json!({ "message": "You can't perform that action at this time." }),
+            ),
+        ],
+        cx,
+    );
+    press("ctrl-4", cx);
+    press("down enter", cx);
+    let detail = screen(&app, cx)
+        .read_with(cx, |screen, _| screen.detail().cloned())
+        .expect("#11 is open");
+    let row_state = |cx: &mut VisualTestContext| {
+        screen(&app, cx).read_with(cx, |screen, cx| {
+            let list = screen.list().unwrap().read(cx);
+            list.rows(cx)
+                .find(|row| row.number == 11)
+                .map(|row| row.state)
+        })
+    };
+    gate.hold();
+    click("composer-action-0", cx);
+    let closed = row_state(cx);
+    assert!(matches!(closed, Some(IssueState::Closed(_))), "{closed:?}");
+    click("composer-action-0", cx);
+    assert_eq!(row_state(cx), Some(IssueState::Open));
+    click("composer-action-0", cx);
+    assert_eq!(row_state(cx), closed);
+
+    // Only the first answer comes: the other two wait for their turn.
+    gate.release_one();
+    cx.run_until_parked();
+    assert_eq!(
+        detail.read_with(cx, |detail, cx| detail
+            .detail(cx)
+            .map(|detail| detail.summary.state)),
+        closed
+    );
+    assert_eq!(row_state(cx), closed, "as the issue itself shows");
 }

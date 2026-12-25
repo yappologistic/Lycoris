@@ -305,7 +305,11 @@ impl RepositoryModel {
         let repo = self.id;
         let label = spec.label;
         let task = self.services.tasks.update(cx, |tasks, cx| {
-            tasks.queued(repo, label.clone(), spec.kind, cancel, now, cx)
+            let id = tasks.queued(repo, label.clone(), spec.kind, cancel, now, cx);
+            if !spec.beside {
+                tasks.mark_writing(id);
+            }
+            id
         });
         // A destructive job records and settles oplog entries, which only the main lane does.
         let lane = if spec.beside && spec.capture.is_none() {
@@ -680,6 +684,15 @@ fn ending<T, E: JobFailure>(
         Err(JobError::Cancelled) => Ending {
             state: TaskState::Cancelled,
             notice: None,
+        },
+        // A refusal is a whole sentence for the user. A toast draws only the title, and
+        // "Reverting commit failed" would leave out why.
+        Err(error) if let Some(reason) = error.refusal() => Ending {
+            state: TaskState::Failed {
+                message: reason.to_owned().into(),
+                output: None,
+            },
+            notice: Some(NewNotice::warning(reason.to_owned())),
         },
         Err(error) => {
             let title = match error {

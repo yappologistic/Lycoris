@@ -169,6 +169,13 @@ pub enum OpenError {
         /// The git directory.
         path: PathBuf,
     },
+    /// The repository names its objects with SHA-256 (`git init --object-format=sha256`);
+    /// Lycoris reads SHA-1 repositories only.
+    #[error("{} uses SHA-256 object names, which Lycoris cannot read", path.display())]
+    Sha256 {
+        /// The path that was searched from.
+        path: PathBuf,
+    },
     /// The path does not exist or cannot be read.
     #[error("cannot access {}", path.display())]
     Io {

@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use bstr::{BString, ByteSlice as _};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 use lycoris_assets::IconName;
 use lycoris_git::{BranchKind, WorktreeBranch};
@@ -79,8 +79,12 @@ pub struct NewWorktreeDialog {
     path: Entity<TextInput>,
     /// The user typed in the folder field: it no longer follows the branch.
     path_edited: bool,
-    /// Index of the highlighted branch among [`NewWorktreeDialog::options`].
-    highlighted: usize,
+    /// The name of the highlighted branch among [`NewWorktreeDialog::options`]; `None` is the
+    /// first, and a branch no longer listed is none: the folder still has its name. Not a
+    /// position: a branch made in a terminal moves the rows.
+    highlighted: Option<SharedString>,
+    /// Keeps the highlighted branch in view.
+    scroll: ScrollHandle,
     /// What stopped the last attempt, shown above the buttons.
     error: Option<SharedString>,
     /// The running job; the button shows progress while it is set.
@@ -122,7 +126,8 @@ impl NewWorktreeDialog {
         let subscriptions = [
             cx.subscribe(&branch, |this, _, event: &TextInputEvent, cx| {
                 if *event == TextInputEvent::Changed {
-                    this.highlighted = 0;
+                    this.highlighted = None;
+                    this.scroll.scroll_to_item(0);
                     this.branch_changed(cx);
                 }
             }),
@@ -143,7 +148,8 @@ impl NewWorktreeDialog {
             start,
             path,
             path_edited: false,
-            highlighted: 0,
+            highlighted: None,
+            scroll: ScrollHandle::new(),
             error: None,
             adding: None,
             _subscriptions: subscriptions,
@@ -163,7 +169,7 @@ impl NewWorktreeDialog {
             return;
         }
         self.mode = mode;
-        self.highlighted = 0;
+        self.highlighted = None;
         let placeholder = match mode {
             BranchMode::New => "Branch name",
             BranchMode::Existing => "Filter branches",
@@ -230,10 +236,18 @@ impl NewWorktreeDialog {
                 })
             }
             BranchMode::Existing => {
-                let mut options = self.options(cx);
-                let index = self.highlighted.min(options.len().checked_sub(1)?);
-                Some(options.swap_remove(index))
+                let options = self.options(cx);
+                let index = self.position(&options)?;
+                options.into_iter().nth(index)
             }
+        }
+    }
+
+    /// Where the highlighted branch is among `options`; `None` when it is gone.
+    fn position(&self, options: &[BranchOption]) -> Option<usize> {
+        match &self.highlighted {
+            Some(name) => options.iter().position(|option| option.name == *name),
+            None => Some(0),
         }
     }
 
@@ -241,13 +255,15 @@ impl NewWorktreeDialog {
     /// last error no longer applies.
     fn branch_changed(&mut self, cx: &mut Context<'_, Self>) {
         self.error = None;
+        let chosen = self.chosen_branch(cx).map(|branch| branch.name);
         if !self.path_edited {
-            let shown = self
-                .chosen_branch(cx)
-                .map_or_else(Default::default, |branch| {
-                    super::shown_path(&self.default_path(&branch.name, cx), cx)
-                });
+            let shown = chosen.as_ref().map_or_else(Default::default, |branch| {
+                super::shown_path(&self.default_path(branch, cx), cx)
+            });
             self.path.update(cx, |field, cx| field.set_text(&shown, cx));
+        }
+        if self.mode == BranchMode::Existing {
+            self.highlighted = chosen;
         }
         cx.notify();
     }
@@ -258,16 +274,20 @@ impl NewWorktreeDialog {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let count = self.options(cx).len();
+        let options = self.options(cx);
+        let count = options.len();
         if self.mode != BranchMode::Existing || count == 0 {
             return;
         }
-        let current = self.highlighted.min(count - 1);
-        self.highlighted = if forward {
-            (current + 1) % count
-        } else {
-            (current + count - 1) % count
+        let current = self.position(&options);
+        let next = match current {
+            Some(current) if forward => (current + 1) % count,
+            Some(current) => (current + count - 1) % count,
+            None if forward => 0,
+            None => count - 1,
         };
+        self.highlighted = options.into_iter().nth(next).map(|option| option.name);
+        self.scroll.scroll_to_item(next);
         self.branch_changed(cx);
     }
 
@@ -401,7 +421,7 @@ impl Render for NewWorktreeDialog {
                 .into_any_element(),
             BranchMode::Existing => {
                 let options = self.options(cx);
-                let highlighted = self.highlighted.min(options.len().saturating_sub(1));
+                let highlighted = self.position(&options);
                 let empty = options.is_empty().then(|| {
                     div()
                         .p_2()
@@ -414,24 +434,26 @@ impl Render for NewWorktreeDialog {
                     .debug_selector(|| "worktree-branches".into())
                     .max_h(metrics::TEMPLATE_LIST_HEIGHT)
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .children(options.into_iter().enumerate().map(|(index, option)| {
                         let taken = option.checked_out_in.is_some();
+                        let name = option.name.clone();
                         let mut row = ListRow::new(("worktree-branch", index))
                             .debug_selector(move || format!("worktree-branch-{index}"))
                             .surface(Surface::Raised)
                             .icon(IconName::GitBranch)
                             .label(option.name)
                             .code_label()
-                            .selection(if index == highlighted {
+                            .selection(if Some(index) == highlighted {
                                 RowSelection::Focused
                             } else {
                                 RowSelection::None
                             })
                             .disabled(taken)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.highlighted = index;
+                                this.highlighted = Some(name.clone());
                                 this.branch_changed(cx);
                             }));
                         if let Some(folder) = option.checked_out_in {

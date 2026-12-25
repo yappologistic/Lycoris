@@ -126,6 +126,7 @@ pub(crate) fn init(cx: &mut App) {
         }
     });
     submodules::init(cx);
+    cloning::init(cx);
     cx.on_action(|_: &PublishRepository, cx| publish_dialog::open(cx));
 
     let with_repository = || {

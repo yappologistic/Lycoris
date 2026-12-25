@@ -4,6 +4,7 @@
 
 use bstr::{BStr, BString, ByteSlice};
 
+use crate::checkout::KEEP_IGNORED;
 use crate::sequencer::IfUnchanged;
 use crate::{GitError, Head, IntegrationOutcome, Interrupt, Oid, Operation, Repository};
 
@@ -162,7 +163,7 @@ impl Repository {
             return self.merge_squash(request);
         }
         let head_before = self.head()?.oid();
-        let mut command = self.git().args(["merge", "--no-edit"]);
+        let mut command = self.git().args(["merge", "--no-edit", KEEP_IGNORED]);
         if request.no_ff {
             command = command.arg("--no-ff");
         }

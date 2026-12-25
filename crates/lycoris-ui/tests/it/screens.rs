@@ -1328,7 +1328,7 @@ fn forms_page(
             "Progress",
             div()
                 .w(px(320.))
-                .child(ProgressBar::new(0.38).label("Receiving objects 38%")),
+                .child(ProgressBar::new("receiving", 0.38).label("Receiving objects 38%")),
         ))
         .child(section("Panes", Panes(scroll.clone())))
         .child(section(

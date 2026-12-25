@@ -1414,7 +1414,7 @@ impl Changes {
             .child(self.conflicts.clone())
             .when(empty, |column| column.child(self.render_empty_column(cx)))
             .when_some(pending, |column, pending| {
-                column.child(self.render_pending_column(pending, cx))
+                column.child(self.render_pending_column(pending, window, cx))
             })
             .when(only_conflicts, |column| {
                 // The list's focus lives here while there is no list, so keys still reach

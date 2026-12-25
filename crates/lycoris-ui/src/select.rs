@@ -11,7 +11,7 @@ use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, metrics};
 
 use crate::{
-    Icon, Interaction, Menu, MenuEntry, PopoverAnchor, StyledExt as _, Surface,
+    HoverFill as _, Icon, Interaction, Menu, MenuEntry, PopoverAnchor, StyledExt as _, Surface,
     interaction::{component_focus, focus_ring, is_focus_visible},
 };
 
@@ -243,13 +243,13 @@ impl RenderOnce for Select {
             .rounded(metrics::RADIUS_MD)
             .bg(fill)
             .type_style(theme.typography.md())
+            .hover_fill((!self.disabled && !open).then_some(hover))
             .when(!self.disabled, |trigger| {
                 let on_mouse = opener.clone();
                 let on_key = opener.clone();
                 let trigger_focus = focus.clone();
                 trigger
                     .track_focus(&focus)
-                    .when(!open, |trigger| trigger.hover(move |style| style.bg(hover)))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
                         // Focus the trigger first so closing the list returns focus to it.

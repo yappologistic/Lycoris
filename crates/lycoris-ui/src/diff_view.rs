@@ -887,18 +887,30 @@ impl DiffView {
                     .spawn(async move { decorate_hunks(&file, &batch, options) })
                     .await;
                 let applied = this.update(cx, |this, cx| {
+                    let on_screen = decorated.iter().any(|(hunk, _)| this.draws_hunk(*hunk));
                     for (hunk, lines) in decorated {
                         if let Some(slot) = this.decorations.get_mut(hunk) {
                             *slot = lines;
                         }
                     }
-                    cx.notify();
+                    // A long diff has dozens of batches; rows that scroll in later take their
+                    // colours from what is stored by then.
+                    if on_screen {
+                        cx.notify();
+                    }
                 });
                 if applied.is_err() {
                     return;
                 }
             }
         }));
+    }
+
+    /// Whether the last frame drew a line of `hunk`.
+    fn draws_hunk(&self, hunk: usize) -> bool {
+        self.rows
+            .get(self.drawn.start..self.drawn.end.min(self.rows.len()))
+            .is_some_and(|rows| rows.iter().any(|row| row.hunk() == Some(hunk)))
     }
 
     /// Highlights the revealed lines of gap `gap` in the background.
@@ -1641,6 +1653,8 @@ fn line_finds(view: &DiffView, id: LineId) -> Vec<(Range<usize>, bool)> {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::Cell, fmt::Write as _, rc::Rc};
+
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use lycoris_diff::parse;
 
@@ -1795,5 +1809,47 @@ mod tests {
 
         view.update(cx, |view, cx| view.set_file(two_hunks(), cx));
         assert_eq!(view.read_with(cx, |view, _| view.max_line_number()), 24);
+    }
+
+    /// A long diff is coloured batch by batch, viewport first: only the batches holding a line
+    /// on screen redraw, and the lines further down have their colours before they scroll in.
+    #[gpui::test]
+    fn a_long_diff_redraws_only_for_the_colours_on_screen(cx: &mut TestAppContext) {
+        const HUNKS: usize = 6_000;
+        let mut raw = String::from("diff --git a/f.rs b/f.rs\n--- a/f.rs\n+++ b/f.rs\n");
+        for hunk in 0..HUNKS {
+            let start = hunk * 10 + 1;
+            writeln!(
+                raw,
+                "@@ -{start} +{start},2 @@\n let kept = {hunk};\n+let added = {hunk};"
+            )
+            .unwrap();
+        }
+        let diff = file(&raw);
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|_, cx| DiffView::new(cx));
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+        let notified = Rc::new(Cell::new(0));
+        let count = notified.clone();
+        cx.update(|_, cx| {
+            cx.observe(&view, move |_, _| count.set(count.get() + 1))
+                .detach();
+        });
+        view.update(cx, |view, cx| view.set_file(diff, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let before = notified.get();
+        cx.run_until_parked();
+        let redraws = notified.get() - before;
+        assert!(
+            (1..=2).contains(&redraws),
+            "12,000 lines are coloured in 8 batches, one of them on screen: {redraws} redraws"
+        );
+        let coloured = view.read_with(cx, |view, _| {
+            view.decorations
+                .iter()
+                .filter(|lines| lines.iter().any(|line| !line.syntax.is_empty()))
+                .count()
+        });
+        assert_eq!(coloured, HUNKS, "every hunk has its colours");
     }
 }

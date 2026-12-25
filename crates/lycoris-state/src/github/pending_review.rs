@@ -142,7 +142,8 @@ impl GitHubScope for PendingReviewScope {
         cache.put_detail(&CachedDetail {
             scope: self.detail_key(),
             host: self.repo.host.clone(),
-            closed: false,
+            // As for the review's threads: ages out once not fetched for long.
+            closed: true,
             updated_at: now,
             synced_at: now,
             body: value.body.to_vec(),
