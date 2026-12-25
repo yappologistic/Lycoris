@@ -224,6 +224,31 @@ fn sync_state_round_trips_per_scope() {
 }
 
 #[test]
+fn forgetting_an_etag_keeps_the_rest_and_brings_nothing_back() {
+    let (_root, _paths, db) = open();
+    let state = SyncState {
+        cursor: Some("Y3Vyc29y".to_owned()),
+        etag: Some("W/\"1\"".to_owned()),
+        last_modified: Some("Wed, 03 Dec 2026 10:00:00 GMT".to_owned()),
+        synced_at: at(7),
+    };
+    db.set_sync_state("pulls:open:1", &state).unwrap();
+    db.set_sync_state("pulls:open:2", &state).unwrap();
+
+    db.forget_etag("pulls:open:1").unwrap();
+    let unvouched = SyncState {
+        etag: None,
+        ..state.clone()
+    };
+    assert_eq!(db.sync_state("pulls:open:1").unwrap(), Some(unvouched));
+    assert_eq!(db.sync_state("pulls:open:2").unwrap(), Some(state));
+
+    db.clear().unwrap();
+    db.forget_etag("pulls:open:1").unwrap();
+    assert_eq!(db.sync_state("pulls:open:1").unwrap(), None);
+}
+
+#[test]
 fn repositories_upsert_with_stable_ids() {
     let (_root, _paths, db) = open();
     let first = repo(&db, "github.com", "beta");
