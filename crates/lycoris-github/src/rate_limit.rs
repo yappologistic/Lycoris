@@ -8,6 +8,8 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use http::header::DATE;
 use http::{HeaderMap, HeaderValue, StatusCode};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 /// The primary rate limit of one resource, as of the latest response that reported it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,8 +90,8 @@ pub(crate) fn retry_at(headers: &HeaderMap, body: &[u8]) -> Option<DateTime<Utc>
         // need not be present for the reset time to be known.
         return Some(reset);
     }
-    let body = String::from_utf8_lossy(body).to_ascii_lowercase();
-    (exhausted || body.contains("rate limit")).then(|| sent_at(headers) + TimeDelta::minutes(1))
+    (exhausted || names_rate_limit(&String::from_utf8_lossy(body)))
+        .then(|| sent_at(headers) + TimeDelta::minutes(1))
 }
 
 /// How the [`Scheduler`](crate::Scheduler) should hold a host back after a response, per
@@ -143,12 +145,51 @@ pub(crate) fn refusal(
             reset_at,
         });
     }
-    let mentions_limit = || {
-        String::from_utf8_lossy(body)
-            .to_ascii_lowercase()
-            .contains("rate limit")
-    };
+    let mentions_limit = || names_rate_limit(&String::from_utf8_lossy(body));
     (refused && (exhausted || mentions_limit())).then_some(Refusal::Secondary)
+}
+
+/// Whether an error of a GraphQL answer is a rate limit, by its `type` and message: the primary
+/// limit comes with either type, a secondary one with only its message. An error of any other
+/// type is not one, whatever it quotes (a check may be named "rate limit tests").
+pub(crate) fn graphql_limit(kind: Option<&str>, message: &str) -> bool {
+    match kind {
+        Some(kind) => matches!(kind, "RATE_LIMITED" | "RATE_LIMIT"),
+        None => names_rate_limit(message),
+    }
+}
+
+/// Whether the 200 answer to a GraphQL request is a rate-limit refusal: no data, and a first
+/// error (the one the caller is told) that is a rate limit ([`graphql_limit`]).
+pub(crate) fn graphql_refused(body: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Answer {
+        data: Option<IgnoredAny>,
+        #[serde(default)]
+        errors: Vec<Error>,
+    }
+    #[derive(Deserialize)]
+    struct Error {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        #[serde(default)]
+        message: String,
+    }
+    /// A refusal is one short error; a longer body is an answer, not worth reading twice.
+    const LONGEST_REFUSAL: usize = 4 * 1024;
+    body.len() <= LONGEST_REFUSAL
+        && serde_json::from_slice::<Answer>(body).is_ok_and(|answer| {
+            answer.data.is_none()
+                && answer
+                    .errors
+                    .first()
+                    .is_some_and(|error| graphql_limit(error.kind.as_deref(), &error.message))
+        })
+}
+
+/// Whether GitHub's `text` is about a rate limit, primary or secondary.
+fn names_rate_limit(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("rate limit")
 }
 
 /// The clock difference below which a server's times are taken as they are: `Date` has whole

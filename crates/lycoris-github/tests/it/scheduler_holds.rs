@@ -417,3 +417,84 @@ fn a_clock_behind_github_does_not_wait_longer_than_the_reset() {
     );
     assert_eq!(scripted.sent().len(), 2);
 }
+
+/// A GraphQL answer refused by a rate limit comes with status 200 (docs.github.com, "Rate
+/// limits and query limits for the GraphQL API": a secondary limit answers 200 or 403 with an
+/// error message that names it, and maybe `retry-after`).
+fn graphql_exchange(headers: &str, error: &str) -> String {
+    format!(
+        r#"{{"request": {{"method": "POST", "url": "https://api.github.com/graphql",
+              "body": {{"operationName": "Viewer"}}}},
+            "response": {{"status": 200, "headers": {headers},
+              "body": {{"errors": [{error}]}}}}}}"#
+    )
+}
+
+async fn graphql(client: &Client) -> Result<serde_json::Value, ApiError> {
+    let query = "query Viewer { viewer { login } }".to_owned();
+    client
+        .graphql_document("Viewer", query, serde_json::json!({}))
+        .await
+}
+
+#[test]
+fn a_secondary_limit_in_a_graphql_200_holds_the_host() {
+    let error = r#"{"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#;
+    for (headers, wait) in [("{}", 60), (r#"{"retry-after": "90"}"#, 90)] {
+        let (client, scheduler, replay, _) = scheduled(&[graphql_exchange(headers, error)]);
+        let refused = run(graphql(&client));
+        assert!(
+            matches!(refused, Err(ApiError::RateLimited { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(
+            scheduler.held_until(HOST),
+            Some(start() + TimeDelta::seconds(wait))
+        );
+        assert_finished(&replay);
+    }
+}
+
+/// The primary limit's error has been seen with either type.
+#[test]
+fn both_names_of_the_graphql_primary_limit_are_a_rate_limit() {
+    for kind in ["RATE_LIMITED", "RATE_LIMIT"] {
+        let error = format!(
+            r#"{{"type": "{kind}", "message": "API rate limit already exceeded for user ID 1."}}"#
+        );
+        let (client, _, _, _) = scheduled(&[graphql_exchange("{}", &error)]);
+        let refused = run(graphql(&client));
+        assert!(
+            matches!(refused, Err(ApiError::RateLimited { .. })),
+            "{kind}: {refused:?}"
+        );
+    }
+}
+
+/// An error of another type is told as GitHub words it, and nothing waits, although its message
+/// quotes a check named after rate limits.
+#[test]
+fn a_typed_graphql_error_that_mentions_a_rate_limit_is_not_one() {
+    let message = "Required status check \"rate limit tests\" is expected.";
+    let error = serde_json::json!({ "type": "UNPROCESSABLE", "message": message }).to_string();
+    let (client, scheduler, replay, _) = scheduled(&[graphql_exchange("{}", &error)]);
+    let refused = run(graphql(&client));
+    assert_eq!(scheduler.held_until(HOST), None, "{refused:?}");
+    assert!(
+        matches!(&refused, Err(ApiError::GraphQl { messages }) if messages == &[message]),
+        "{refused:?}"
+    );
+    assert_finished(&replay);
+}
+
+/// Only the answer's errors count: a result that mentions rate limits is an answer.
+#[test]
+fn a_graphql_answer_about_rate_limits_is_not_a_refusal() {
+    let (client, scheduler, _, _) = scheduled(&[r#"{"request": {"method": "POST",
+          "url": "https://api.github.com/graphql", "body": {"operationName": "Viewer"}},
+        "response": {"status": 200,
+          "body": {"data": {"title": "You have exceeded a secondary rate limit"}}}}"#
+        .to_owned()]);
+    run(graphql(&client)).unwrap();
+    assert_eq!(scheduler.held_until(HOST), None);
+}
