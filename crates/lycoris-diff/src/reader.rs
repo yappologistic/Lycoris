@@ -18,10 +18,14 @@ const KEPT_LINES: u64 = 2_000_000;
 /// a hunk's lines start with their marker column, and a binary patch's hold no space.
 const SECTION: &[u8] = b"diff --git ";
 
+/// The start of a conflict's section, always kept whole.
+const COMBINED: [&[u8]; 2] = [b"diff --cc ", b"diff --combined "];
+
 /// What git prints for an unmerged path it shows no patch of: a notice, not patch text.
 const NOTICE: &[u8] = b"* Unmerged path ";
 
-/// Parses the output of `git diff` in pieces of any size (see the [module docs](self)).
+/// Parses the output of `git diff` in pieces of any size, each file as soon as it is complete,
+/// and keeps no text it has parsed.
 ///
 /// The result is what [`parse`] gives for the whole text, except that `* Unmerged path`
 /// notices are left out and that a file with more than 64 MiB or 2,000,000 lines in its hunks
@@ -128,7 +132,7 @@ impl DiffReader {
 
     /// Reads the start of a line: all of it when `ended`, else enough to tell what it is.
     fn start_line(&mut self, line: &[u8], ended: bool) {
-        if line.starts_with(SECTION) {
+        if line.starts_with(SECTION) || COMBINED.iter().any(|start| line.starts_with(start)) {
             self.end_section();
         }
         let rest = if line.starts_with(NOTICE) {

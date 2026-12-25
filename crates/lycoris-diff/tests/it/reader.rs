@@ -102,6 +102,35 @@ fn a_file_over_the_limit_keeps_its_counts_only() {
     );
 }
 
+/// A conflict's combined section after a file over the limit is a file of its own, as in
+/// [`parse`], and its lines do not count for the file above it.
+#[test]
+fn a_combined_section_ends_the_file_above_it() {
+    let git = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1,2 @@\n one\n+two\n";
+    for header in ["diff --cc g", "diff --combined g"] {
+        let combined =
+            format!("{header}\n--- a/g\n+++ b/g\n@@@ -1,1 -1,1 +1,2 @@@\n  a\n++b\n++c\n");
+        let text = format!("{git}{combined}{git}");
+        let whole = parse(text.as_bytes());
+        assert_eq!(whole.files.len(), 3, "{header}");
+        for (limit, omitted) in [(1, true), (2, false)] {
+            for cuts in [&[1][..], &[20], &[]] {
+                let read = read(DiffReader::with_limits(1000, limit), text.as_bytes(), cuts);
+                assert_eq!(read.files.len(), 3, "{header}, {limit} lines, {cuts:?}");
+                assert_eq!(read.files[1], whole.files[1], "{header}");
+                for file in [&read.files[0], &read.files[2]] {
+                    let kept = matches!(file.content, Content::Text { .. });
+                    assert_eq!(
+                        kept, !omitted,
+                        "{header}, {limit} lines: {:?}",
+                        file.content
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_single_endless_line_is_not_kept() {
     let mut reader = DiffReader::with_limits(1000, 1000);
