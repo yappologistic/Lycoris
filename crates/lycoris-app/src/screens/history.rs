@@ -872,7 +872,7 @@ impl HistoryScreen {
         if !list.abilities().reset {
             return;
         }
-        let branch = list.branch().unwrap_or_else(|| "HEAD".into());
+        let branch = list.branch();
         ResetDialog::open(model, oid, branch, window, cx);
     }
 

@@ -439,6 +439,25 @@ fn reset_moves_the_branch_keeping_changes_and_undo_restores_it(cx: &mut TestAppC
     assert_eq!(app.repo().rev_parse("HEAD"), before);
 }
 
+/// The dialog names the branch it resets; one checked out in a terminal since is left alone.
+#[gpui::test]
+fn a_reset_never_moves_a_branch_checked_out_since_the_dialog_opened(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(FOUR, cx);
+    let history = open(&app, cx);
+    let before = app.repo().rev_parse("HEAD");
+    select(&app, &history, "HEAD~2", cx);
+    cx.dispatch_action(ResetToHere);
+    cx.run_until_parked();
+    app.repo().git(&["checkout", "-q", "-b", "elsewhere"]);
+    press("enter", cx);
+
+    assert_eq!(app.repo().rev_parse("elsewhere"), before);
+    assert_eq!(app.repo().rev_parse("main"), before);
+    let toast = last_toast(cx).expect("the refusal is said");
+    let said = format!("{} {}", toast.title, toast.detail.unwrap_or_default());
+    assert!(said.contains("elsewhere"), "{said}");
+}
+
 #[gpui::test]
 fn create_branch_and_tag_here_open_their_dialogs(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(FOUR, cx);

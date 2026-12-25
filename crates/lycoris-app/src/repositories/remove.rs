@@ -7,10 +7,12 @@
 //! "Move to trash…" goes further: after a confirmation it moves the folder itself to the
 //! freedesktop trash (`$XDG_DATA_HOME/Trash`, next to the app's data directory) and then
 //! removes it from the list. There is no Undo toast; the file manager's trash restores it.
+//! While Lycoris runs a job that changes the repository or a listed worktree of it, the folder
+//! stays and a notice says why. Commands run in it by others, a terminal for one, are not seen.
 
 use futures::channel::oneshot;
 use gpui::{App, Window};
-use lycoris_state::NewNotice;
+use lycoris_state::{NewNotice, TaskScope};
 use lycoris_store::RepoId;
 
 use crate::AppState;
@@ -109,6 +111,27 @@ fn trash(id: RepoId, cx: &mut App) {
     let Some(root) = trash_root(cx) else {
         return;
     };
+    // Moved from under a commit, a push or a rebase, the repository would stop half way. A
+    // linked worktree keeps its git data in the main repository's folder.
+    let list = workspace.read(cx);
+    let running = state
+        .tasks
+        .read(cx)
+        .writing()
+        .find(|task| match task.repo {
+            TaskScope::Repository(repo) => repo == id || list.main_worktree(repo, cx) == Some(id),
+            TaskScope::App => false,
+        })
+        .map(|task| task.label.clone());
+    if let Some(running) = running {
+        crate::notices::post(
+            NewNotice::warning(format!("{name} was not moved to the trash")).detail(format!(
+                "Lycoris is still working in it: {running}. Try again once that is done."
+            )),
+            cx,
+        );
+        return;
+    }
     let now = chrono::Local::now().naive_local();
     let moving = cx
         .background_executor()
