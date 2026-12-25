@@ -462,6 +462,10 @@ fn another_windows_later_draft_outlives_a_change_before_the_drafts_are_read(
             None => store.clear(&key, cx),
             Some(draft) => store.set(key.clone(), draft, cx),
         });
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "drafts carry the real time in milliseconds; the test clock does not move it"
+        )]
         std::thread::sleep(std::time::Duration::from_millis(5));
         stored_draft(&db, "the other window's", Utc::now());
         cx.run_until_parked();
