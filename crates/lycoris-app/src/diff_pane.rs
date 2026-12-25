@@ -778,6 +778,14 @@ impl DiffPane {
                 tracing::warn!(%error, "could not read a diff");
                 self.load = Load::Failed(error.to_string().into());
                 self.pending_line = None;
+                // The error is about the file asked for: another one's diff is not left
+                // under it.
+                if self.viewed != self.file {
+                    self.view.update(cx, |view, cx| {
+                        view.set_media(None, cx);
+                        view.clear(cx);
+                    });
+                }
             }
         }
         if self.load == Load::Loaded

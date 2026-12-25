@@ -2072,3 +2072,25 @@ fn another_commits_diff_opens_at_its_top(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// A diff that cannot be read says so on its own, not over the last commit's diff.
+#[gpui::test]
+fn a_diff_that_cannot_be_read_takes_the_last_commits_diff_away(cx: &mut TestAppContext) {
+    let (app, cx) =
+        TestApp::with_repo("write a.txt one\ncommit c0\nwrite b.txt two\ncommit c1", cx);
+    let blob = app.repo().rev_parse("HEAD:a.txt");
+    let (folder, name) = blob.split_at(2);
+    let object = app.repo().path().join(".git/objects").join(folder);
+    std::fs::remove_file(object.join(name)).unwrap();
+    let history = open(&app, cx);
+    let diff = history.read_with(cx, HistoryScreen::diff_pane);
+    let shows = |cx: &mut VisualTestContext| {
+        diff.read_with(cx, |pane, cx| pane.view().read(cx).file().is_some())
+    };
+    assert!(shows(cx));
+    select(&app, &history, "HEAD~1", cx);
+    assert!(diff.read_with(cx, |pane, cx| {
+        !pane.is_loading() && pane.current_diff(cx).is_none()
+    }));
+    assert!(!shows(cx), "the last commit's diff is under the error");
+}
