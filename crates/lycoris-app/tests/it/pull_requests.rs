@@ -766,8 +766,10 @@ fn a_pull_request_refused_after_the_dialog_closed_says_why(cx: &mut TestAppConte
     let notices = all_notices(cx);
     assert!(
         notices.iter().any(|notice| {
-            notice.title.as_ref() == "Couldn't create the pull request from feature"
-                && format!("{notice:?}").contains("No commits between main and feature")
+            notice
+                .title
+                .starts_with("Couldn't create the pull request from feature: ")
+                && notice.title.contains("No commits between main and feature")
         }),
         "{notices:?}"
     );

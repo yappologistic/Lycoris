@@ -651,6 +651,24 @@ fn closing_a_worktree_dialog_while_git_works_loses_nothing(cx: &mut TestAppConte
     assert_eq!(listed_at, Some(moved), "the list entry followed the folder");
 }
 
+/// What git refused after the dialog was closed is said with its reason in the title, the only
+/// part of a notice a toast draws.
+#[gpui::test]
+fn a_worktree_refused_after_its_dialog_closed_says_why(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-shift-w");
+    cx.simulate_input("feature/login");
+    let taken = beside(&app, "repo-worktrees").join("feature/login");
+    std::fs::create_dir_all(&taken).unwrap();
+    std::fs::write(taken.join("mine.txt"), "mine").unwrap();
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+
+    let titles = notice_titles(cx);
+    let refused = "The worktree wasn't added: That folder already exists and isn't empty";
+    assert!(titles.contains(&refused.to_owned()), "{titles:?}");
+}
+
 #[gpui::test]
 fn moving_a_worktree_keeps_its_entry_and_pruning_forgets_missing_ones(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(WORKTREES, cx);

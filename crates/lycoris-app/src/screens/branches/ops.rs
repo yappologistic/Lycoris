@@ -18,7 +18,9 @@ use lycoris_git::{
     CaptureScope, CarryChanges, CheckoutOutcome, CheckoutTarget, DeleteOutcome, GitError, Oid,
     OpKind, PushOutcome, PushRequest, RefError, Status, Unmerged,
 };
-use lycoris_state::{Job, JobError, JobOutcome, NewNotice, RepoSnapshot, RepositoryModel};
+use lycoris_state::{
+    Job, JobError, JobOutcome, NewNotice, NoticeAction, RepoSnapshot, RepositoryModel,
+};
 use lycoris_store::SwitchWithChanges;
 
 use crate::AppState;
@@ -165,8 +167,17 @@ pub(crate) fn create_and_switch(
             .await
             .map_err(|error| ref_error_text(&error, "branch"))?;
         if let Some(problem) = done.value {
-            let title = format!("Switched to {branch}, but git reported a problem");
-            let notice = NewNotice::warning(title).detail(problem).scope(repository);
+            // git's own line comes first in its output; the hook's words are what is new.
+            let said = problem
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with("Switched to "))
+                .unwrap_or("a hook failed");
+            let title = format!("Switched to {branch}, but git reported a problem: {said}");
+            let notice = NewNotice::warning(title)
+                .detail(problem.clone())
+                .action(NoticeAction::CopyDetails)
+                .scope(repository);
             cx.update(|cx| {
                 notices::post(notice, cx);
             });

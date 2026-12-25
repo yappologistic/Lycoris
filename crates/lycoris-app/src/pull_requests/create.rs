@@ -886,19 +886,17 @@ impl CreatePullRequestDialog {
     fn failed(&mut self, error: FormError, cx: &mut Context<'_, Self>) {
         self.submitting = None;
         if !is_open(cx.entity_id(), cx) {
-            let title = format!("Couldn't create the pull request from {}", self.head.local);
-            let notice = NewNotice::error(title).scope(self.model.read(cx).id);
-            let notice = match &error {
-                FormError::AlreadyExists { url } => {
-                    let notice = notice.detail(ALREADY_EXISTS);
-                    match url {
-                        Some(url) => notice.action(NoticeAction::Open(url.clone().into())),
-                        None => notice,
-                    }
-                }
-                FormError::Refused(messages) => notice.detail(messages.join("\n")),
-                FormError::Other(message) => notice.detail(message.clone()),
+            let (why, url) = match &error {
+                FormError::AlreadyExists { url } => (ALREADY_EXISTS.to_owned(), url.clone()),
+                FormError::Refused(messages) => (messages.join(" "), None),
+                FormError::Other(message) => (message.to_string(), None),
             };
+            let head = &self.head.local;
+            let title = format!("Couldn't create the pull request from {head}: {why}");
+            let mut notice = NewNotice::error(title).scope(self.model.read(cx).id);
+            if let Some(url) = url {
+                notice = notice.action(NoticeAction::Open(url.into()));
+            }
             notices::post(notice, cx);
         }
         self.error = Some(error);

@@ -43,14 +43,10 @@ fn toggle<V: 'static>(
     }
 }
 
-/// Says how the work of a dialog ended that was closed meanwhile.
-fn tell(
-    model: &Entity<RepositoryModel>,
-    title: String,
-    detail: impl Into<SharedString>,
-    cx: &mut gpui::App,
-) {
-    let notice = NewNotice::warning(title).detail(detail);
+/// Says how the work of a dialog ended that was closed meanwhile. All of it is the title: a
+/// toast draws nothing else.
+fn tell(model: &Entity<RepositoryModel>, title: String, cx: &mut gpui::App) {
+    let notice = NewNotice::warning(title);
     notices::post(notice.scope(model.read(cx).id), cx);
 }
 
@@ -202,8 +198,11 @@ impl CreateBranchDialog {
                             }
                         }
                         Err(error) if !open => {
-                            let title = format!("Couldn't create the branch {name}");
-                            tell(&model, title, error, cx);
+                            tell(
+                                &model,
+                                format!("Couldn't create the branch {name}: {error}"),
+                                cx,
+                            );
                         }
                         Err(error) => {
                             this.name
@@ -361,14 +360,17 @@ impl RenameBranchDialog {
                                 }
                                 // Cancelled before the remote was asked.
                                 Some((remote, old, new)) => {
-                                    let here = format!("Only the branch here is now {new}.");
-                                    tell(&model, format!("{old} is still on {remote}"), here, cx);
+                                    let title = format!(
+                                        "{old} is still on {remote}. Only the branch here is now \
+                                         {new}."
+                                    );
+                                    tell(&model, title, cx);
                                 }
                                 None => {}
                             }
                         }
                         Err(error) if !open => {
-                            tell(&model, format!("Couldn't rename {renamed}"), error, cx);
+                            tell(&model, format!("Couldn't rename {renamed}: {error}"), cx);
                         }
                         Err(error) => {
                             this.name
@@ -551,18 +553,23 @@ impl DeleteBranchDialog {
                                 }
                                 // Cancelled before the remote was asked.
                                 Some((remote, there)) => {
-                                    let here = format!("Only {deleted} here was deleted.");
-                                    tell(&model, format!("{there} is still on {remote}"), here, cx);
+                                    let title = format!(
+                                        "{there} is still on {remote}. Only {deleted} here was \
+                                         deleted."
+                                    );
+                                    tell(&model, title, cx);
                                 }
                                 None => {}
                             }
                         }
                         Ok(DeleteOutcome::NotMerged) if !open => {
-                            let why = "It has commits that are not merged.";
-                            tell(&model, format!("{deleted} was not deleted"), why, cx);
+                            let title = format!(
+                                "{deleted} was not deleted: it has commits that are not merged."
+                            );
+                            tell(&model, title, cx);
                         }
                         Err(error) if !open => {
-                            tell(&model, format!("Couldn't delete {deleted}"), error, cx);
+                            tell(&model, format!("Couldn't delete {deleted}: {error}"), cx);
                         }
                         Ok(DeleteOutcome::NotMerged) => this.unmerged = Unmerged::Delete,
                         Err(error) => this.error = Some(error),
