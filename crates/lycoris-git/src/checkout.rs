@@ -3,6 +3,12 @@
 //! `git switch` does the work and refuses, before changing anything, when local changes
 //! would be overwritten; that refusal is [`CheckoutOutcome::WouldOverwrite`] with exactly
 //! the files git names.
+//!
+//! git takes an ignored file for one that can be made again: by itself it writes the target's
+//! file over it, and deletes a whole ignored folder that stands where the target has a file,
+//! with no copy left. A local settings file is often ignored on one branch and tracked on
+//! another, so the switch runs with [`KEEP_IGNORED`] and such files refuse it as untracked
+//! ones do. Stashing does not take ignored files along, so only moving them helps.
 
 use bstr::{BString, ByteSlice as _};
 
@@ -15,6 +21,10 @@ const MID_OPERATION: &str = "fatal: cannot switch branch ";
 /// What [`Repository::checkout`] says then, in place of git's advice to run `git merge --quit`
 /// (which would leave the conflict markers behind without the merge).
 const FINISH_FIRST: &str = "A merge, rebase, cherry-pick or revert is in progress. Finish or abort it, then switch branches.";
+
+/// Makes `git switch` and a fast-forwarding `git merge` refuse to write over ignored files
+/// (module docs).
+pub(crate) const KEEP_IGNORED: &str = "--no-overwrite-ignore";
 
 /// Where [`Repository::checkout`] moves `HEAD`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,8 +61,8 @@ pub enum CarryChanges {
 pub enum CheckoutOutcome {
     /// `HEAD` is at the target.
     Switched,
-    /// Nothing changed: these files have local changes (or are untracked) and the target
-    /// would overwrite or remove them.
+    /// Nothing changed: these files have local changes (or are untracked or ignored) and the
+    /// target would overwrite or remove them.
     WouldOverwrite {
         /// The files, as git lists them.
         paths: Vec<BString>,
@@ -100,7 +110,7 @@ impl Repository {
         let command = match target {
             CheckoutTarget::Branch(name) => self
                 .git()
-                .args(["switch", "--no-guess", "--end-of-options"])
+                .args(["switch", KEEP_IGNORED, "--no-guess", "--end-of-options"])
                 .arg(name.to_os_str_lossy()),
             CheckoutTarget::RemoteBranch { remote, branch } => {
                 let mut tracking = BString::from("refs/remotes/");
@@ -108,7 +118,7 @@ impl Repository {
                 tracking.push(b'/');
                 tracking.extend_from_slice(branch);
                 self.git()
-                    .args(["switch", "--track=direct", "--create"])
+                    .args(["switch", KEEP_IGNORED, "--track=direct", "--create"])
                     .arg(branch.to_os_str_lossy())
                     .arg("--end-of-options")
                     .arg(tracking.to_os_str_lossy())
@@ -118,12 +128,12 @@ impl Repository {
                 full.extend_from_slice(name);
                 full.extend_from_slice(b"^{commit}");
                 self.git()
-                    .args(["switch", "--detach", "--end-of-options"])
+                    .args(["switch", KEEP_IGNORED, "--detach", "--end-of-options"])
                     .arg(full.to_os_str_lossy())
             }
             CheckoutTarget::Detached(oid) => self
                 .git()
-                .args(["switch", "--detach", "--end-of-options"])
+                .args(["switch", KEEP_IGNORED, "--detach", "--end-of-options"])
                 .arg(oid.to_string()),
         };
         let output = command.run(&Interrupt::new())?;
