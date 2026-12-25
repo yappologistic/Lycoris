@@ -161,6 +161,56 @@ pub struct ReleaseDraft {
     pub draft: bool,
     /// "Pre-release" is on.
     pub prerelease: bool,
+    /// What the form of an existing release showed before anything was typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Box<ReleaseDraft>>,
+}
+
+impl ReleaseDraft {
+    /// This draft of an existing release for a form that shows `now`, and whether the release
+    /// got another text since in a field the user changed too.
+    ///
+    /// Only what the user changed is taken over; every other field is as it is `now`, so
+    /// saving sends back no old value. A published release never becomes a draft this way.
+    #[must_use]
+    pub fn brought_up_to(self, now: &ReleaseDraft) -> (ReleaseDraft, bool) {
+        let Some(opened) = self.opened else {
+            // Nothing says what was typed.
+            return (now.clone(), false);
+        };
+        let mut conflict = false;
+        // The field for the form, and what it counts as changed from.
+        let mut text = |typed: String, opened: String, now: &String| {
+            if typed == opened || typed == *now {
+                return (now.clone(), now.clone());
+            }
+            conflict |= opened != *now;
+            (typed, opened)
+        };
+        let (tag, opened_tag) = text(self.tag, opened.tag, &now.tag);
+        let (target, opened_target) = text(self.target, opened.target, &now.target);
+        let (title, opened_title) = text(self.title, opened.title, &now.title);
+        let (notes, opened_notes) = text(self.notes, opened.notes, &now.notes);
+        let switch = |on: bool, opened: bool, now: bool| if on == opened { now } else { on };
+        let draft = ReleaseDraft {
+            tag,
+            target,
+            title,
+            notes,
+            draft: now.draft && switch(self.draft, opened.draft, now.draft),
+            prerelease: switch(self.prerelease, opened.prerelease, now.prerelease),
+            opened: Some(Box::new(ReleaseDraft {
+                tag: opened_tag,
+                target: opened_target,
+                title: opened_title,
+                notes: opened_notes,
+                draft: now.draft,
+                prerelease: now.prerelease,
+                opened: None,
+            })),
+        };
+        (draft, conflict)
+    }
 }
 
 /// The commit composer's content (summary, description, Amend and co-authors).

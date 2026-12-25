@@ -464,6 +464,8 @@ impl ReleaseEditor {
         self.files.handed.clear();
         self.forget_draft(cx);
         self.restored = false;
+        self.restored_from = None;
+        self.conflict = false;
         self.kept = super::draft_key(&self.repo, Some(lycoris_github::ReleaseId(saved.id)), cx);
         let Some(read) = self.files.sent.take() else {
             return;
@@ -475,6 +477,7 @@ impl ReleaseEditor {
             notes: read.body.clone(),
             draft: saved.draft,
             prerelease: read.prerelease,
+            opened: None,
         };
         self.editing = Some(Editing {
             id: lycoris_github::ReleaseId(saved.id),

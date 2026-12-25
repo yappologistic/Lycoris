@@ -691,3 +691,57 @@ fn a_release_refused_after_its_form_closed_is_said_and_kept(cx: &mut TestAppCont
     let tag = again.read_with(cx, |form, cx| form.tag_field().read(cx).text().to_owned());
     assert_eq!(tag, "v1.0.0");
 }
+
+/// A form typed in before the release was published and rewritten on GitHub brings back the
+/// title typed, not the old notes and not "Save as draft", and says that the title changed.
+#[gpui::test]
+fn a_kept_form_sends_back_nothing_that_was_not_typed(cx: &mut TestAppContext) {
+    let draft = listed("v2.0.0", "Widgets 2", 7, true);
+    let mut published = listed("v2.0.0", "Widgets 2.0", 7, false);
+    published["description"] = json!("Rewritten.");
+    let poll = std::time::Duration::from_secs(10 * 60 + 1);
+    let changed = json!({
+        "request": { "method": "GET", "url": format!("{RELEASES}?per_page=1"),
+                     "headers": { "if-none-match": "W/\"r1\"" } },
+        "response": { "status": 200, "headers": { "etag": "W/\"r2\"" }, "body": [{ "id": 7 }] }
+    });
+    let mut exchanges = vec![
+        changed.to_string(),
+        releases_page(None, vec![published.clone()], None),
+        exchange(
+            json!({ "method": "PATCH", "url": format!("{RELEASES}/7"),
+                    "body": { "tag_name": "v2.0.0" } }),
+            200,
+            json!({
+                "id": 7, "tag_name": "v2.0.0", "name": "Widgets Two", "draft": false,
+                "html_url": "https://github.com/ada/widgets/releases/tag/v2.0.0"
+            }),
+        ),
+        probe("W/\"r3\""),
+        releases_page(None, vec![published], None),
+    ];
+    exchanges.extend(crate::code::badge_polls(poll));
+    let (app, transport, cx) = releases_shown(vec![draft], exchanges, cx);
+
+    click("release-edit-0", cx);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Widgets Two");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    cx.executor().advance_clock(poll);
+    settle(cx);
+
+    click("release-edit-0", cx);
+    let form = editor(&app, cx);
+    form.read_with(cx, |form, cx| {
+        assert_eq!(form.title_field().read(cx).text(), "Widgets Two");
+        assert_eq!(form.notes_field().read(cx).text(), "Rewritten.");
+        assert_eq!(form.save_kind(), SaveKind::Update);
+    });
+    assert!(cx.debug_bounds("release-conflict").is_some());
+    click("release-save", cx);
+    assert_eq!(
+        bodies(&transport, "PATCH", &format!("{RELEASES}/7")),
+        [json!({ "tag_name": "v2.0.0", "name": "Widgets Two" })]
+    );
+}

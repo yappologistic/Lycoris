@@ -14,7 +14,9 @@
 //! - **Save as draft** and **Pre-release** toggles. The primary button says what happens:
 //!   "Publish release", "Save draft" or "Update release" (`Ctrl+Enter`, or Enter outside the
 //!   notes); Esc closes. What was typed is kept in the [`DraftStore`](lycoris_state::DraftStore)
-//!   until it is saved or discarded, so the form opens again as it was left.
+//!   until it is saved or discarded, so the form opens again as it was left. For an existing
+//!   release only the fields changed come back, and a line says when the release got another
+//!   text there meanwhile ([`ReleaseDraft::brought_up_to`]).
 //! - The write goes through [`GitHubWrites`](lycoris_state::GitHubWrites) and refreshes the
 //!   Releases scope. GitHub's refusals stay in the dialog in words ("This tag already has a
 //!   release."); success closes it and posts a notice with Open.
@@ -107,7 +109,7 @@ impl SaveKind {
 /// The create-or-edit release dialog (module docs).
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "two switches of the form and two facts about it; none excludes another"
+    reason = "two switches of the form and three facts about it; none excludes another"
 )]
 pub struct ReleaseEditor {
     repo: RemoteRepo,
@@ -139,6 +141,11 @@ pub struct ReleaseEditor {
     kept: Option<DraftKey>,
     /// The form was filled from a kept draft, which "Discard" throws away.
     restored: bool,
+    /// What the fields restored for an existing release count as changed from; `None` when
+    /// nothing was restored.
+    restored_from: Option<Box<ReleaseDraft>>,
+    /// The release got another text since in a field the kept draft changes.
+    conflict: bool,
     subscriptions: Vec<Subscription>,
 }
 
@@ -248,6 +255,7 @@ impl ReleaseEditor {
             notes: notes_text.clone(),
             draft: release.is_some_and(|release| release.is_draft),
             prerelease: release.is_some_and(|release| release.is_prerelease),
+            opened: None,
         };
         let kept = draft_key(&repo, release.and_then(|release| release.id), cx);
         let (tags, branches) = local_refs(&repo, cx);
@@ -313,6 +321,8 @@ impl ReleaseEditor {
             opened,
             kept,
             restored: false,
+            restored_from: None,
+            conflict: false,
             subscriptions,
         };
         editor.restore_draft(cx);
@@ -332,10 +342,18 @@ impl ReleaseEditor {
     fn restore_draft(&mut self, cx: &mut Context<'_, Self>) {
         let drafts = AppState::global(cx).drafts.read(cx);
         let draft = self.kept.as_ref().and_then(|key| drafts.get(key));
-        let Some(Draft::Release(draft)) = draft.cloned() else {
+        let Some(Draft::Release(mut draft)) = draft.cloned() else {
             return;
         };
-        if draft != self.opened {
+        if self.editing.is_some() {
+            (draft, self.conflict) = draft.brought_up_to(&self.opened);
+            self.restored_from = draft.opened.take();
+        }
+        if draft == self.opened {
+            // The release has all of it by now.
+            self.restored_from = None;
+            self.forget_draft(cx);
+        } else {
             self.fill(&draft, cx);
             self.restored = true;
         }
@@ -355,12 +373,8 @@ impl ReleaseEditor {
         self.prerelease = form.prerelease;
     }
 
-    /// Keeps the form as it is now (in memory now, on disk once typing stops); a form as it
-    /// opened is nothing to keep.
-    fn keep_draft(&self, cx: &mut Context<'_, Self>) {
-        let Some(key) = self.kept.clone() else {
-            return;
-        };
+    /// The form as it is now, to keep; `None` when it is as it opened.
+    fn to_keep(&self, cx: &App) -> Option<ReleaseDraft> {
         let form = ReleaseDraft {
             tag: self.tag.read(cx).text().to_owned(),
             target: self.target.read(cx).text().to_owned(),
@@ -368,14 +382,29 @@ impl ReleaseEditor {
             notes: self.notes.read(cx).text().to_owned(),
             draft: self.draft,
             prerelease: self.prerelease,
+            opened: None,
         };
+        if form == self.opened {
+            return None;
+        }
+        let opened = self.editing.is_some().then(|| {
+            let restored = self.restored_from.clone();
+            restored.unwrap_or_else(|| Box::new(self.opened.clone()))
+        });
+        Some(ReleaseDraft { opened, ..form })
+    }
+
+    /// Keeps the form as it is now (in memory now, on disk once typing stops); a form as it
+    /// opened is nothing to keep.
+    fn keep_draft(&self, cx: &mut Context<'_, Self>) {
+        let Some(key) = self.kept.clone() else {
+            return;
+        };
+        let form = self.to_keep(cx);
         let store = AppState::global(cx).drafts.clone();
-        store.update(cx, |store, cx| {
-            if form == self.opened {
-                store.clear(&key, cx);
-            } else {
-                store.set(key, Draft::Release(form), cx);
-            }
+        store.update(cx, |store, cx| match form {
+            Some(form) => store.set(key, Draft::Release(form), cx),
+            None => store.clear(&key, cx),
         });
     }
 
@@ -393,6 +422,8 @@ impl ReleaseEditor {
         let opened = self.opened.clone();
         self.fill(&opened, cx);
         self.restored = false;
+        self.restored_from = None;
+        self.conflict = false;
         self.error = None;
         cx.notify();
     }
@@ -1019,6 +1050,16 @@ impl Render for ReleaseEditor {
                         }),
                 ),
             );
+        let conflict = self.conflict.then(|| {
+            div()
+                .debug_selector(|| "release-conflict".into())
+                .type_style(typography.sm())
+                .text_color(danger)
+                .child(
+                    "This release was changed on GitHub since you typed this. Saving replaces \
+                     that text with yours.",
+                )
+        });
         let error = self.error.clone().map(|error| {
             div()
                 .debug_selector(|| "release-error".into())
@@ -1062,6 +1103,7 @@ impl Render for ReleaseEditor {
                     .child(self.render_notes(cx))
                     .child(files)
                     .child(toggles)
+                    .children(conflict)
                     .children(error),
             )
             .when_some(delete, Dialog::footer)

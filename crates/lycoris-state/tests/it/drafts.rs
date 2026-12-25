@@ -374,3 +374,64 @@ fn two_instances_keep_each_others_drafts(cx: &mut TestAppContext) {
         Some(Draft::text("from the second"))
     );
 }
+
+/// A kept draft of an existing release gives back what was typed, and nothing else: a field
+/// left alone and the state of the release are as they are on GitHub now.
+#[test]
+fn a_release_draft_gives_back_only_what_was_typed() {
+    let form = |title: &str, notes: &str, draft: bool| ReleaseDraft {
+        tag: "v1".into(),
+        title: title.into(),
+        notes: notes.into(),
+        draft,
+        ..ReleaseDraft::default()
+    };
+    let typed = ReleaseDraft {
+        opened: Some(Box::new(form("One", "Notes", true))),
+        ..form("Two", "Notes", true)
+    };
+
+    let (same, conflict) = typed.clone().brought_up_to(&form("One", "Notes", true));
+    assert_eq!((same, conflict), (typed.clone(), false));
+
+    // Published and with other notes since.
+    let now = form("One", "Rewritten", false);
+    let (merged, conflict) = typed.clone().brought_up_to(&now);
+    assert!(!conflict);
+    let expected = ReleaseDraft {
+        opened: Some(Box::new(now)),
+        ..form("Two", "Rewritten", false)
+    };
+    assert_eq!(merged, expected);
+    assert_eq!(
+        merged.brought_up_to(&form("One", "Again", false)).0.notes,
+        "Again",
+        "kept and brought up to date a second time"
+    );
+
+    // The title typed was changed on GitHub too: said each time until it is settled.
+    let now = form("Three", "Notes", true);
+    let (merged, conflict) = typed.clone().brought_up_to(&now);
+    assert!(conflict);
+    assert_eq!(merged.title, "Two");
+    assert!(merged.brought_up_to(&now).1);
+
+    // GitHub has what was typed.
+    let now = form("Two", "Notes", false);
+    let (merged, conflict) = typed.brought_up_to(&now);
+    assert_eq!((merged.opened.as_deref(), conflict), (Some(&now), false));
+    assert_eq!(
+        ReleaseDraft {
+            opened: None,
+            ..merged
+        },
+        now
+    );
+
+    // Turned into a draft in the form, but public: it stays public.
+    let turned = ReleaseDraft {
+        opened: Some(Box::new(form("One", "", false))),
+        ..form("Two", "", true)
+    };
+    assert!(!turned.brought_up_to(&form("One", "", false)).0.draft);
+}
