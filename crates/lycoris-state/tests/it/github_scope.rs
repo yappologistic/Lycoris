@@ -180,6 +180,8 @@ enum Mode {
     Offline,
     /// Never answer writes (the app quits while they are in flight); answer reads.
     StallWrites,
+    /// Answer REST writes; fail every read as unreachable (the line drops after a write).
+    WritesOnly,
 }
 
 /// The replay transport behind a switch.
@@ -198,7 +200,10 @@ impl Transport for Line {
             Mode::StallWrites if request.method().as_str() != "GET" => {
                 Box::pin(futures::future::pending())
             }
-            Mode::Serve | Mode::StallWrites => self.replay.send(request),
+            Mode::WritesOnly if request.method().as_str() != "PATCH" => {
+                Box::pin(async { Err(TransportError::Connect("network is unreachable".into())) })
+            }
+            Mode::WritesOnly | Mode::Serve | Mode::StallWrites => self.replay.send(request),
         }
     }
 }
@@ -600,6 +605,122 @@ fn a_confirmed_write_reaches_the_cache_even_when_the_probe_would_say_unchanged(
         Some("Spin it"),
         "a restart shows the title as written"
     );
+}
+
+/// Shows a scope of issue 7, renames the issue, and loses the connection before the read that
+/// follows the confirmed write.
+fn renamed_with_the_line_lost(
+    fixture: &Fixture,
+    cx: &mut TestAppContext,
+) -> Entity<ScopeSync<IssueTitle>> {
+    let scope = fixture.scope(cx);
+    show(&scope, true, cx);
+    fixture.set_mode(Mode::WritesOnly);
+    let result = scope.update(cx, |scope, cx| {
+        scope.write(
+            rename_write("Spin it"),
+            |title| *title = "Spin it".to_owned(),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(result).unwrap();
+    assert_eq!(
+        scope.read_with(cx, |scope, _| scope.problem().cloned()),
+        Some(ScopeProblem::Offline)
+    );
+    fixture.set_mode(Mode::Serve);
+    scope
+}
+
+/// The read after a confirmed write can fail too; the retry must not fall back to the probe
+/// ETag from before the write, whose 304 would leave the old title in the cache.
+#[gpui::test]
+fn a_failed_read_after_a_confirmed_write_is_retried_in_full(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        Some(("Spin the widget", "W/\"1\"")),
+        vec![
+            probe(Some("W/\"1\""), 304, "W/\"1\""),
+            rename("Spin it", 200, json!({ "number": 7, "title": "Spin it" })),
+            probe(None, 200, "W/\"1\""),
+            fetch("Spin it"),
+        ],
+    );
+    let scope = renamed_with_the_line_lost(&fixture, cx);
+
+    // The offline retry is 15 s out.
+    advance(cx, 15 * 1000);
+
+    assert_eq!(value(&scope, cx).as_deref(), Some("Spin it"));
+    let cached = fixture.context.cache.detail(SYNC_KEY).unwrap().unwrap();
+    assert_eq!(cached.body, b"Spin it", "the cache holds the new title");
+    fixture.assert_finished();
+}
+
+/// The same when the screen closed (or the app quit) before the read could be retried: the
+/// next one starts from the cache, whose stored ETag is as old as its title.
+#[gpui::test]
+fn a_scope_reopened_after_an_unread_write_is_read_in_full(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        Some(("Spin the widget", "W/\"1\"")),
+        vec![
+            probe(Some("W/\"1\""), 304, "W/\"1\""),
+            rename("Spin it", 200, json!({ "number": 7, "title": "Spin it" })),
+            probe(None, 200, "W/\"1\""),
+            fetch("Spin it"),
+        ],
+    );
+    drop(renamed_with_the_line_lost(&fixture, cx));
+
+    let reopened = fixture.scope(cx);
+    show(&reopened, true, cx);
+
+    assert_eq!(value(&reopened, cx).as_deref(), Some("Spin it"));
+    fixture.assert_finished();
+}
+
+/// Whether the cache still has an ETag for issue 7, whose sync state must be there.
+fn keeps_an_etag(fixture: &Fixture) -> bool {
+    let state = fixture.context.cache.sync_state(SYNC_KEY).unwrap();
+    state.expect("the sync state stays").etag.is_some()
+}
+
+/// The screen may close with the write: the read that follows is dropped before it began, and
+/// the stored ETag, as old as the title, must be forgotten all the same.
+#[gpui::test]
+fn a_scope_closed_right_after_a_write_forgets_the_stored_etag(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, Some(("Spin the widget", "W/\"1\"")), Vec::new());
+    let scope = fixture.scope(cx);
+    assert!(keeps_an_etag(&fixture));
+
+    scope.update(cx, ScopeSync::refresh_after_write);
+    cx.update(|_| drop(scope));
+    cx.run_until_parked();
+
+    assert_eq!(fixture.requests(), Vec::<String>::new());
+    assert!(!keeps_an_etag(&fixture));
+}
+
+/// Without a client nothing is read after the write either.
+#[gpui::test]
+fn a_write_read_back_by_nobody_forgets_the_stored_etag(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, Some(("Spin the widget", "W/\"1\"")), Vec::new());
+    let scope = fixture.scope(cx);
+    let key = AccountKey::new("github.com", "octocat");
+    let signed_out = fixture
+        .context
+        .session
+        .update(cx, |session, cx| session.sign_out(&key, None, cx));
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(signed_out);
+    assert!(keeps_an_etag(&fixture));
+
+    scope.update(cx, ScopeSync::refresh_after_write);
+    cx.run_until_parked();
+
+    assert!(!keeps_an_etag(&fixture));
 }
 
 #[gpui::test]

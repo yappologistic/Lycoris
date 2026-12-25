@@ -643,6 +643,18 @@ impl CacheDb {
         })
     }
 
+    /// Forgets the ETag of `scope`, so the next read asks for the whole value. A scope that
+    /// never synced, or was cleared, stays without a state.
+    pub fn forget_etag(&self, scope: &str) -> Result<(), StoreError> {
+        self.db.write(|tx| {
+            tx.execute(
+                "UPDATE sync_state SET etag = NULL WHERE scope = ?1 AND etag IS NOT NULL",
+                [scope],
+            )
+            .map(drop)
+        })
+    }
+
     /// Inserts or updates a repository by `(host, owner, name)`; its id stays stable.
     pub fn upsert_repo(&self, repo: &CachedRepo) -> Result<CachedRepoId, StoreError> {
         self.db.write(|tx| {
