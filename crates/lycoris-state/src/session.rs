@@ -582,6 +582,9 @@ impl Session {
         self.dismiss_sign_in_notices(key, cx);
         // What the cache deletes below must not come back from memory.
         crate::github::clear_github_memory(Some(&key.host), cx);
+        if let Some(cache) = &cache {
+            cache.withhold_logs(&key.host);
+        }
         cx.emit(SessionEvent::AccountsChanged);
         cx.notify();
 

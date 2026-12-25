@@ -43,6 +43,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use parking_lot::Mutex;
 use rusqlite::{OptionalExtension as _, Row, params};
 
 use crate::sqlite::{Database, from_millis, to_millis};
@@ -464,6 +465,8 @@ pub struct CacheDb {
     db: Database,
     logs: PathBuf,
     avatars: PathBuf,
+    /// Hosts whose rows are about to be deleted ([`CacheDb::withhold_logs`]).
+    withheld: Mutex<HashSet<String>>,
 }
 
 impl CacheDb {
@@ -474,6 +477,7 @@ impl CacheDb {
             db: Database::open(&paths.cache_db_file(), MIGRATIONS)?,
             logs: paths.cache.join(JOB_LOG_DIR),
             avatars: paths.cache.join(AVATAR_DIR),
+            withheld: Mutex::default(),
         })
     }
 
@@ -1223,13 +1227,17 @@ impl CacheDb {
     }
 
     /// The stored log of `key`, marking it used at `at` (so it is evicted last). `None` when it
-    /// was never stored, or its file has gone (then its index row goes too).
+    /// was never stored, its file has gone (then its index row goes too), or the host's logs are
+    /// withheld ([`CacheDb::withhold_logs`]).
     pub fn job_log(
         &self,
         key: &JobLogKey,
         at: DateTime<Utc>,
     ) -> Result<Option<PathBuf>, StoreError> {
         let path = self.job_log_path(key)?;
+        if self.withheld.lock().contains(&key.host) {
+            return Ok(None);
+        }
         let exists = path.is_file();
         let indexed = self.db.write(|tx| {
             if exists {
@@ -1452,6 +1460,13 @@ impl CacheDb {
         self.db.vacuum()
     }
 
+    /// From now on [`CacheDb::job_log`] finds no log of `host`, until [`CacheDb::clear_host`]
+    /// has deleted them. Signing out calls it at once: the deletion comes later, and until then
+    /// the host's next account would be shown logs it may have no access to. Never blocks.
+    pub fn withhold_logs(&self, host: &str) {
+        self.withheld.lock().insert(host.to_owned());
+    }
+
     /// Deletes everything cached for `host` (on sign-out): responses whose URL is on the
     /// host, repositories with their pull requests, issues, runs, jobs and checks, its
     /// notifications, details, sync progress keyed by its API URLs, job logs and search
@@ -1491,6 +1506,7 @@ impl CacheDb {
                 Err(error) => return Err(StoreError::io("delete", dir)(error)),
             }
         }
+        self.withheld.lock().remove(host);
         Ok(())
     }
 }

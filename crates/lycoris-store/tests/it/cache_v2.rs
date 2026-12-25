@@ -600,6 +600,26 @@ fn clearing_a_host_covers_the_new_tables_and_its_logs() {
     assert!(enterprise_log.is_file());
 }
 
+/// Between a sign-out and the deletion nobody is handed the host's logs.
+#[test]
+fn withheld_logs_are_not_found_until_the_host_is_cleared() {
+    let root = tempfile::tempdir().unwrap();
+    let db = CacheDb::open(&Paths::under(root.path())).unwrap();
+    let (public, enterprise) = (log_key("github.com", 1), log_key("ghe.example.com", 1));
+    for key in [&public, &enterprise] {
+        db.store_job_log(key, b"log", at(0)).unwrap();
+    }
+
+    db.withhold_logs("github.com");
+    assert_eq!(db.job_log(&public, at(1)).unwrap(), None);
+    assert!(db.job_log(&enterprise, at(1)).unwrap().is_some());
+
+    db.clear_host("github.com").unwrap();
+    assert_eq!(db.job_log(&public, at(2)).unwrap(), None);
+    db.store_job_log(&public, b"newer", at(3)).unwrap();
+    assert!(db.job_log(&public, at(4)).unwrap().is_some());
+}
+
 #[test]
 fn saved_notifications_are_per_account() {
     let root = tempfile::tempdir().unwrap();
