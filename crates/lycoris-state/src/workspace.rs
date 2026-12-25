@@ -114,14 +114,34 @@ pub struct Workspace {
     branch_pins: BranchPins,
     /// For each listed linked worktree, the folder of its repository's main worktree.
     worktree_mains: HashMap<RepoId, PathBuf>,
-    /// Repositories taken off the list whose removal can still be undone, with where they were
-    /// in it ([`Workspace::put_aside`]).
-    aside: HashMap<RepoId, (Entity<RepositoryModel>, usize)>,
+    /// Repositories taken off the list whose removal can still be undone
+    /// ([`Workspace::put_aside`]).
+    aside: HashMap<RepoId, Aside>,
+    /// The number of the last removal ([`Removal`]).
+    last_removal: u64,
     /// Signals when the last arrangement save finished: saves run one after another, in the
     /// order the user made the changes.
     last_arrangement_save: Option<oneshot::Receiver<()>>,
     load: Option<Task<()>>,
     _quit: Subscription,
+}
+
+/// One removal of a repository ([`Workspace::put_aside`]). The same repository can be removed,
+/// added and removed again while the first removal could still be undone; each one ends or
+/// undoes only itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removal {
+    id: RepoId,
+    number: u64,
+}
+
+/// A repository taken off the list whose removal can still be undone.
+struct Aside {
+    model: Entity<RepositoryModel>,
+    /// Where it was in the list.
+    at: usize,
+    /// The removal it is aside for ([`Removal`]).
+    number: u64,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -181,6 +201,7 @@ impl Workspace {
             branch_pins: BranchPins::default(),
             worktree_mains: HashMap::new(),
             aside: HashMap::new(),
+            last_removal: 0,
             last_arrangement_save: None,
             load: Some(load),
             _quit: quit,
@@ -400,21 +421,23 @@ impl Workspace {
         id: RepoId,
         cx: &mut Context<'_, Self>,
     ) -> Task<Result<(), StoreError>> {
-        self.put_aside(id, cx);
-        self.forget(id, cx)
+        match self.put_aside(id, cx) {
+            Some(removal) => self.forget(removal, cx),
+            None => Task::ready(Ok(())),
+        }
     }
 
     /// Takes a repository off the list but keeps everything known about it, for as long as the
     /// removal can be undone: [`Workspace::bring_back`] undoes it, [`Workspace::forget`] ends
-    /// that. Quitting ends it too.
-    pub fn put_aside(&mut self, id: RepoId, cx: &mut Context<'_, Self>) {
-        let Some(at) = self.position(id, cx) else {
-            return;
-        };
+    /// that. Quitting ends it too. `None` for a repository that is not in the list.
+    pub fn put_aside(&mut self, id: RepoId, cx: &mut Context<'_, Self>) -> Option<Removal> {
+        let at = self.position(id, cx)?;
         let model = self.repositories.remove(at);
         // A view may still hold the model for a moment; parked, it watches nothing.
         model.update(cx, |model, cx| model.set_warm(false, cx));
-        self.aside.insert(id, (model, at));
+        self.last_removal += 1;
+        let number = self.last_removal;
+        self.aside.insert(id, Aside { model, at, number });
         self.recent.retain(|recent| *recent != id);
         if self.active == Some(id) {
             self.active = None;
@@ -426,20 +449,28 @@ impl Workspace {
         }
         cx.emit(WorkspaceEvent::RepositoriesChanged);
         cx.notify();
+        Some(Removal { id, number })
     }
 
-    /// Puts a repository [put aside](Workspace::put_aside) back where it was in the list and
-    /// makes it active. `false` when it is not aside (any more).
-    pub fn bring_back(&mut self, id: RepoId, cx: &mut Context<'_, Self>) -> bool {
-        let back = self.restore(id, cx);
+    /// Undoes `removal`: puts the repository back where it was in the list and makes it active.
+    /// `false` when that removal is over: forgotten, or undone already.
+    pub fn bring_back(&mut self, removal: Removal, cx: &mut Context<'_, Self>) -> bool {
+        let back = self.is_aside(removal) && self.restore(removal.id, cx);
         if back {
-            self.activate(id, cx);
+            self.activate(removal.id, cx);
         }
         back
     }
 
+    /// Whether the repository of `removal` is still aside for that removal, not for a later one.
+    fn is_aside(&self, removal: Removal) -> bool {
+        self.aside
+            .get(&removal.id)
+            .is_some_and(|aside| aside.number == removal.number)
+    }
+
     fn restore(&mut self, id: RepoId, cx: &mut Context<'_, Self>) -> bool {
-        let Some((model, at)) = self.aside.remove(&id) else {
+        let Some(Aside { model, at, .. }) = self.aside.remove(&id) else {
             return false;
         };
         // The list may have changed since: pinned ones stay first.
@@ -455,16 +486,19 @@ impl Workspace {
         true
     }
 
-    /// Ends the time in which a repository [put aside](Workspace::put_aside) could come back:
-    /// what is known about it goes. Does nothing for a repository in the list.
+    /// Ends the time in which `removal` could be undone: what is known about the repository
+    /// goes. Does nothing when it was undone, even when the repository was removed again since:
+    /// that removal has a time of its own.
     pub fn forget(
         &mut self,
-        id: RepoId,
+        removal: Removal,
         cx: &mut Context<'_, Self>,
     ) -> Task<Result<(), StoreError>> {
-        if self.aside.remove(&id).is_none() {
+        if !self.is_aside(removal) {
             return Task::ready(Ok(()));
         }
+        let id = removal.id;
+        self.aside.remove(&id);
         self.last_opened.remove(&id);
         self.accounts.remove(&id);
         self.pinned.remove(&id);
@@ -486,13 +520,19 @@ impl Workspace {
         let options = self.services.options.clone();
         let db = self.services.db.clone();
         // A removed entry of that folder makes room for this one.
-        let taken: Vec<RepoId> = self
+        let taken: Vec<Removal> = self
             .aside
             .iter()
-            .filter(|(_, (model, _))| model.read(cx).path() == path)
-            .map(|(id, _)| *id)
+            .filter(|(_, aside)| aside.model.read(cx).path() == path)
+            .map(|(id, aside)| Removal {
+                id: *id,
+                number: aside.number,
+            })
             .collect();
-        let forgotten: Vec<_> = taken.into_iter().map(|id| self.forget(id, cx)).collect();
+        let forgotten: Vec<_> = taken
+            .into_iter()
+            .map(|removal| self.forget(removal, cx))
+            .collect();
         cx.spawn(async move |this, cx| {
             for removal in forgotten {
                 removal.await.map_err(AddError::Store)?;

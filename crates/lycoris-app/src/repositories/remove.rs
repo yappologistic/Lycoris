@@ -34,7 +34,9 @@ pub(crate) fn remove(id: RepoId, cx: &mut App) {
     else {
         return;
     };
-    workspace.update(cx, |workspace, cx| workspace.put_aside(id, cx));
+    let Some(removal) = workspace.update(cx, |workspace, cx| workspace.put_aside(id, cx)) else {
+        return;
+    };
     // The toast owns the sender: gone with it, there is nothing left to undo.
     let (undo, undone) = oneshot::channel();
     crate::undo::post_with_undo(
@@ -46,10 +48,10 @@ pub(crate) fn remove(id: RepoId, cx: &mut App) {
     );
     cx.spawn(async move |cx| {
         if undone.await.is_ok() {
-            workspace.update(cx, |workspace, cx| workspace.bring_back(id, cx));
+            workspace.update(cx, |workspace, cx| workspace.bring_back(removal, cx));
             return;
         }
-        let removing = workspace.update(cx, |workspace, cx| workspace.forget(id, cx));
+        let removing = workspace.update(cx, |workspace, cx| workspace.forget(removal, cx));
         if let Err(error) = removing.await {
             notices.update(cx, |notices, cx| {
                 notices.post(
