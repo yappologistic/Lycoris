@@ -38,6 +38,10 @@
 //! Time comes from a [`Clock`]: [`HttpTransport::clock`](crate::HttpTransport::clock) in the
 //! app, [`ManualClock`] in tests, so waits are tested without real time passing.
 //!
+//! GitHub names a reset by its own clock. When its `Date` and this computer's clock are more
+//! than a minute apart, the times in the answer's headers are moved to the local clock first,
+//! so a wrong clock neither skips a wait nor stretches it.
+//!
 //! ```
 //! use std::sync::Arc;
 //! use lycoris_github::{Client, Host, ManualClock, ReplayTransport, Scheduler, Secret};
@@ -255,12 +259,18 @@ impl Shared {
                     .await
             }
         };
-        if let Ok(response) = &response {
-            self.observe(&lane, resource, budget, response);
-        }
+        let response = response.map(|mut response| {
+            // A download's answer is as old as its body is long, so its `Date` says nothing.
+            if !streamed {
+                rate_limit::to_local_clock(&mut response.headers, self.clock.now());
+            }
+            self.observe(&lane, resource, budget, &response);
+            response
+        });
         drop(permit);
         response
     }
+        let streamed = matches!(payload, Payload::Download(..));
 
     /// Fails with [`TransportError::Throttled`] when the host, the request's budget, or (for a
     /// background request) a nearly spent budget holds it back.

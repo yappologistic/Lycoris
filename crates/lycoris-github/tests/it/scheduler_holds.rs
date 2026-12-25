@@ -336,3 +336,84 @@ fn a_write_dropped_before_it_went_out_does_not_push_the_next_one_back() {
         "spaced from the write that was sent"
     );
 }
+
+// Answers and clocks that do not look like the documented happy path.
+
+/// The headers of an answer sent at `date` that spent the budget until `reset`.
+fn spent(date: &str, reset: DateTime<Utc>) -> Vec<(&'static str, String)> {
+    vec![
+        ("date", date.to_owned()),
+        ("x-ratelimit-limit", "5000".to_owned()),
+        ("x-ratelimit-remaining", "0".to_owned()),
+        ("x-ratelimit-reset", reset.timestamp().to_string()),
+        ("x-ratelimit-resource", "core".to_owned()),
+    ]
+}
+
+/// Answers one request of `client` with a 403 that has `headers` and returns the error.
+fn refused_with(
+    client: &Client,
+    scripted: &Scripted,
+    headers: &[(&'static str, String)],
+) -> ApiError {
+    let mut pool = LocalPool::new();
+    let result = Arc::new(Mutex::new(None));
+    let (client, sink) = (client.clone(), result.clone());
+    pool.spawner()
+        .spawn_local(async move {
+            *sink.lock() = get(&client, "a").await.err();
+        })
+        .unwrap();
+    pool.run_until_stalled();
+    let headers: Vec<(&'static str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    scripted.answer_next(response(403, &headers, "{}"));
+    pool.run_until_stalled();
+    result.lock().take().unwrap()
+}
+
+/// GitHub gives the reset as a time of day on its own clock. On a computer whose clock is two
+/// hours ahead that reset looks long gone: nothing would be held and every poll refused.
+#[test]
+fn a_clock_ahead_of_github_still_waits_for_the_reset() {
+    let (client, _, scripted, _) = scripted();
+    let server_now = start() - TimeDelta::hours(2);
+    let headers = spent(
+        "Fri, 04 Dec 2026 04:30:00 GMT",
+        server_now + TimeDelta::minutes(30),
+    );
+    let expected = start() + TimeDelta::minutes(30);
+
+    let refused = refused_with(&client, &scripted, &headers);
+    assert!(
+        matches!(refused, ApiError::RateLimited { reset_at } if reset_at == expected),
+        "{refused:?}"
+    );
+    let again = run(async { get(&client, "b").now_or_never() });
+    assert!(
+        matches!(again, Some(Err(ApiError::RateLimited { reset_at })) if reset_at == expected),
+        "{again:?}"
+    );
+    assert_eq!(scripted.sent().len(), 1, "nothing is sent until the reset");
+}
+
+/// The other way round: a clock two hours behind would hold everything two hours too long.
+#[test]
+fn a_clock_behind_github_does_not_wait_longer_than_the_reset() {
+    let (client, _, scripted, clock) = scripted();
+    let server_now = start() + TimeDelta::hours(2);
+    let headers = spent(
+        "Fri, 04 Dec 2026 08:30:00 GMT",
+        server_now + TimeDelta::minutes(30),
+    );
+    refused_with(&client, &scripted, &headers);
+
+    clock.advance(Duration::from_mins(31));
+    assert!(
+        run(async { get(&client, "b").now_or_never() }).is_none(),
+        "sent, and waiting for its answer"
+    );
+    assert_eq!(scripted.sent().len(), 2);
+}
