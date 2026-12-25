@@ -552,13 +552,19 @@ impl CompareSheet {
         let named = Target::named(&self.target.name, &snapshot);
         // A typed commit id stays what it resolved to.
         let other = named.oid.or(self.target.oid);
+        // Named again even when no commit moved: another branch at the same commit may be
+        // checked out by now, or the compared branch may be gone.
+        let current: SharedString = current_name(&snapshot.head).into();
+        if self.current != current || self.target.mergeable != named.mergeable {
+            self.current = current;
+            self.target.mergeable = named.mergeable;
+            cx.notify();
+        }
         if base == self.base && other == self.target.oid {
             return;
         }
         self.base = base;
-        self.current = current_name(&snapshot.head).into();
         self.target.oid = other;
-        self.target.mergeable = named.mergeable;
         self.load(cx);
     }
 
