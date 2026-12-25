@@ -735,6 +735,34 @@ fn closing_the_switcher_while_a_branch_is_made_still_switches_to_it(cx: &mut Tes
     );
 }
 
+/// A failing post-checkout hook does not undo git's switch: the branch stays, the switcher
+/// closes, and a notice repeats what the hook said.
+#[gpui::test]
+fn a_new_branch_stays_when_the_hook_after_the_switch_fails(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write a.txt one\ncommit first\n\
+         write .git/hooks/post-checkout #!/bin/sh\\necho HOOK-SAYS-NO >&2\\nexit 2\\n\n\
+         chmod +x .git/hooks/post-checkout",
+        cx,
+    );
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    cx.simulate_input("topic");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(current_branch(app.repo()), "topic");
+    let said: Vec<String> = crate::operations::all_notices(cx)
+        .into_iter()
+        .map(|notice| format!("{}: {:?}", notice.title, notice.detail))
+        .collect();
+    assert!(
+        said.iter().any(|notice| notice.contains("HOOK-SAYS-NO")),
+        "a notice repeats the hook: {said:?}"
+    );
+    assert!(cx.debug_bounds("branch-switcher").is_none());
+}
+
 #[gpui::test]
 fn the_switchers_stash_button_stashes_and_switches(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(&diverged_with_changes("b.txt"), cx);
