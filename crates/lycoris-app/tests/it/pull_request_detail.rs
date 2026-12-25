@@ -576,6 +576,23 @@ fn close_with_comment_comments_first_then_closes(cx: &mut TestAppContext) {
         ]
     );
     assert_eq!(transport.unmatched(), Vec::<String>::new());
+    // When the close is sent before the conversation read after the comment ends, that read is
+    // dropped, and the one after the close brings the threads for both.
+    let unused = transport.unused();
+    let threads = "POST https://api.github.com/graphql";
+    assert!(
+        unused.is_empty() || unused == [threads; 2],
+        "at most one read of the threads (two pages) is saved: {unused:?}"
+    );
+    transport.allow_unused("the threads are read once or twice, as asserted above");
+    let read_after_closing = transport
+        .requests()
+        .into_iter()
+        .skip_while(|request| request.method().as_str() != "PATCH")
+        .filter(|request| request.url().path() == "/graphql")
+        .filter_map(|request| serde_json::from_slice::<Value>(request.body_bytes()).ok())
+        .any(|body| body["operationName"] == "ReviewThreads");
+    assert!(read_after_closing, "the threads are read after the close");
 }
 
 /// The author of an open pull request from a fork has "Allow edits from maintainers" in the
