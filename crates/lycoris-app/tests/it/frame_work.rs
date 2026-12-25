@@ -10,6 +10,7 @@ use gpui::{
     ScrollEvent, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use lycoris_app::changes::Changes;
+use lycoris_app::history::HistoryScreen;
 use lycoris_app::releases::ReleasesScreen;
 use lycoris_app::task_center::TaskIndicator;
 use lycoris_app::{Screen, StatusSlot};
@@ -371,4 +372,35 @@ fn the_scrollbar_of_a_diff_fades_although_its_frames_are_reused(cx: &mut TestApp
     let fading = run(480, cx);
     assert!((8..=16).contains(&fading), "{fading} frames of the fade");
     assert_eq!(run(800, cx), 0, "gone");
+}
+
+/// A commit's message, signature, files and diff arrive one after the other, each in a frame of
+/// its own; the commit list beside them is drawn for the selection, not for each.
+#[gpui::test]
+fn a_commit_arriving_in_parts_does_not_draw_the_commit_list_for_each(cx: &mut TestAppContext) {
+    let mut commits = String::new();
+    for index in 0..30 {
+        writeln!(commits, "write a.txt {index}\ncommit Commit {index}").unwrap();
+    }
+    let (app, cx) = TestApp::with_repo(&commits, cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let history = open_screen::<HistoryScreen>(&app, Screen::History, cx);
+    let drawn = |cx: &mut VisualTestContext| history.read_with(cx, HistoryScreen::list_times_drawn);
+    let frames = count_frames(&app, cx);
+    let before = drawn(cx);
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let lists = drawn(cx) - before;
+    println!("{lists} of {} frames drew the commit list", frames.get());
+    assert!(lists >= 1, "the selection moved");
+    assert!(
+        lists < frames.get(),
+        "{lists} of {} frames drew the commit list",
+        frames.get()
+    );
+
+    hover_down(1_000., 280., 1, cx);
+    let before = drawn(cx);
+    hover_down(1_000., 300., 8, cx);
+    assert_eq!(drawn(cx), before, "the pointer over the commit's files");
 }

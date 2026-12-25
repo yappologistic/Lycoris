@@ -46,9 +46,9 @@ use bstr::{BStr, ByteSlice as _};
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    uniform_list,
+    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Subscription, Task, UniformListScrollHandle, Window, div,
+    prelude::FluentBuilder as _, uniform_list,
 };
 use lycoris_assets::IconName;
 use lycoris_git::{
@@ -356,6 +356,8 @@ pub(crate) struct CommitList {
     show_task: Option<Task<()>>,
     /// The list's width, set by the screen's splitter.
     width: Pixels,
+    /// How many frames rendered the list ([`CommitList::times_drawn`]).
+    times_drawn: usize,
     /// The rows' author pictures, one URL per email ([`Avatars`]).
     avatars: Avatars,
     /// The loaded pages, for the search to judge from memory.
@@ -472,6 +474,7 @@ impl CommitList {
             pending_menu: None,
             pending_steps: 0,
             show_task: None,
+            times_drawn: 0,
             width: crate::ui_state::pane_width(
                 LIST_SPLITTER,
                 metrics::HISTORY_LIST_WIDTH,
@@ -685,6 +688,24 @@ impl CommitList {
     /// The list's width.
     pub(crate) fn width(&self) -> Pixels {
         self.width
+    }
+
+    /// The list as an element that draws its last frame again until the list notifies: its rows
+    /// are half of what a History frame costs, and most frames (a commit's message, files and
+    /// signature arriving) are about the other pane. Everything the rows read reaches them:
+    /// the list watches the repository's model, and themes, settings and shortcuts redraw the
+    /// whole window.
+    pub(crate) fn element(list: &Entity<Self>, cx: &App) -> gpui::AnyElement {
+        let frame = StyleRefinement::default()
+            .flex_none()
+            .w(list.read(cx).width)
+            .h_full();
+        list.clone().cached(frame).into_any_element()
+    }
+
+    /// How many times the list was rendered; a frame that reuses its drawing does not count.
+    pub(crate) fn times_drawn(&self) -> usize {
+        self.times_drawn
     }
 
     /// Sets the list's width (the screen's splitter keeps it within its range) and remembers
@@ -2774,6 +2795,7 @@ impl Focusable for CommitList {
 
 impl Render for CommitList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.times_drawn += 1;
         if self.selection.is_some()
             && self.reveal.is_none()
             && let Some(position) = self.pending_menu.take()

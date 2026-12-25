@@ -584,6 +584,11 @@ impl HistoryScreen {
         })
     }
 
+    /// How many times the commit list was rendered (tests).
+    pub fn list_times_drawn(&self, cx: &App) -> usize {
+        self.list.read(cx).times_drawn()
+    }
+
     /// The commits as the list shows them, top first: the loaded history, or a dropped
     /// move's new order until its rewrite lands (tests).
     pub fn shown_commits(&self, cx: &App) -> Vec<Oid> {
@@ -1150,7 +1155,7 @@ impl Render for HistoryScreen {
         let content = div()
             .size_full()
             .flex()
-            .child(self.list.clone())
+            .child(CommitList::element(&self.list, cx))
             .child(self.splitter(cx).on_resize(move |width, _, cx| {
                 list.update(cx, |list, cx| list.set_width(width, cx)).ok();
             }))
