@@ -641,6 +641,45 @@ fn the_header_has_no_close_button_and_its_menu_closes_as_a_duplicate(cx: &mut Te
     );
 }
 
+/// A link into another repository names that repository's issue, never the issue of the same
+/// number in this one.
+#[gpui::test]
+fn a_duplicate_can_be_the_link_of_an_issue_in_another_repository(cx: &mut TestAppContext) {
+    let mut original: Value =
+        serde_json::from_str(&detail(98, "Gadgets stop too", "OPEN", None)).unwrap();
+    original["request"]["body"]["variables"]["name"] = json!("gadgets");
+    original["response"]["body"]["data"]["repository"]["issue"]["fullDatabaseId"] =
+        json!("4400000098");
+    let closing = json!({
+        "state": "closed", "state_reason": "duplicate", "duplicate_issue_id": 4_400_000_098_u64
+    });
+    let (app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&rows(), true),
+            detail_probe(12),
+            detail_12(),
+            original.to_string(),
+            patch_12(&closing, "closed", "duplicate"),
+            detail_probe(12),
+            detail(12, "The widget stops spinning", "CLOSED", Some("DUPLICATE")),
+        ],
+        cx,
+    );
+    open_12(&app, cx);
+    click("issue-more", cx);
+    press("end enter", cx);
+    cx.simulate_input("https://github.com/ada/gadgets/issues/98");
+    click("issue-duplicate-confirm", cx);
+    assert_eq!(transport.unmatched(), Vec::<String>::new());
+    assert_eq!(
+        sent(&transport, "PATCH", &format!("{ISSUES}/12")),
+        [closing],
+        "the id of the issue the link names"
+    );
+}
+
 #[gpui::test]
 fn a_comment_goes_out_with_its_documented_body(cx: &mut TestAppContext) {
     let comment_url = format!("{ISSUES}/12/comments");

@@ -1573,15 +1573,25 @@ impl std::fmt::Debug for DuplicateDialog {
     }
 }
 
-/// The issue number typed into the duplicate dialog: `123`, `#123` or the issue's address.
-pub(crate) fn parse_issue_number(text: &str) -> Option<u64> {
+/// The issue named in the duplicate dialog: `123` or `#123` in `repo`, or an issue's address,
+/// which may be in another repository. The address of anything but an issue is `None`.
+pub(crate) fn parse_original(text: &str, repo: &RemoteRepo) -> Option<(RemoteRepo, u64)> {
     let text = text.trim();
-    let digits = text.rsplit('/').next().unwrap_or(text);
-    digits
-        .trim_start_matches('#')
-        .parse()
-        .ok()
-        .filter(|number| *number > 0)
+    let (repo, number) = if let Ok(number) = text.strip_prefix('#').unwrap_or(text).parse() {
+        (repo.clone(), number)
+    } else {
+        let address = crate::goto::url::parse(text)?;
+        let crate::goto::url::Link::Issue(number) = address.link else {
+            return None;
+        };
+        let repo = RemoteRepo {
+            host: address.host,
+            owner: address.owner,
+            name: address.repo,
+        };
+        (repo, number)
+    };
+    (number > 0).then_some((repo, number))
 }
 
 impl DuplicateDialog {
@@ -1618,12 +1628,20 @@ impl DuplicateDialog {
         if self.task.is_some() {
             return;
         }
-        let Some(original) = parse_issue_number(self.field.read(cx).text()) else {
-            self.error = Some("Enter the number of the issue this one duplicates.".into());
+        let Some((repo, original)) = parse_original(self.field.read(cx).text(), &self.repo) else {
+            self.error =
+                Some("Enter the number or the link of the issue this one duplicates.".into());
             cx.notify();
             return;
         };
-        if original == self.number {
+        if !repo.host.eq_ignore_ascii_case(&self.repo.host) {
+            self.error = Some(format!("That issue is not on {}.", self.repo.host).into());
+            cx.notify();
+            return;
+        }
+        let here = repo.owner.eq_ignore_ascii_case(&self.repo.owner)
+            && repo.name.eq_ignore_ascii_case(&self.repo.name);
+        if here && original == self.number {
             self.error = Some("An issue can't duplicate itself.".into());
             cx.notify();
             return;
@@ -1637,7 +1655,12 @@ impl DuplicateDialog {
             cx.notify();
             return;
         };
-        let repo = RepoRef::new(self.repo.owner.clone(), self.repo.name.clone());
+        let place = if here {
+            "here".to_owned()
+        } else {
+            format!("in {}/{}", repo.owner, repo.name)
+        };
+        let repo = RepoRef::new(repo.owner, repo.name);
         let view = self.view.clone();
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let answer = client.issue_detail(&repo, original).await;
@@ -1652,7 +1675,7 @@ impl DuplicateDialog {
                     }
                     Ok(None) => this.error = Some("GitHub didn't give that issue's id.".into()),
                     Err(lycoris_github::ApiError::NotFound) => {
-                        this.error = Some(format!("There is no issue #{original} here.").into());
+                        this.error = Some(format!("There is no issue #{original} {place}.").into());
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
@@ -1974,13 +1997,14 @@ impl Render for IssueMeta {
 
 #[cfg(test)]
 mod tests {
+    use lycoris_git::RemoteRepo;
     use lycoris_github::{
         CloseReason, FromBody as _, IssueDetail, IssueState, IssueViewer, LockReason, Reaction,
         ReactionContent, RepoPermission, StateChange, SubIssueProgress,
     };
 
     use super::{
-        apply_reaction, closed_text, comment_lock, composer_actions, parse_issue_number,
+        apply_reaction, closed_text, comment_lock, composer_actions, parse_original,
         sub_issues_title,
     };
 
@@ -2111,14 +2135,33 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_numbers_come_bare_with_a_hash_or_as_an_address() {
-        assert_eq!(parse_issue_number(" #198 "), Some(198));
-        assert_eq!(parse_issue_number("198"), Some(198));
+    fn an_original_is_a_number_here_or_the_address_of_an_issue_anywhere() {
+        let repo = |owner: &str, name: &str| RemoteRepo {
+            host: "github.com".to_owned(),
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        };
+        let here = repo("octo-org", "hello-world");
+        let parse = |text| parse_original(text, &here);
+        assert_eq!(parse(" #198 "), Some((here.clone(), 198)));
+        assert_eq!(parse("198"), Some((here.clone(), 198)));
         assert_eq!(
-            parse_issue_number("https://github.com/octo-org/hello-world/issues/198"),
-            Some(198)
+            parse("https://github.com/octo-org/hello-world/issues/198#issuecomment-1"),
+            Some((here.clone(), 198))
         );
-        assert_eq!(parse_issue_number("#0"), None);
-        assert_eq!(parse_issue_number("abc"), None);
+        // Never the issue of that number in this repository.
+        assert_eq!(
+            parse("https://github.com/octo-org/other/issues/198"),
+            Some((repo("octo-org", "other"), 198))
+        );
+        for text in [
+            "#0",
+            "abc",
+            "",
+            "https://github.com/octo-org/hello-world/pull/198",
+            "https://github.com/octo-org/hello-world/198",
+        ] {
+            assert_eq!(parse(text), None, "{text}");
+        }
     }
 }
