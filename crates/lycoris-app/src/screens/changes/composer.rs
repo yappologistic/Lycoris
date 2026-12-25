@@ -113,6 +113,29 @@ const AMEND_TARGET_MOVED: &str = "The last commit changed after Amend was turned
     message shown belongs to an older commit. Nothing was amended; turn Amend off and on again \
     to amend the new last commit.";
 
+/// Why a commit asked for on `onto` is not made with `head` checked out: a checkout asked for
+/// before it came first. `past_hook`, for a commit without the hook that refused it, nothing
+/// may have been committed since either.
+fn elsewhere(onto: &Place, head: &lycoris_git::Head, past_hook: bool) -> Option<String> {
+    let name = |branch: Option<&str>| branch.unwrap_or("a detached HEAD").to_owned();
+    let now = head
+        .branch_name()
+        .map(|branch| branch.to_str_lossy().into_owned());
+    if onto.branch.as_deref() != now.as_deref() {
+        return Some(format!(
+            "Nothing was committed: it was meant for {}, but {} is checked out now.",
+            name(onto.branch.as_deref()),
+            name(now.as_deref()),
+        ));
+    }
+    (past_hook && onto.head != head.oid()).then(|| {
+        format!(
+            "Nothing was committed: {} has changed since the hook refused it. Commit again.",
+            name(now.as_deref()),
+        )
+    })
+}
+
 /// Shown when its repository comes back: another one was opened while a commit waited for the
 /// size of the staged files.
 const COMMIT_DROPPED: &str = "Nothing was committed: another repository was opened while the \
@@ -1779,6 +1802,19 @@ impl Composer {
 
     /// Commits what is staged (Ctrl+Enter), then pushes when `push` (Ctrl+Shift+Enter).
     pub(crate) fn commit(&mut self, push: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.commit_onto(push, Place::of(&self.context), false, window, cx);
+    }
+
+    /// Commits to the branch `onto` names, and nowhere else: the job looks before it commits.
+    /// `past_hook` leaves the hooks out, for this one commit.
+    fn commit_onto(
+        &mut self,
+        push: bool,
+        onto: Place,
+        past_hook: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.blocked(cx).is_some() {
             return;
         }
@@ -1790,7 +1826,7 @@ impl Composer {
                 if receiver.await.is_ok() {
                     this.update_in(cx, |this, window, cx| {
                         this.commit_waiting = None;
-                        this.commit(push, window, cx);
+                        this.commit_onto(push, onto, past_hook, window, cx);
                     })
                     .ok();
                 }
@@ -1861,7 +1897,7 @@ impl Composer {
             amend: self.options.amend,
             co_authors: self.co_authors.clone(),
             signoff: self.options.signoff,
-            no_verify: self.options.no_verify,
+            no_verify: self.options.no_verify || past_hook,
             allow_empty: self.options.allow_empty,
         };
         let (label, kind) = if request.amend {
@@ -1876,9 +1912,14 @@ impl Composer {
             .flatten();
         // Each line a hook prints shows as the job's progress while it runs. Cancel in the task
         // list stops a commit whose hook hangs; the value says whether it came too late.
+        let place = onto.clone();
         let job = Job::local(label, move |job| {
+            let head = job.repository().head()?;
+            if let Some(reason) = elsewhere(&place, &head, past_hook) {
+                return Err(GitError::Refused { reason });
+            }
             if let Some(loaded) = amends
-                && job.repository().head()?.oid() != Some(loaded)
+                && head.oid() != Some(loaded)
             {
                 return Err(GitError::Refused {
                     reason: AMEND_TARGET_MOVED.to_owned(),
@@ -1903,7 +1944,6 @@ impl Composer {
         let task = model.update(cx, |model, cx| model.enqueue(job, cx));
         self.problem = None;
         let sent = self.draft(cx);
-        let onto = Place::of(&self.context);
         let work = cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -2260,9 +2300,8 @@ impl Composer {
                 .size(ButtonSize::Sm)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
-                        ProblemAction::CommitWithoutHooks { push, .. } => {
-                            this.options.no_verify = true;
-                            this.commit(push, window, cx);
+                        ProblemAction::CommitWithoutHooks { push, ref onto } => {
+                            this.commit_onto(push, onto.clone(), true, window, cx);
                         }
                         ProblemAction::CommitAll { push } => this.commit(push, window, cx),
                     }),

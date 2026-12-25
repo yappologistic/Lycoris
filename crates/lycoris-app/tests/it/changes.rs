@@ -815,10 +815,8 @@ fn commit_and_push_past_a_failing_hook_pushes_too(cx: &mut TestAppContext) {
     assert_eq!(origin.rev_parse(branch.trim()), head);
 }
 
-/// The way past a hook belongs to the branch the commit was refused on: after a switch it
-/// would commit to the other branch, and push that one.
-#[gpui::test]
-fn the_way_past_a_hook_goes_with_the_branch_it_was_offered_on(cx: &mut TestAppContext) {
+/// "Commit and push" on `feature`, which starts at `main`, refused by a hook, and the origin.
+fn refused_on_feature(cx: &mut TestAppContext) -> (TestApp, TestRepo, &mut VisualTestContext) {
     let origin = TestRepo::new_bare();
     let seed = TestRepo::clone_of(&origin);
     seed.run("write a.txt one\ncommit initial\ngit push -q origin HEAD");
@@ -831,11 +829,19 @@ fn the_way_past_a_hook_goes_with_the_branch_it_was_offered_on(cx: &mut TestAppCo
     );
     let (app, cx) = TestApp::with(repo, cx);
     cx.run_until_parked();
-    let before = app.repo().rev_parse("main");
     keys(cx, "space");
     write_message(cx, "For the feature", "");
     keys(cx, "ctrl-shift-enter");
     assert!(cx.debug_bounds("commit-without-hooks").is_some());
+    (app, origin, cx)
+}
+
+/// The way past a hook belongs to the branch the commit was refused on: after a switch it
+/// would commit to the other branch, and push that one.
+#[gpui::test]
+fn the_way_past_a_hook_goes_with_the_branch_it_was_offered_on(cx: &mut TestAppContext) {
+    let (app, origin, cx) = refused_on_feature(cx);
+    let before = app.repo().rev_parse("main");
 
     app.repo().git(&["switch", "-q", "main"]);
     cx.dispatch_action(lycoris_app::Refresh);
@@ -846,6 +852,129 @@ fn the_way_past_a_hook_goes_with_the_branch_it_was_offered_on(cx: &mut TestAppCo
     }
     assert_eq!(app.repo().rev_parse("main"), before, "nothing goes to main");
     assert_eq!(origin.rev_parse("main"), before);
+}
+
+/// Asks for `branch` with the changes there are, as the branch switcher does.
+fn queue_switch(
+    model: &gpui::Entity<lycoris_state::RepositoryModel>,
+    branch: &str,
+    cx: &mut gpui::App,
+) {
+    let target = lycoris_git::CheckoutTarget::Branch(branch.into());
+    let job = lycoris_state::Job::local("Switching", move |job| {
+        job.repository()
+            .checkout(&target, lycoris_git::CarryChanges::Carry)
+    });
+    model
+        .update(cx, |model, cx| model.enqueue(job, cx))
+        .detach();
+}
+
+/// In one update, before any of it runs: asks for `main`, and presses the way past the hook,
+/// which is still on screen. The commit then waits behind the checkout.
+fn press_behind_a_switch_to_main(cx: &mut VisualTestContext) {
+    let button = cx
+        .debug_bounds("commit-without-hooks")
+        .expect("the way past the hook is offered")
+        .center();
+    let model = active_model(cx).unwrap();
+    cx.update(|window, cx| {
+        queue_switch(&model, "main", cx);
+        let down = gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: button,
+            click_count: 1,
+            ..gpui::MouseDownEvent::default()
+        };
+        let up = gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: button,
+            click_count: 1,
+            ..gpui::MouseUpEvent::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+    });
+}
+
+/// Nothing is on `main`, here or at `origin`, and a notice says why.
+fn nothing_went_to_main(app: &TestApp, origin: &TestRepo, cx: &mut VisualTestContext) {
+    assert_eq!(
+        app.repo().git(&["branch", "--show-current"]).trim(),
+        "main",
+        "the checkout came first"
+    );
+    let feature = app.repo().rev_parse("feature");
+    assert_eq!(app.repo().rev_parse("main"), feature, "nothing on main");
+    assert_eq!(origin.rev_parse("main"), feature, "nothing pushed");
+    let said = crate::operations::all_notices(cx)
+        .iter()
+        .any(|notice| format!("{notice:?}").contains("Nothing was committed"));
+    assert!(said, "{:?}", crate::operations::all_notices(cx));
+}
+
+/// Pressed while a checkout asked for before it still runs, the way past a hook commits and
+/// pushes nothing: the job looks where it is.
+#[gpui::test]
+fn the_way_past_a_hook_never_commits_behind_a_checkout(cx: &mut TestAppContext) {
+    let (app, origin, cx) = refused_on_feature(cx);
+    press_behind_a_switch_to_main(cx);
+    cx.run_until_parked();
+    nothing_went_to_main(&app, &origin, cx);
+}
+
+/// The same when the press waits for the size check of the staged files first.
+#[gpui::test]
+fn the_way_past_a_hook_never_commits_elsewhere_after_the_size_check(cx: &mut TestAppContext) {
+    let (app, origin, cx) = refused_on_feature(cx);
+    let screen = app
+        .shell
+        .read_with(cx, |shell, _| shell.screen_view(Screen::Changes))
+        .and_then(|view| view.downcast::<lycoris_app::changes::Changes>().ok())
+        .expect("the Changes screen");
+    app.repo().write("b.txt", "new\n");
+    let stage = cx
+        .update(|_, cx| cx.build_action("changes::StageAll", None))
+        .unwrap();
+    cx.update(|window, cx| window.dispatch_action(stage, cx));
+    while !screen.read_with(cx, |screen, cx| screen.is_measuring_staged_files(cx)) {
+        assert!(cx.executor().tick(), "the staged files are measured");
+    }
+    press_behind_a_switch_to_main(cx);
+    cx.run_until_parked();
+    nothing_went_to_main(&app, &origin, cx);
+}
+
+/// An ordinary commit too goes to the branch its button named, or nowhere.
+#[gpui::test]
+fn a_commit_never_lands_on_a_branch_checked_out_before_its_turn(cx: &mut TestAppContext) {
+    let (app, cx) = open(
+        "write a.txt one\ncommit first\nbranch topic\nwrite a.txt two",
+        cx,
+    );
+    let before = app.repo().rev_parse("topic");
+    keys(cx, "space");
+    write_message(cx, "For main", "");
+    let model = active_model(cx).unwrap();
+    cx.update(|window, cx| {
+        queue_switch(&model, "topic", cx);
+        window.dispatch_keystroke(Keystroke::parse("ctrl-enter").unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        app.repo().git(&["branch", "--show-current"]).trim(),
+        "topic"
+    );
+    assert_eq!(app.repo().rev_parse("topic"), before);
+    assert_eq!(app.repo().rev_parse("main"), before);
+    // The message is still there, for the branch shown now.
+    keys(cx, "ctrl-enter");
+    assert_eq!(
+        app.repo()
+            .git(&["log", "-1", "--format=%s", "topic"])
+            .trim(),
+        "For main"
+    );
 }
 
 #[gpui::test]
