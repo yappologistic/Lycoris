@@ -431,6 +431,109 @@ fn a_cached_list_is_read_again_as_the_new_account(cx: &mut TestAppContext) {
     fixture.assert_finished();
 }
 
+/// The same when the account changes while the cache is still being read.
+#[gpui::test]
+fn a_list_still_read_from_the_cache_is_read_again_as_the_new_account(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [open_pulls(FIRST, 1), open_pulls(SECOND, 2)],
+    );
+    let earlier = sync_service(&fixture, cx);
+    earlier.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    drop(earlier);
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let sync = cx.new(|cx| SyncService::new(session, cache, cx));
+    let repository = ("github.com".to_owned(), RepoRef::new("octo", "widgets"));
+    sync.update(cx, |sync, cx| sync.set_repository(Some(repository), cx));
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(numbers(&sync, cx).1, [2]);
+    fixture.assert_finished();
+}
+
+/// The same when the account signs out while the cache is still being read.
+#[gpui::test]
+fn a_list_still_read_from_the_cache_at_a_sign_out_is_read_again(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [open_pulls(FIRST, 1), open_pulls(SECOND, 2)],
+    );
+    let earlier = sync_service(&fixture, cx);
+    earlier.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    drop(earlier);
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let sync = cx.new(|cx| SyncService::new(session, cache, cx));
+    let repository = ("github.com".to_owned(), RepoRef::new("octo", "widgets"));
+    sync.update(cx, |sync, cx| sync.set_repository(Some(repository), cx));
+
+    fixture.sign_out("octocat", cx);
+
+    assert_eq!(numbers(&sync, cx).1, [2]);
+    fixture.assert_finished();
+}
+
+/// What an account saw stays while the one that replaced it asks, and goes when it signs out,
+/// also when the new account got no answer.
+#[gpui::test]
+fn what_a_replaced_account_saw_goes_when_it_signs_out(cx: &mut TestAppContext) {
+    let failed = |mut exchange: Value, status: u16| {
+        exchange["response"] = json!({ "status": status, "body": { "message": "No" } });
+        exchange
+    };
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [
+            branch_pulls(FIRST, 1),
+            open_pulls(FIRST, 1),
+            failed(branch_pulls(SECOND, 2), 500),
+            failed(open_pulls(SECOND, 2), 404),
+            // Asked again once nothing of the first account may be shown.
+            branch_pulls(SECOND, 2),
+            open_pulls(SECOND, 2),
+        ],
+    );
+    let sync = sync_service(&fixture, cx);
+    follow_feature(&sync, cx);
+    sync.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    fixture.bind("hubot", cx);
+    assert_eq!(numbers(&sync, cx), (Some(1), vec![1]), "no answer yet");
+
+    fixture.sign_out("octocat", cx);
+
+    assert_eq!(numbers(&sync, cx), (Some(2), vec![2]));
+    fixture.assert_finished();
+}
+
+/// The cache is kept per host: a list an account left there can be shown to the next one of the
+/// repository. It goes as well when the account that read it signs out.
+#[gpui::test]
+fn a_cached_list_goes_when_the_account_that_read_it_signs_out(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [open_pulls(FIRST, 1), open_pulls(SECOND, 2)],
+    );
+    let earlier = sync_service(&fixture, cx);
+    earlier.update(cx, SyncService::refresh_open_pulls);
+    cx.run_until_parked();
+    drop(earlier);
+    fixture.bind("hubot", cx);
+    let sync = sync_service(&fixture, cx);
+    assert_eq!(numbers(&sync, cx).1, [1], "shown from the cache");
+
+    fixture.sign_out("octocat", cx);
+
+    assert_eq!(numbers(&sync, cx).1, [2]);
+    fixture.assert_finished();
+}
+
 /// The same when the repository was opened before the accounts were known, as at the start.
 #[gpui::test]
 fn a_list_cached_before_the_accounts_were_known_is_read_again(cx: &mut TestAppContext) {
@@ -641,6 +744,13 @@ fn names(list: &Entity<RepoList>, cx: &mut TestAppContext) -> Vec<String> {
     })
 }
 
+/// A list nobody can read any more says so, instead of "Loading…" for good.
+fn assert_says_to_sign_in(list: &Entity<RepoList>, cx: &mut TestAppContext) {
+    let state = list.read_with(cx, |list, _| list.state().clone());
+    let expected = "Sign in to github.com to list your repositories.".to_owned();
+    assert_eq!(state, RepoListState::Failed(expected));
+}
+
 #[gpui::test]
 fn repositories_that_arrive_after_signing_out_are_not_listed(cx: &mut TestAppContext) {
     let fixture = fixture(
@@ -658,9 +768,7 @@ fn repositories_that_arrive_after_signing_out_are_not_listed(cx: &mut TestAppCon
     cx.run_until_parked();
 
     assert_eq!(names(&list, cx), Vec::<String>::new());
-    list.read_with(cx, |list, _| {
-        assert_eq!(list.state(), &RepoListState::Cached);
-    });
+    assert_says_to_sign_in(&list, cx);
 }
 
 /// The list is kept for the whole run and read once: signing out empties it, and whoever
@@ -685,6 +793,7 @@ fn a_listed_repository_does_not_outlive_its_account(cx: &mut TestAppContext) {
 
     fixture.sign_out("hubot", cx);
     assert_eq!(names(&list, cx), Vec::<String>::new());
+    assert_says_to_sign_in(&list, cx);
     fixture.assert_finished();
 }
 

@@ -610,7 +610,7 @@ fn withheld_logs_are_not_found_until_the_host_is_cleared() {
         db.store_job_log(key, b"log", at(0)).unwrap();
     }
 
-    db.withhold_logs("github.com");
+    db.withhold("github.com");
     assert_eq!(db.job_log(&public, at(1)).unwrap(), None);
     assert!(db.job_log(&enterprise, at(1)).unwrap().is_some());
 
@@ -618,6 +618,54 @@ fn withheld_logs_are_not_found_until_the_host_is_cleared() {
     assert_eq!(db.job_log(&public, at(2)).unwrap(), None);
     db.store_job_log(&public, b"newer", at(3)).unwrap();
     assert!(db.job_log(&public, at(4)).unwrap().is_some());
+}
+
+/// The same for responses, also when the host signs out again after the deletion.
+#[test]
+fn withheld_responses_are_not_found_until_the_host_is_cleared() {
+    let root = tempfile::tempdir().unwrap();
+    let db = CacheDb::open(&Paths::under(root.path())).unwrap();
+    let (public, enterprise) = (
+        "https://api.github.com/repos/octo/a/pulls",
+        "https://ghe.example.com/api/v3/repos/octo/a/pulls",
+    );
+    let response = CachedResponse {
+        etag: None,
+        last_modified: None,
+        fetched_at: at(0),
+        status: 200,
+        body: Some(b"[]".to_vec()),
+    };
+    for url in [public, enterprise] {
+        db.put_response(url, &response).unwrap();
+    }
+
+    db.withhold("github.com");
+    assert_eq!(db.get_response(public).unwrap(), None);
+    assert!(db.get_response(enterprise).unwrap().is_some());
+
+    db.clear_host("github.com").unwrap();
+    db.put_response(public, &response).unwrap();
+    assert!(db.get_response(public).unwrap().is_some());
+    db.withhold("github.com");
+    assert_eq!(db.get_response(public).unwrap(), None);
+}
+
+/// When the deletion after a sign-out failed, "Clear cache" makes up for it: the old logs are
+/// gone, and new ones are served again.
+#[test]
+fn clearing_the_cache_ends_the_withholding_of_logs() {
+    let root = tempfile::tempdir().unwrap();
+    let db = CacheDb::open(&Paths::under(root.path())).unwrap();
+    let key = log_key("github.com", 1);
+    db.store_job_log(&key, b"log", at(0)).unwrap();
+    db.withhold("github.com");
+
+    db.clear().unwrap();
+
+    assert_eq!(db.job_log(&key, at(1)).unwrap(), None);
+    db.store_job_log(&key, b"newer", at(2)).unwrap();
+    assert!(db.job_log(&key, at(3)).unwrap().is_some());
 }
 
 #[test]

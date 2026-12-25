@@ -485,8 +485,9 @@ pub struct CacheDb {
     db: Database,
     logs: PathBuf,
     avatars: PathBuf,
-    /// Hosts whose rows are about to be deleted ([`CacheDb::withhold_logs`]).
-    withheld: Mutex<HashSet<String>>,
+    /// Hosts whose rows are about to be deleted ([`CacheDb::withhold`]), with how often that
+    /// was asked for: a deletion ends only what was asked before it began.
+    withheld: Mutex<HashMap<String, u64>>,
 }
 
 impl CacheDb {
@@ -557,8 +558,12 @@ impl CacheDb {
         })
     }
 
-    /// The stored response for `url`, body decompressed.
+    /// The stored response for `url`, body decompressed; `None` while its host is withheld
+    /// ([`CacheDb::withhold`]).
     pub fn get_response(&self, url: &str) -> Result<Option<CachedResponse>, StoreError> {
+        if self.is_withheld(url) {
+            return Ok(None);
+        }
         let row = self.db.read(|conn| {
             conn.query_row(
                 "SELECT etag, last_modified, fetched_at, status, body FROM http_cache WHERE url = ?1",
@@ -611,7 +616,13 @@ impl CacheDb {
     }
 
     /// The progress of `scope`, if it ever synced.
+    ///
+    /// `None` while its host is withheld ([`CacheDb::withhold`]): an `ETag` whose rows are not
+    /// found would make GitHub answer that nothing changed.
     pub fn sync_state(&self, scope: &str) -> Result<Option<SyncState>, StoreError> {
+        if self.is_withheld(scope) {
+            return Ok(None);
+        }
         self.db.read(|conn| {
             conn.query_row(
                 "SELECT cursor, etag, last_modified, synced_at FROM sync_state WHERE scope = ?1",
@@ -1212,7 +1223,8 @@ impl CacheDb {
         })
     }
 
-    /// The stored body of a detail scope, decompressed.
+    /// The stored body of a detail scope, decompressed; `None` while its host is withheld
+    /// ([`CacheDb::withhold`]).
     pub fn detail(&self, scope: &str) -> Result<Option<CachedDetail>, StoreError> {
         let row = self.db.read(|conn| {
             conn.query_row(
@@ -1233,6 +1245,9 @@ impl CacheDb {
         let Some((host, closed, updated_at, synced_at, body)) = row else {
             return Ok(None);
         };
+        if self.withheld.lock().contains_key(&host) {
+            return Ok(None);
+        }
         Ok(Some(CachedDetail {
             scope: scope.to_owned(),
             host,
@@ -1375,15 +1390,15 @@ impl CacheDb {
     }
 
     /// The stored log of `key`, marking it used at `at` (so it is evicted last). `None` when it
-    /// was never stored, its file has gone (then its index row goes too), or the host's logs are
-    /// withheld ([`CacheDb::withhold_logs`]).
+    /// was never stored, its file has gone (then its index row goes too), or the host is
+    /// withheld ([`CacheDb::withhold`]).
     pub fn job_log(
         &self,
         key: &JobLogKey,
         at: DateTime<Utc>,
     ) -> Result<Option<PathBuf>, StoreError> {
         let path = self.job_log_path(key)?;
-        if self.withheld.lock().contains(&key.host) {
+        if self.withheld.lock().contains_key(&key.host) {
             return Ok(None);
         }
         let exists = path.is_file();
@@ -1589,8 +1604,11 @@ impl CacheDb {
     }
 
     /// "Clear cache": deletes every row of every table, every job log and every avatar, then
-    /// compacts the file. The screens refill from GitHub as they are shown.
+    /// compacts the file. The screens refill from GitHub as they are shown. What was
+    /// withheld since a sign-out whose deletion failed is gone with the rest, so new data is
+    /// served.
     pub fn clear(&self) -> Result<(), StoreError> {
+        let withheld = self.withheld.lock().clone();
         self.db.write(|tx| {
             tx.execute_batch(
                 "DELETE FROM http_cache; DELETE FROM sync_state; DELETE FROM search_fts;
@@ -1605,14 +1623,27 @@ impl CacheDb {
                 Err(error) => return Err(StoreError::io("delete", dir)(error)),
             }
         }
+        self.withheld
+            .lock()
+            .retain(|host, asked| withheld.get(host) != Some(asked));
         self.db.vacuum()
     }
 
-    /// From now on [`CacheDb::job_log`] finds no log of `host`, until [`CacheDb::clear_host`]
-    /// has deleted them. Signing out calls it at once: the deletion comes later, and until then
-    /// the host's next account would be shown logs it may have no access to. Never blocks.
-    pub fn withhold_logs(&self, host: &str) {
-        self.withheld.lock().insert(host.to_owned());
+    /// From now on [`CacheDb::job_log`], [`CacheDb::get_response`], [`CacheDb::detail`]
+    /// and [`CacheDb::sync_state`] find nothing of `host`, until [`CacheDb::clear_host`] has deleted it. Signing out calls
+    /// it at once: the deletion comes later, and until then the host's next account would be
+    /// shown what it may have no access to. Never blocks.
+    pub fn withhold(&self, host: &str) {
+        *self.withheld.lock().entry(host.to_owned()).or_default() += 1;
+    }
+
+    /// Whether `url` is on a withheld host.
+    fn is_withheld(&self, url: &str) -> bool {
+        self.withheld.lock().keys().any(|host| {
+            api_url_prefixes(host)
+                .iter()
+                .any(|prefix| url.starts_with(prefix))
+        })
     }
 
     /// Deletes everything cached for `host` (on sign-out): responses whose URL is on the
@@ -1620,6 +1651,7 @@ impl CacheDb {
     /// notifications, details, sync progress keyed by its API URLs, job logs and search
     /// entries.
     pub fn clear_host(&self, host: &str) -> Result<(), StoreError> {
+        let withheld = self.withheld.lock().get(host).copied();
         let api_hosts = api_url_prefixes(host);
         self.db.write(|tx| {
             for prefix in &api_hosts {
@@ -1654,7 +1686,10 @@ impl CacheDb {
                 Err(error) => return Err(StoreError::io("delete", dir)(error)),
             }
         }
-        self.withheld.lock().remove(host);
+        let mut current = self.withheld.lock();
+        if current.get(host).copied() == withheld {
+            current.remove(host);
+        }
         Ok(())
     }
 }

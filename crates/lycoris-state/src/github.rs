@@ -241,7 +241,8 @@ impl RepoList {
     }
 
     /// Drops the list, and a read of it that is still out, once its account no longer speaks
-    /// for the host; the next account's is read when anyone asked for the list before.
+    /// for the host. When anyone asked for the list before, the next account's is read, or the
+    /// list says that there is no account.
     fn follow_account(&mut self, cx: &mut Context<'_, Self>) {
         let account = self.host_account(cx);
         if account == self.account {
@@ -253,7 +254,7 @@ impl RepoList {
             self.set_state(RepoListState::Cached, cx);
         }
         self.account = account;
-        if self.account.is_some() && self.wanted {
+        if self.wanted {
             self.refresh(cx);
         }
     }
@@ -593,7 +594,7 @@ pub use runs::{
 };
 // History: the pull requests a commit belongs to.
 mod commit_pulls;
-pub use commit_pulls::{COMMIT_PULLS_CAPACITY, CommitPulls};
+pub use commit_pulls::{COMMIT_PULLS_CAPACITY, CommitPulls, CommitPullsForgotten};
 // Branch rules and forks.
 mod branch_rules;
 mod forks;

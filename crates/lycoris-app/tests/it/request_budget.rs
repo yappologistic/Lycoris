@@ -1842,6 +1842,14 @@ fn the_commit_page_asks_for_pull_requests_once_it_rests_and_checks_when_unfolded
     let from = github.count();
     step(60, &github, cx);
     assert_eq!(checks(&github, from), 0, "{:#?}", github.since(from));
+
+    // Another account takes over: the answers are forgotten, and the shown commit's is read
+    // again without leaving it.
+    let from = github.count();
+    github.prefer(&[crate::bound_account::bound_viewer()]);
+    crate::bound_account::bind_active_to_second_account(cx);
+    assert!(pulls_of(&github, from, 2) > 0, "{:#?}", github.since(from));
+    assert!(cx.debug_bounds("commit-pull #99").is_some());
 }
 
 /// The Search screen stops refreshing when its window goes away: the search

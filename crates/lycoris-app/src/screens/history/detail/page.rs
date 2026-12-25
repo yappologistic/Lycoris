@@ -32,7 +32,7 @@ use gpui::{
     Subscription, Task, Window, div, prelude::FluentBuilder as _,
 };
 use lycoris_git::{CommitDetail, Containment, Oid, RemoteRepo};
-use lycoris_state::{CommitPulls, RepositoryModel};
+use lycoris_state::{CommitPulls, CommitPullsForgotten, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{Button, ButtonSize, HoverFill as _, Tooltip};
 
@@ -117,8 +117,8 @@ pub(crate) struct PageExtras {
     rest: Option<Task<()>>,
     /// The app's [`CommitPulls`], once this pane asked it something.
     pulls: Option<Entity<CommitPulls>>,
-    /// Draws again when an answer lands.
-    pulls_watch: Option<Subscription>,
+    /// Draws again when an answer lands, and asks again when the answers were forgotten.
+    pulls_watch: Option<[Subscription; 2]>,
     /// The commit's checks, while unfolded.
     checks: Option<Entity<ChecksView>>,
     contained: Contained,
@@ -187,7 +187,12 @@ impl DetailPane {
             return pulls.clone();
         }
         let pulls = commit_pulls(cx);
-        self.page.pulls_watch = Some(cx.observe(&pulls, |_, _, cx| cx.notify()));
+        self.page.pulls_watch = Some([
+            cx.observe(&pulls, |_, _, cx| cx.notify()),
+            cx.subscribe(&pulls, |this, _, _: &CommitPullsForgotten, cx| {
+                this.look_up_pulls(cx);
+            }),
+        ]);
         self.page.pulls = Some(pulls.clone());
         pulls
     }

@@ -157,6 +157,11 @@ pub enum SessionEvent {
     /// ([`Session::set_repository_bindings`]): their data should revalidate with the new
     /// account's client, keeping what is shown until it answers.
     BindingsChanged(Vec<RemoteRepo>),
+    /// The user signed this account out ([`Session::sign_out`]); an
+    /// [`SessionEvent::AccountsChanged`] follows. What the cache keeps of its host is deleted,
+    /// and what is shown of it goes too: the cache is kept per host, so what another account
+    /// is shown may have been read by this one.
+    AccountRemoved(AccountKey),
 }
 
 /// One repository's account binding, as the app database keeps it.
@@ -583,8 +588,9 @@ impl Session {
         // What the cache deletes below must not come back from memory.
         crate::github::clear_github_memory(Some(&key.host), cx);
         if let Some(cache) = &cache {
-            cache.withhold_logs(&key.host);
+            cache.withhold(&key.host);
         }
+        cx.emit(SessionEvent::AccountRemoved(key.clone()));
         cx.emit(SessionEvent::AccountsChanged);
         cx.notify();
 
