@@ -17,8 +17,10 @@ use crate::{ApiError, Client};
 
 /// A pull request search query, built from qualifiers and the user's own text.
 ///
-/// Always includes `is:pr` and `archived:false`, and sorts by most recent update unless the
-/// text asks for another `sort:`. Values with spaces are quoted.
+/// Always includes `is:pr`, and sorts by most recent update unless the text asks for another
+/// `sort:`. A search over several repositories leaves the archived ones out
+/// (`archived:false`); one of a named repository does not, or an archived repository would seem
+/// to have no pull requests. Values with spaces are quoted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullSearch {
     terms: Vec<String>,
@@ -81,7 +83,9 @@ impl PullSearch {
                 .split_whitespace()
                 .any(|word| word.to_ascii_lowercase().starts_with(prefix))
         };
-        if !has("archived:") {
+        let names_a_repository =
+            has("repo:") || self.terms.iter().any(|term| term.starts_with("repo:"));
+        if !names_a_repository && !has("archived:") {
             parts.push("archived:false");
         }
         if !has("sort:") {
@@ -196,12 +200,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn queries_always_ask_for_unarchived_pull_requests_by_update() {
-        let repo = RepoRef::new("cli", "cli");
+    fn only_a_search_of_no_named_repository_leaves_archived_ones_out() {
         assert_eq!(
-            PullSearch::new().repo(&repo).open().query(),
-            "is:pr repo:cli/cli is:open archived:false sort:updated-desc"
+            PullSearch::new().open().query(),
+            "is:pr is:open archived:false sort:updated-desc"
         );
+        let repo = RepoRef::new("cli", "cli");
+        let scoped = "is:pr repo:cli/cli is:open sort:updated-desc";
+        assert_eq!(PullSearch::new().repo(&repo).open().query(), scoped);
+        let typed = PullSearch::new().text("repo:cli/cli is:open");
+        assert_eq!(typed.query(), scoped);
     }
 
     #[test]

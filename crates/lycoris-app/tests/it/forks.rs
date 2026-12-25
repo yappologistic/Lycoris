@@ -423,7 +423,7 @@ fn review_count_read_in(owner: &str) -> String {
         json!({
             "search": format!(
                 "is:pr repo:{owner}/Hello-World review-requested:@me is:open \
-                 archived:false sort:updated-desc"
+                 sort:updated-desc"
             ),
             "after": null
         }),
