@@ -87,6 +87,7 @@ lycoris-testkit (dev-dependency only, no internal dependencies)
   Controls are told apart from their surface by fill, not outlines; a test checks that every fill stands off its surface and keeps text readable.
 - `lycoris-ui`: the component library, styled only with theme tokens. Counts are written by `count`, which follows the `DigitGrouping` global (the thousands-separator setting).
   Most components are stateless values built with a fluent API (`Button`, `Checkbox`, `ListRow`, `Dialog`, `Toast`, ...); the few that own focus, text or a highlighted item are entities (`TextInput`, `TextArea`, `Menu`, and the virtualized `DiffView` and `CodeView`, which highlight in the background and support text selection and copy).
+  Transitions go through its `motion` module: they turn round from where they are, ask for frames only while they move, and show their end at once under reduced motion.
   Clicking a button never takes keyboard focus from the list or field the user is working in; dialogs cycle their controls with Tab.
   A region with nothing to show yet (loading, empty, or a problem with nothing cached) draws a `Placeholder`, which fills the region and centres its message there at every window size; skeleton rows are not placeholders and stand in the content's own column.
 
@@ -97,7 +98,7 @@ lycoris-testkit (dev-dependency only, no internal dependencies)
   `--version` and `--help` answer next; then the single-instance guard either hands the launch's arguments and working directory to the running instance and exits, or makes this process the one instance.
   The first launch and a hand-over route their arguments through the same `cli::route`, so both reach the same state.
   At startup it loads `settings.toml` through `lycoris-store`, applies theme and typography, and logs to the file the store rotates.
-  `launch::start` then wires up what runs for the session (second-launch hand-overs, the config watch, the unread badge, the desktop's accent colour), opens the window and routes the command line; tests drive the same function.
+  `launch::start` then wires up what runs for the session (second-launch hand-overs, the config watch, the unread badge, the desktop's accent colour and its "reduce motion" setting), opens the window and routes the command line; tests drive the same function.
   `ui_state` keeps the remembered interface state in memory: the window opens at its remembered size and place in the first frame, and changes are written in the background shortly after they stop, and at quit.
   `AppState`, a GPUI global built from `AppServices`, holds the long-lived `lycoris-state` entities (workspace, notice centre, task centre, session, settings, sync service); tests build it over in-memory secrets, a replay transport and a hermetic git environment.
 
@@ -125,7 +126,7 @@ lycoris-testkit (dev-dependency only, no internal dependencies)
   | `patches`, `identity`, `screens::changes::notes` | Restoring a file from a commit, and patch files copied, saved and applied, each as one undoable job; the pure checks of what GitHub will make of a commit's email, co-authors and signing key; `CommitNotes`, the notes above the commit box, where only a blocking note disables Commit. |
   | `watch`, `launcher_badge` | The Watch dialog for a repository's subscription; the unread count sent to the dock as a `com.canonical.Unity.LauncherEntry` signal when it changes. |
   | `notices`, `active_repository`, `git_jobs` | Drawing banners, toasts and inline messages; following the active repository; queuing network jobs that authenticate through Lycoris. |
-  | `commands`, `palette`, `keymap`, `settings`, `desktop_accent`, `clock` | Every command with its title and availability, the command palette, the keymap file format and loader; applying appearance settings live, the desktop's accent colour from the settings portal for "Follow desktop", and the clock relative times are measured from (pinned in screenshot tests). |
+  | `commands`, `palette`, `keymap`, `settings`, `desktop_accent`, `reduced_motion`, `clock` | Every command with its title and availability, the command palette, the keymap file format and loader; applying appearance settings live, the desktop's accent colour from the settings portal for "Follow desktop", its "reduce motion" setting from there too, and the clock relative times are measured from (pinned in screenshot tests). |
   | `goto`, `panes`, `task_center`, `shortcuts`, `app_menu` | Go to anything (the palette's go-to mode, matched off the UI thread); pane registration with F6 cycling and keyboard resizing; the task centre's indicator and popover; the shortcut sheet; the F10 application menu, full screen and "Show logs". |
   | `custom_commands` | The user's own palette commands from `[[commands]]` in `settings.toml`: each runs in the active repository's folder on a thread of its own, outside the write queue, as an external task of the task centre |
 

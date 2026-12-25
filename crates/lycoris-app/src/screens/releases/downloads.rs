@@ -25,7 +25,10 @@ use lycoris_git::RemoteRepo;
 use lycoris_github::{Release, ReleaseAsset, ReleaseId, safe_file_name};
 use lycoris_state::{AssetRequest, Destination, DownloadState, NewNotice};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
-use lycoris_ui::{Icon, IconButton, IconButtonSize, MenuEntry, StyledExt as _, Surface, count};
+use lycoris_ui::{
+    HoverFill as _, HoverFilled, Icon, IconButton, IconButtonSize, MenuEntry, StyledExt as _,
+    Surface, count,
+};
 
 use super::ReleasesScreen;
 use crate::browse::size_text;
@@ -308,7 +311,7 @@ pub(super) fn asset_line(
     detail: String,
     note: Option<(SharedString, bool)>,
     cx: &App,
-) -> gpui::Stateful<gpui::Div> {
+) -> HoverFilled<gpui::Stateful<gpui::Div>> {
     let theme = cx.theme();
     let colors = theme.colors;
     let typography = theme.typography.clone();
@@ -322,7 +325,7 @@ pub(super) fn asset_line(
         .min_h(theme.list_row_height())
         .px(theme.row_padding())
         .rounded(metrics::RADIUS_MD)
-        .hover(move |style| style.bg(colors.hover_panel))
+        .hover_fill(colors.hover_panel)
         .child(
             Icon::new(icon)
                 .size(metrics::ICON_SM)

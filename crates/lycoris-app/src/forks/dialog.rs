@@ -294,7 +294,7 @@ impl ForkDialog {
                         Ok(outcome) => {
                             let (pushed, remote, changes) = outcome.value;
                             // Only this dialog: a prompt sheet covering it stays.
-                            crate::file_history::close_if_shown(cx.entity_id(), window, cx);
+                            crate::shell::close_if_shown(cx.entity_id(), window, cx);
                             let center = AppState::global(cx).notices.clone();
                             match pushed {
                                 PushOutcome::Pushed { .. } => {

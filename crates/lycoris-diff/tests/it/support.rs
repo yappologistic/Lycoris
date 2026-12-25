@@ -69,6 +69,17 @@ pub(crate) fn render(diff: &Diff) -> String {
             Content::Binary { old_size, new_size } => {
                 let _ = writeln!(out, "  binary {old_size:?} -> {new_size:?}");
             }
+            Content::Omitted {
+                added,
+                removed,
+                lines,
+                bytes,
+            } => {
+                let _ = writeln!(
+                    out,
+                    "  omitted +{added} -{removed}, {lines} lines, {bytes} bytes"
+                );
+            }
             Content::Unparsed(raw) => {
                 let _ = writeln!(out, "  unparsed {:?}", raw.as_bstr());
             }

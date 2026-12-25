@@ -2,7 +2,10 @@
 //! changes, and refusals that name exactly the files git names.
 
 use bstr::BString;
-use lycoris_git::{CarryChanges, CheckoutOutcome, CheckoutTarget, parse_overwritten};
+use lycoris_git::{
+    CaptureScope, CarryChanges, CheckoutOutcome, CheckoutTarget, IntegrationOutcome, MergeRequest,
+    OpKind, OpRecord, parse_overwritten,
+};
 use lycoris_testkit::TestRepo;
 
 use crate::support::open;
@@ -209,4 +212,147 @@ fn a_missing_branch_is_an_error_not_a_guess() {
             .status
             .success()
     );
+}
+
+/// `main` ignores `local.conf` and `build`; `old`, from before that, tracks both as files.
+fn ignored_here_tracked_there() -> TestRepo {
+    let repo = TestRepo::script(
+        "
+        write local.conf shared
+        write build shared
+        commit first
+        branch old
+        git rm -q local.conf build
+        ",
+    );
+    repo.write(".gitignore", "/local.conf\n/build\n");
+    repo.run("add .gitignore\ncommit ignore them");
+    repo
+}
+
+fn write_ignored(repo: &TestRepo) {
+    repo.write("local.conf", "mine\n");
+    repo.write("build/out", "made\n");
+}
+
+#[track_caller]
+fn assert_ignored_kept(repo: &TestRepo) {
+    let read = |path: &str| std::fs::read_to_string(repo.path().join(path)).unwrap_or_default();
+    assert_eq!(read("local.conf"), "mine\n", "the ignored file is gone");
+    assert_eq!(read("build/out"), "made\n", "the ignored folder is gone");
+}
+
+fn in_the_way() -> Vec<BString> {
+    vec!["build".into(), "local.conf".into()]
+}
+
+/// Switches to `target` and gives the record that undoes it.
+fn recorded_switch(repo: &TestRepo, target: &CheckoutTarget) -> OpRecord {
+    let engine = open(repo);
+    let scope = CaptureScope::checkout(target, CarryChanges::Carry);
+    let mut record = engine.capture(OpKind::Checkout, &scope).unwrap();
+    let outcome = engine.checkout(target, CarryChanges::Carry).unwrap();
+    assert_eq!(outcome, CheckoutOutcome::Switched);
+    engine.finish_capture(&mut record).unwrap();
+    record
+}
+
+#[test]
+fn a_switch_names_the_ignored_files_it_would_replace() {
+    let repo = ignored_here_tracked_there();
+    write_ignored(&repo);
+    repo.write("new.txt", "untracked\n");
+    repo.git(&["tag", "v1", "old"]);
+    let old = repo.rev_parse("old").parse().unwrap();
+    for target in [
+        branch("old"),
+        CheckoutTarget::Tag("v1".into()),
+        CheckoutTarget::Detached(old),
+    ] {
+        for changes in [CarryChanges::Carry, CarryChanges::Stash] {
+            let outcome = open(&repo).checkout(&target, changes).unwrap();
+            assert_ignored_kept(&repo);
+            assert_eq!(
+                outcome,
+                CheckoutOutcome::WouldOverwrite {
+                    paths: in_the_way()
+                }
+            );
+            assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
+            assert_eq!(repo.read("new.txt"), b"untracked\n", "put back");
+            assert_eq!(repo.git(&["stash", "list"]), "");
+        }
+    }
+}
+
+#[test]
+fn undoing_a_switch_never_replaces_ignored_files() {
+    let repo = ignored_here_tracked_there();
+    repo.git(&["switch", "-q", "old"]);
+    let record = recorded_switch(&repo, &branch("main"));
+    write_ignored(&repo);
+
+    let engine = open(&repo);
+    let undone = engine.run_undo(&engine.plan_undo(&record).unwrap());
+    assert_ignored_kept(&repo);
+    assert!(undone.is_err());
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/main\n");
+}
+
+/// Tracked files that become a folder, and the folder a submodule leaves behind, are in
+/// nobody's way.
+#[test]
+fn a_clean_switch_is_undone_past_folders() {
+    let sub = TestRepo::script("write s.txt s\ncommit sub");
+    let repo = TestRepo::script(
+        "
+        write base file
+        commit first
+        branch old
+        git rm -q base
+        write base/x inside
+        commit folder
+        switch old
+        ",
+    );
+    let url = sub.path().to_str().unwrap().to_owned();
+    let allow = "protocol.file.allow=always";
+    repo.git(&["-c", allow, "submodule", "--quiet", "add", &url, "sub"]);
+    repo.git(&["commit", "-qm", "with sub"]);
+    let record = recorded_switch(&repo, &branch("main"));
+
+    let engine = open(&repo);
+    engine
+        .run_undo(&engine.plan_undo(&record).unwrap())
+        .unwrap();
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/old\n");
+    assert_eq!(repo.read("base"), b"file\n");
+}
+
+#[test]
+fn a_fast_forward_names_the_ignored_files_it_would_replace() {
+    // `main` ignores the files without having had them; `next` adds them.
+    let repo = TestRepo::new();
+    repo.write(".gitignore", "/local.conf\n/build\n");
+    repo.run("add .gitignore\ncommit first\nswitch -c next");
+    repo.write("local.conf", "shared\n");
+    repo.write("build", "shared\n");
+    repo.git(&["add", "-f", "local.conf", "build"]);
+    repo.run("commit track them\nswitch main");
+    write_ignored(&repo);
+    let before = repo.rev_parse("HEAD");
+    let request = MergeRequest {
+        theirs: "refs/heads/next".into(),
+        no_ff: false,
+        squash: false,
+    };
+    let outcome = open(&repo).merge(&request).unwrap();
+    assert_ignored_kept(&repo);
+    assert_eq!(
+        outcome,
+        IntegrationOutcome::WouldOverwrite {
+            paths: in_the_way()
+        }
+    );
+    assert_eq!(repo.rev_parse("HEAD"), before);
 }

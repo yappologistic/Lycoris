@@ -7,12 +7,30 @@
 
 use std::time::Duration;
 
+/// The hover fill of a row, button or segment fading in. Leaving it is instant.
+pub const HOVER_IN: Duration = Duration::from_millis(80);
 /// Toggle knob slide.
 pub const KNOB_SLIDE: Duration = Duration::from_millis(80);
-/// Dialog open: opacity 0 to 1 and scale 0.98 to 1.
+/// Dialog open: opacity 0 to 1.
 pub const DIALOG_OPEN: Duration = Duration::from_millis(150);
+/// Dialog close: the scrim's opacity back to 0.
+pub const DIALOG_CLOSE: Duration = Duration::from_millis(100);
 /// Toast enter: opacity and an 8 px rise.
 pub const TOAST_ENTER: Duration = Duration::from_millis(180);
+/// Toast exit: opacity to 0.
+pub const TOAST_EXIT: Duration = Duration::from_millis(120);
+/// A progress bar easing to each new fraction.
+pub const PROGRESS: Duration = Duration::from_millis(120);
+/// How long the pointer rests on a control before its tooltip shows.
+pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// The first tooltip fading in.
+pub const TOOLTIP_ENTER: Duration = Duration::from_millis(120);
+/// For this long after a tooltip hid, the next one appears at once.
+pub const TOOLTIP_WARM: Duration = Duration::from_secs(1);
+/// How long a copy button shows that it copied.
+pub const COPIED: Duration = Duration::from_millis(1200);
+/// The copied mark fading in.
+pub const COPIED_ENTER: Duration = Duration::from_millis(100);
 /// How long a toast stays without an action.
 pub const TOAST_DISMISS: Duration = Duration::from_secs(5);
 /// How long a toast with an action stays.

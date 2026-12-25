@@ -5,9 +5,11 @@
 //! a small line diff written here (so the oracle does not share code with the crate), and
 //! check the patches against the strict applier in `main.rs`: every hunk header must be exact.
 
+use std::time::{Duration, Instant};
+
 use bstr::{BString, ByteSlice};
 use expect_test::{Expect, expect};
-use lycoris_diff::{FileDiff, LineId, LineSelection, PatchMode, parse, selection_patch};
+use lycoris_diff::{FileDiff, LineId, LineKind, LineSelection, PatchMode, parse, selection_patch};
 use proptest::prelude::*;
 
 use crate::support::{apply, pick, show, text};
@@ -488,4 +490,118 @@ proptest! {
         let rest = selection_patch(&file, &unstaged.complement(&file), PatchMode::Stage);
         prop_assert_eq!(BString::from(apply_some(&middle, rest, true)), BString::from(old.as_slice()));
     }
+}
+
+/// Which lines [`LineSelection::with_eof_partners`] adds, found the slow way: one line at a
+/// time, reading the hunk again after each.
+fn partners_one_by_one(file: &FileDiff, picked: &LineSelection, mode: PatchMode) -> LineSelection {
+    let (leaves, joins) = match mode {
+        PatchMode::Stage => (LineKind::Removed, LineKind::Added),
+        PatchMode::Unstage | PatchMode::Discard => (LineKind::Added, LineKind::Removed),
+    };
+    let mut selection = picked.clone();
+    for (hunk, h) in file.hunks().iter().enumerate() {
+        loop {
+            // The lines on the side the patch changes, and which of them can still leave it.
+            let side: Vec<(LineId, bool, bool)> = h
+                .lines
+                .iter()
+                .enumerate()
+                .map(|(line, l)| (LineId { hunk, line }, l))
+                .filter(|(id, l)| {
+                    l.kind == LineKind::Context || (l.kind == joins) == selection.contains(*id)
+                })
+                .map(|(id, l)| (id, l.no_newline_at_eof, l.kind == leaves))
+                .collect();
+            let Some(at) = side
+                .iter()
+                .enumerate()
+                .position(|(at, (_, unterminated, _))| *unterminated && at + 1 < side.len())
+            else {
+                break;
+            };
+            let partner = side.iter().skip(at).find(|(_, _, can_leave)| *can_leave);
+            let Some((id, _, _)) = partner else { break };
+            selection.insert(*id);
+        }
+    }
+    selection
+}
+
+/// A one-hunk file of `lines`: each its kind and whether it lacks a final newline.
+fn hunk_of(lines: &[(LineKind, bool)]) -> FileDiff {
+    let mut text = b"--- a/f\n+++ b/f\n".to_vec();
+    let on = |kind| {
+        lines
+            .iter()
+            .filter(|(k, _)| *k == LineKind::Context || *k == kind)
+            .count()
+    };
+    text.extend(
+        format!(
+            "@@ -1,{} +1,{} @@\n",
+            on(LineKind::Removed),
+            on(LineKind::Added)
+        )
+        .bytes(),
+    );
+    for (kind, unterminated) in lines {
+        text.extend_from_slice(match kind {
+            LineKind::Context => b" x\n",
+            LineKind::Added => b"+x\n",
+            LineKind::Removed => b"-x\n",
+        });
+        if *unterminated {
+            text.extend_from_slice(b"\\ No newline at end of file\n");
+        }
+    }
+    file(&text)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4096))]
+
+    #[test]
+    fn eof_partners_are_those_found_one_by_one(
+        lines in prop::collection::vec(
+            (
+                prop::sample::select(vec![LineKind::Context, LineKind::Added, LineKind::Removed]),
+                prop::bool::weighted(0.2),
+                any::<bool>(),
+            ),
+            1..14,
+        ),
+    ) {
+        let diff = hunk_of(&lines.iter().map(|&(kind, end, _)| (kind, end)).collect::<Vec<_>>());
+        prop_assert_eq!(diff.hunks()[0].lines.len(), lines.len());
+        let picked: LineSelection = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, (kind, _, picked))| *picked && *kind != LineKind::Context)
+            .map(|(line, _)| LineId { hunk: 0, line })
+            .collect();
+        for mode in [PatchMode::Stage, PatchMode::Unstage, PatchMode::Discard] {
+            prop_assert_eq!(
+                picked.with_eof_partners(&diff, mode),
+                partners_one_by_one(&diff, &picked, mode),
+                "{:?}", mode
+            );
+        }
+    }
+}
+
+/// Discarding the last line of a file without a final newline takes every line that came
+/// after it along. The diff view does this on each click, and it read the whole hunk again
+/// for each of them (minutes for 20,000 lines).
+#[test]
+fn a_rewritten_file_without_a_final_newline_completes_in_linear_time() {
+    const ADDED: usize = 20_000;
+    let mut lines = vec![(LineKind::Removed, true)];
+    lines.resize(1 + ADDED, (LineKind::Added, false));
+    let diff = hunk_of(&lines);
+    let started = Instant::now();
+    let completed = ids(&[(0, 0)]).with_eof_partners(&diff, PatchMode::Discard);
+    let took = started.elapsed();
+    assert_eq!(completed.len(), 1 + ADDED);
+    assert!(took < Duration::from_secs(2), "{ADDED} lines took {took:?}");
 }

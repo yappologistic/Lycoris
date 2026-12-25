@@ -213,7 +213,7 @@ fn shown(cx: &App) -> (Option<Oid>, Option<BString>) {
             .and_then(|view| view.downcast::<HistoryScreen>().ok())
             .map_or_default(|history| {
                 let history = history.read(cx);
-                (history.detail_commit(cx), history.detail_file(cx))
+                history.chosen(cx)
             }),
         _ => (None, None),
     }

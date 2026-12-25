@@ -6,6 +6,7 @@ use lycoris_git::{
 };
 use lycoris_testkit::TestRepo;
 
+use crate::history_edit::{assert_refused_at_cut, shallow_of};
 use crate::support::open;
 
 fn request(message: &str) -> CommitRequest {
@@ -156,6 +157,76 @@ fn amend_keeps_the_author_and_replaces_head() {
         "Original Author <original@example.com>|second, amended\n"
     );
     assert_eq!(repo.git(&["show", "HEAD:a.txt"]), "three\n");
+}
+
+/// The parents the commit object of `HEAD` names: `git log` shows none where a shallow
+/// clone is cut.
+fn named_parents(repo: &TestRepo) -> usize {
+    let head = repo.git(&["cat-file", "commit", "HEAD"]);
+    let names = head.lines().take_while(|line| !line.is_empty());
+    names.filter(|line| line.starts_with("parent ")).count()
+}
+
+/// A clone of depth 1 of a repository with two commits, with a staged and an unstaged change.
+fn depth_one() -> TestRepo {
+    let origin = TestRepo::script("write a.txt one\ncommit first\nwrite a.txt two\ncommit second");
+    let clone = shallow_of(&origin, 1);
+    clone.run("write b.txt staged\nadd b.txt\nwrite a.txt unstaged");
+    assert_eq!(named_parents(&clone), 1);
+    clone
+}
+
+fn amend(message: &str) -> CommitRequest {
+    CommitRequest {
+        amend: true,
+        ..request(message)
+    }
+}
+
+#[test]
+fn amending_never_drops_the_parent_a_shallow_clone_lacks() {
+    let clone = depth_one();
+    let before = state(&clone);
+    hook(&clone, "pre-commit", "touch hook-ran");
+    let refused = open(&clone).create_commit(&amend("second, amended"));
+    assert_eq!(named_parents(&clone), 1, "the branch lost its history");
+    assert_refused_at_cut(&refused.unwrap_err());
+    assert_eq!(state(&clone), before, "no hook ran and nothing changed");
+}
+
+#[test]
+fn a_new_address_never_drops_the_parent_a_shallow_clone_lacks() {
+    let clone = depth_one();
+    let before = state(&clone);
+    let refused = open(&clone).reauthor_head();
+    assert_eq!(named_parents(&clone), 1, "the branch lost its history");
+    assert_refused_at_cut(&refused.unwrap_err());
+    assert_eq!(state(&clone), before);
+}
+
+#[test]
+fn a_commit_above_the_cut_of_a_shallow_clone_is_made_and_amended() {
+    let clone = depth_one();
+    let cut = clone.rev_parse("HEAD");
+    committed(open(&clone).create_commit(&request("third")).unwrap());
+    assert_eq!(clone.rev_parse("HEAD~1"), cut);
+    committed(
+        open(&clone)
+            .create_commit(&amend("third, amended"))
+            .unwrap(),
+    );
+    assert_eq!(clone.rev_parse("HEAD~1"), cut);
+    assert_eq!(clone.git(&["log", "-1", "--format=%s"]), "third, amended\n");
+}
+
+#[test]
+fn a_root_that_is_the_whole_shallow_clone_can_be_amended() {
+    // git lists it with the cut-off commits, but it has no parent to lose.
+    let clone = shallow_of(&TestRepo::script("write a.txt one\ncommit first"), 1);
+    let listed = std::fs::read_to_string(clone.path().join(".git/shallow")).unwrap();
+    assert_eq!(listed.trim(), clone.rev_parse("HEAD"));
+    committed(open(&clone).create_commit(&amend("only")).unwrap());
+    assert_eq!(clone.git(&["log", "--format=%s"]), "only\n");
 }
 
 #[test]

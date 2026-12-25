@@ -77,6 +77,12 @@ pub(crate) fn placeholder(file: &FileDiff, loaded: bool, notices: bool) -> Optio
                 status: file.status,
             });
         }
+        Content::Omitted { lines, bytes, .. } => {
+            return Some(Placeholder::Refused {
+                lines: *lines,
+                bytes: *bytes,
+            });
+        }
         Content::Text(_) => {}
     }
     if file.old_mode.is_some_and(lycoris_diff::Mode::is_submodule)

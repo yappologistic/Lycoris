@@ -28,7 +28,7 @@ use lycoris_state::{
 };
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::{ItemState, StateIcon};
-use lycoris_ui::{Button, ButtonSize, Icon, IconButton, StyledExt as _};
+use lycoris_ui::{Button, ButtonSize, HoverFill as _, Icon, IconButton, StyledExt as _};
 
 use super::PullRequestDetail;
 use super::merge::tone_color;
@@ -334,16 +334,15 @@ impl StackMap {
                 row.bg(colors.control_selected)
                     .text_color(colors.text_primary)
             })
+            .hover_fill((!current).then_some(colors.field_hover))
             .when(!current, |row| {
-                row.cursor_pointer()
-                    .hover(|row| row.bg(colors.field_hover))
-                    .on_click(move |_, window, cx| {
-                        let open = OpenPullRequest {
-                            repo: repo.clone(),
-                            number,
-                        };
-                        window.dispatch_action(Box::new(open), cx);
-                    })
+                row.cursor_pointer().on_click(move |_, window, cx| {
+                    let open = OpenPullRequest {
+                        repo: repo.clone(),
+                        number,
+                    };
+                    window.dispatch_action(Box::new(open), cx);
+                })
             })
             .child(StateIcon::new(layer_state(layer)).size(metrics::ICON_SM))
             .child(div().min_w_0().truncate().child(layer.title.clone()))

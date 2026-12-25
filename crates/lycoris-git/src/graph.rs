@@ -21,7 +21,8 @@
 //! active ([`gix::Repository::commit_graph_if_enabled`]), there is no legacy `info/grafts`
 //! file (which git honours by ignoring the commit-graph, while gix does not check it), and
 //! generation numbers are present. If any commit has a missing, saturated or non-monotonic
-//! generation, operations return [`Unusable`] so the caller falls back to git or gix objects.
+//! generation, or a corrected date below a parent's ([`LAST_PLAIN_DATE`]), operations return
+//! [`Unusable`] so the caller falls back to git without the commit-graph.
 //!
 //! # Operations
 //!
@@ -45,6 +46,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use gix::commitgraph::Position;
 use gix::objs::Find as _;
@@ -55,6 +57,15 @@ use crate::{GitError, Interrupt, Oid};
 /// generations, or a non-commit/missing tip); the caller falls back to git or object traversal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Unusable;
+
+/// The last date a commit-graph holds as it is. The file keeps 34 bits of a date, so one before
+/// 1970 reads as `2^34 - s`, above this.
+///
+/// The corrected dates of its children are raised above it, but git before 2.54 cut that
+/// correction off at 32 bits: they order *below* their parent, and a walk that relies on the
+/// order misses commits, in git too. Nothing in the file tells which git wrote it, so the whole
+/// graph is checked once a walk meets such a date ([`HybridGraph::children_order_last`]).
+const LAST_PLAIN_DATE: u64 = (1 << 33) - 1;
 
 /// One extra commit newer than the commit-graph, read once from the object database.
 struct ExtraCommit {
@@ -198,6 +209,8 @@ pub(crate) struct HybridGraph {
     /// Whether every layer of `graph` has corrected commit dates (generation v2).
     /// One metric is used for all commits so keys are comparable across layers and extras.
     corrected_dates: bool,
+    /// What [`HybridGraph::children_order_last`] found, once asked.
+    children_order_last: OnceLock<bool>,
     extra: Vec<ExtraCommit>,
     extra_index: HashMap<gix::ObjectId, u32>,
 }
@@ -216,6 +229,7 @@ impl HybridGraph {
         let graph_len = graph.num_commits();
         Some(HybridGraph {
             corrected_dates: graph.corrected_commit_dates_available(),
+            children_order_last: OnceLock::new(),
             graph,
             odb: repo.objects.clone(),
             object_hash: repo.object_hash(),
@@ -439,11 +453,15 @@ impl HybridGraph {
     }
 
     /// Strict generation ordering key for `node`. Returns `Err(Unusable)` if the commit-graph
-    /// holds a missing or saturated generation number.
+    /// holds a missing or saturated generation number, or dates before 1970 that git corrected
+    /// wrongly ([`LAST_PLAIN_DATE`]).
     pub(crate) fn order_key(&self, node: u32) -> Result<u64, Unusable> {
         if node < self.graph_len {
             let commit = self.graph.commit_at(Position(node));
             if self.corrected_dates {
+                if commit.committer_timestamp() > LAST_PLAIN_DATE && !self.children_order_last() {
+                    return Err(Unusable);
+                }
                 let key = commit
                     .corrected_commit_date()
                     .ok()
@@ -466,6 +484,24 @@ impl HybridGraph {
                 .map(|c| c.order_key)
                 .ok_or(Unusable)
         }
+    }
+
+    /// Whether every commit of the graph has a later corrected date than its parents.
+    fn children_order_last(&self) -> bool {
+        let date = |commit: &gix::commitgraph::file::Commit<'_>| {
+            commit.corrected_commit_date().ok().flatten()
+        };
+        *self.children_order_last.get_or_init(|| {
+            (0..self.graph_len).all(|node| {
+                let commit = self.graph.commit_at(Position(node));
+                let own = date(&commit);
+                commit.iter_parents().all(|parent| {
+                    parent.is_ok_and(|parent| {
+                        parent.0 < self.graph_len && date(&self.graph.commit_at(parent)) < own
+                    })
+                })
+            })
+        })
     }
 
     /// Committer timestamp of `node` for ordering ties, not an exact time: for graph commits

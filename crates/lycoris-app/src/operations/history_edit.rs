@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use bstr::ByteSlice as _;
 use gpui::{App, AppContext as _, Entity, Window};
-use lycoris_git::{CaptureScope, Oid, OpKind, PlanError, TodoError, TodoItem, TodoList, Verb};
+use lycoris_git::{
+    CaptureScope, GitError, Oid, OpKind, PlanError, TodoError, TodoItem, TodoList, Verb,
+};
 use lycoris_state::{Job, JobOutcome, NewNotice, RepositoryModel};
 
 use super::dialog::ConfirmDialog;
@@ -33,6 +35,9 @@ pub enum Refusal {
     Invalid(TodoError),
     /// The plan's base is not on the current branch.
     NotAnAncestor,
+    /// The engine refused, in its own words: a whole sentence saying what to do (the range
+    /// holds the commit a shallow clone is cut at).
+    Engine(String),
 }
 
 impl Refusal {
@@ -43,6 +48,7 @@ impl Refusal {
             Refusal::ContainsMerges => "Can't edit history that contains merge commits".to_owned(),
             Refusal::Invalid(error) => todo_error_message(error),
             Refusal::NotAnAncestor => "That commit isn't on the current branch".to_owned(),
+            Refusal::Engine(reason) => reason.clone(),
         }
     }
 
@@ -53,6 +59,7 @@ impl Refusal {
             PlanError::ContainsMerges { .. } => Refusal::ContainsMerges,
             PlanError::Invalid(error) => Refusal::Invalid(error.clone()),
             PlanError::NotAnAncestor { .. } => Refusal::NotAnAncestor,
+            PlanError::Git(GitError::Refused { reason }) => Refusal::Engine(reason.clone()),
             PlanError::UnsafeScratch { .. } | PlanError::Scratch { .. } | PlanError::Git(_) => {
                 return None;
             }

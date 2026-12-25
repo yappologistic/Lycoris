@@ -91,10 +91,13 @@ mod github_status;
 pub mod maintenance;
 // `[git] hidden_refs` applied to every repository.
 mod hidden_refs;
-// Running without a window, starting at login; the desktop's power saver.
+// Running without a window, starting at login; the desktop's power saver and its "reduce
+// motion" setting.
 pub mod background;
 mod power_saver;
 pub use power_saver::{PowerSaver, watch_power_saver};
+mod reduced_motion;
+pub use reduced_motion::watch_reduced_motion;
 pub mod goto;
 mod hovercards;
 // The Search screen.
@@ -283,6 +286,11 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Shell>> {
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| cx.new(|cx| Shell::new(window, cx)))
-        .context("failed to open the main window")
+    let window = cx
+        .open_window(options, |window, cx| cx.new(|cx| Shell::new(window, cx)))
+        .context("failed to open the main window")?;
+    // Settings shows every theme at once; the window needed only its own.
+    cx.background_spawn(async { lycoris_theme::ThemeId::resolve_all() })
+        .detach();
+    Ok(window)
 }

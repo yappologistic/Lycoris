@@ -27,13 +27,13 @@
 //! their jobs) not updated for [`DETAIL_MAX_AGE`] beyond each repository's newest [`RUNS_KEPT`]
 //! (the rows a runs list is read back from), and the sync state of scopes not synced for
 //! as long (such a scope then starts over with a full read). The app evicts at start and once a
-//! day while it runs. Rows of `repos` and of open items stay until "Clear cache" or sign-out;
+//! day while it runs. Rows of `repos`, `pulls` and `issues` stay until "Clear cache" or sign-out;
 //! `check_runs` has no writer in the app today, so it cannot grow.
 //! [`CacheDb::clear`] empties everything ("Clear cache"); [`CacheDb::size`] is what Settings
 //! shows. Everything for one host goes with [`CacheDb::clear_host`] when its
 //! last account signs out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use rusqlite::{OptionalExtension as _, Row, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::sqlite::{Database, from_millis, to_millis};
 use crate::{Paths, StoreError};
@@ -333,6 +333,13 @@ pub struct SearchEntry {
     pub body: String,
 }
 
+impl SearchEntry {
+    /// The item the entry is about.
+    fn item(&self) -> (&str, &str, &str, u32) {
+        (&self.host, &self.kind, &self.repo, self.number)
+    }
+}
+
 /// An issue's list row (pull requests live in their own table).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedIssue {
@@ -354,6 +361,17 @@ pub struct CachedIssue {
     pub updated_at: DateTime<Utc>,
     /// The list query's JSON for this issue.
     pub list_json: String,
+}
+
+/// A cached pull request or issue as `#` completion names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedReference {
+    /// Its number.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// A pull request, not an issue.
+    pub is_pull: bool,
 }
 
 /// A notification thread as cached.
@@ -386,9 +404,11 @@ pub struct CachedDetail {
     pub scope: String,
     /// The host it was fetched from (cleared with the host).
     pub host: String,
-    /// The item is closed or merged, so its detail is evicted after [`DETAIL_MAX_AGE`].
+    /// The item is closed or merged, so its detail is evicted after [`DETAIL_MAX_AGE`]. Also
+    /// set for what belongs to no item or does not know its state (a search, review threads),
+    /// which then goes that long after it was last fetched.
     pub closed: bool,
-    /// When the item last changed on GitHub.
+    /// When the item last changed on GitHub; when it was fetched for what has no such time.
     pub updated_at: DateTime<Utc>,
     /// When it was fetched.
     pub synced_at: DateTime<Utc>,
@@ -704,7 +724,9 @@ impl CacheDb {
         self.upsert_pulls(std::slice::from_ref(pull))
     }
 
-    /// Inserts or updates many PR list rows in one transaction, keeping any stored details.
+    /// Inserts or updates many PR list rows in one transaction, keeping any stored details. A
+    /// row that is already stored as it is costs no write, as in every `upsert_*` of a list:
+    /// most rows of a list read again did not change.
     pub fn upsert_pulls(&self, pulls: &[CachedPull]) -> Result<(), StoreError> {
         if pulls.is_empty() {
             return Ok(());
@@ -721,7 +743,15 @@ impl CacheDb {
                      author = excluded.author, head_ref = excluded.head_ref,
                      head_oid = excluded.head_oid, updated_at = excluded.updated_at,
                      review_decision = excluded.review_decision,
-                     checks_state = excluded.checks_state, list_json = excluded.list_json",
+                     checks_state = excluded.checks_state, list_json = excluded.list_json
+                 WHERE (pulls.node_id, pulls.state, pulls.is_draft, pulls.title, pulls.author,
+                        pulls.head_ref, pulls.head_oid, pulls.updated_at,
+                        pulls.review_decision, pulls.checks_state, pulls.list_json)
+                    IS NOT (excluded.node_id, excluded.state, excluded.is_draft,
+                            excluded.title, excluded.author, excluded.head_ref,
+                            excluded.head_oid, excluded.updated_at,
+                            excluded.review_decision, excluded.checks_state,
+                            excluded.list_json)",
             )?;
             for pull in pulls {
                 upsert.execute(params![
@@ -760,6 +790,28 @@ impl CacheDb {
                 .query_map(params![repo.0, state], cached_pull)?
                 .collect()
         })
+    }
+
+    /// The `limit` most recently updated PRs of a repository among those in `states`, most
+    /// recently updated first: the first rows of [`CacheDb::pulls`], without reading the rest
+    /// (closed PRs stay cached, so a busy repository has thousands).
+    pub fn newest_pulls(
+        &self,
+        repo: CachedRepoId,
+        states: &[&str],
+        limit: usize,
+    ) -> Result<Vec<CachedPull>, StoreError> {
+        let mut pulls = self.db.read(|conn| {
+            // One state at a time, so each is a walk of `pulls_by_updated` that ends at `limit`.
+            let sql = format!(
+                "SELECT {PULL_COLUMNS} FROM pulls WHERE repo_id = ?1 AND state = ?2
+                 ORDER BY updated_at DESC, number DESC LIMIT ?3"
+            );
+            newest_of_states(conn, &sql, repo, states, limit, cached_pull)
+        })?;
+        pulls.sort_by_key(|pull| std::cmp::Reverse((pull.updated_at, pull.number)));
+        pulls.truncate(limit);
+        Ok(pulls)
     }
 
     /// Deletes `repo`'s PR list rows that a fresh first page of one list no longer contains:
@@ -814,20 +866,49 @@ impl CacheDb {
         self.index_search_batch(std::slice::from_ref(entry))
     }
 
-    /// Adds or replaces many items in the search index in one transaction.
+    /// Adds or replaces many items in the search index in one transaction. Items indexed as
+    /// they are already cost no write.
+    ///
+    /// An FTS5 table has no index on the columns that name an item, so finding one walks the
+    /// whole table: it is walked once for all `entries`, not once for each.
     pub fn index_search_batch(&self, entries: &[SearchEntry]) -> Result<(), StoreError> {
         if entries.is_empty() {
             return Ok(());
         }
+        // The last entry given for an item is the one that stays.
+        let mut wanted: HashMap<(&str, &str, &str, u32), &SearchEntry> =
+            entries.iter().map(|entry| (entry.item(), entry)).collect();
         self.db.write(|tx| {
-            let mut delete = tx.prepare(
-                "DELETE FROM search_fts WHERE host = ?1 AND kind = ?2 AND repo = ?3 AND number = ?4",
-            )?;
+            let mut replaced = Vec::new();
+            let mut indexed = tx
+                .prepare("SELECT rowid, host, kind, repo, number, title, body FROM search_fts")?;
+            let mut rows = indexed.query([])?;
+            while let Some(row) = rows.next()? {
+                let text = |column| Ok::<_, rusqlite::Error>(row.get_ref(column)?.as_str()?);
+                let item = (text(1)?, text(2)?, text(3)?, row.get(4)?);
+                let Some(entry) = wanted.get(&item).copied() else {
+                    continue;
+                };
+                if entry.title == text(5)? && entry.body == text(6)? {
+                    wanted.remove(&entry.item());
+                } else {
+                    replaced.push(row.get::<_, i64>(0)?);
+                }
+            }
+            let mut delete = tx.prepare("DELETE FROM search_fts WHERE rowid = ?1")?;
+            for rowid in replaced {
+                delete.execute([rowid])?;
+            }
             let mut insert = tx.prepare(
                 "INSERT INTO search_fts (host, kind, repo, number, title, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for entry in entries {
-                delete.execute(params![entry.host, entry.kind, entry.repo, entry.number])?;
+                if !wanted
+                    .get(&entry.item())
+                    .is_some_and(|last| std::ptr::eq(*last, entry))
+                {
+                    continue;
+                }
                 insert.execute(params![
                     entry.host,
                     entry.kind,
@@ -870,7 +951,7 @@ impl CacheDb {
         })
     }
 
-    /// Inserts or updates issues' list rows.
+    /// Inserts or updates issues' list rows; unchanged ones cost no write.
     pub fn upsert_issues(&self, issues: &[CachedIssue]) -> Result<(), StoreError> {
         self.db.write(|tx| {
             let mut upsert = tx.prepare(
@@ -881,7 +962,12 @@ impl CacheDb {
                      node_id = excluded.node_id, state = excluded.state,
                      state_reason = excluded.state_reason, title = excluded.title,
                      author = excluded.author, updated_at = excluded.updated_at,
-                     list_json = excluded.list_json",
+                     list_json = excluded.list_json
+                 WHERE (issues.node_id, issues.state, issues.state_reason, issues.title,
+                        issues.author, issues.updated_at, issues.list_json)
+                    IS NOT (excluded.node_id, excluded.state, excluded.state_reason,
+                            excluded.title, excluded.author, excluded.updated_at,
+                            excluded.list_json)",
             )?;
             for issue in issues {
                 upsert.execute(params![
@@ -907,24 +993,53 @@ impl CacheDb {
         state: Option<&str>,
     ) -> Result<Vec<CachedIssue>, StoreError> {
         self.db.read(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {ISSUE_COLUMNS} FROM issues
+                 WHERE repo_id = ?1 AND (?2 IS NULL OR state = ?2)
+                 ORDER BY updated_at DESC, number DESC"
+            ))?;
+            statement
+                .query_map(params![repo.0, state], cached_issue)?
+                .collect()
+        })
+    }
+
+    /// The `limit` most recently updated issues of a repository among those in `states`, as
+    /// [`CacheDb::newest_pulls`] does for PRs.
+    pub fn newest_issues(
+        &self,
+        repo: CachedRepoId,
+        states: &[&str],
+        limit: usize,
+    ) -> Result<Vec<CachedIssue>, StoreError> {
+        let mut issues = self.db.read(|conn| {
+            let sql = format!(
+                "SELECT {ISSUE_COLUMNS} FROM issues WHERE repo_id = ?1 AND state = ?2
+                 ORDER BY updated_at DESC, number DESC LIMIT ?3"
+            );
+            newest_of_states(conn, &sql, repo, states, limit, cached_issue)
+        })?;
+        issues.sort_by_key(|issue| std::cmp::Reverse((issue.updated_at, issue.number)));
+        issues.truncate(limit);
+        Ok(issues)
+    }
+
+    /// The number and title of every cached PR and issue of a repository, most recently
+    /// updated first: what `#` completion offers. Reads none of the rows' JSON.
+    pub fn references(&self, repo: CachedRepoId) -> Result<Vec<CachedReference>, StoreError> {
+        self.db.read(|conn| {
             let mut statement = conn.prepare(
-                "SELECT repo_id, number, node_id, state, state_reason, title, author, updated_at,
-                        list_json
-                 FROM issues WHERE repo_id = ?1 AND (?2 IS NULL OR state = ?2)
-                 ORDER BY updated_at DESC, number DESC",
+                "SELECT number, title, 1 AS is_pull, updated_at FROM pulls WHERE repo_id = ?1
+                 UNION ALL
+                 SELECT number, title, 0, updated_at FROM issues WHERE repo_id = ?1
+                 ORDER BY updated_at DESC, is_pull DESC, number DESC",
             )?;
             statement
-                .query_map(params![repo.0, state], |row| {
-                    Ok(CachedIssue {
-                        repo: CachedRepoId(row.get(0)?),
-                        number: row.get(1)?,
-                        node_id: row.get(2)?,
-                        state: row.get(3)?,
-                        state_reason: row.get(4)?,
-                        title: row.get(5)?,
-                        author: row.get(6)?,
-                        updated_at: from_millis(row.get(7)?),
-                        list_json: row.get(8)?,
+                .query_map([repo.0], |row| {
+                    Ok(CachedReference {
+                        number: row.get(0)?,
+                        title: row.get(1)?,
+                        is_pull: row.get(2)?,
                     })
                 })?
                 .collect()
@@ -944,13 +1059,24 @@ impl CacheDb {
             .write(|tx| prune_list_rows(tx, "issues", repo, states, kept, since))
     }
 
-    /// Inserts or updates notification threads (keyed by host and thread id).
+    /// Inserts or updates notification threads (keyed by host and thread id); unchanged ones
+    /// cost no write.
     pub fn upsert_notifications(&self, threads: &[CachedNotification]) -> Result<(), StoreError> {
         self.db.write(|tx| {
             let mut upsert = tx.prepare(
-                "INSERT OR REPLACE INTO notifications
+                "INSERT INTO notifications AS old
                      (host, id, repo, subject_type, subject_url, reason, unread, updated_at, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT (host, id) DO UPDATE SET
+                     repo = excluded.repo, subject_type = excluded.subject_type,
+                     subject_url = excluded.subject_url, reason = excluded.reason,
+                     unread = excluded.unread, updated_at = excluded.updated_at,
+                     json = excluded.json
+                 WHERE (old.repo, old.subject_type, old.subject_url, old.reason, old.unread,
+                        old.updated_at, old.json)
+                    IS NOT (excluded.repo, excluded.subject_type, excluded.subject_url,
+                            excluded.reason, excluded.unread, excluded.updated_at,
+                            excluded.json)",
             )?;
             for thread in threads {
                 upsert.execute(params![
@@ -1113,14 +1239,24 @@ impl CacheDb {
         }))
     }
 
-    /// Inserts or updates workflow runs' list rows.
+    /// Inserts or updates workflow runs' list rows; unchanged ones cost no write.
     pub fn upsert_runs(&self, runs: &[CachedRun]) -> Result<(), StoreError> {
         self.db.write(|tx| {
             let mut upsert = tx.prepare(
-                "INSERT OR REPLACE INTO workflow_runs
+                "INSERT INTO workflow_runs AS old
                      (repo_id, id, workflow_id, head_branch, event, status, conclusion, actor,
                       updated_at, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT (repo_id, id) DO UPDATE SET
+                     workflow_id = excluded.workflow_id, head_branch = excluded.head_branch,
+                     event = excluded.event, status = excluded.status,
+                     conclusion = excluded.conclusion, actor = excluded.actor,
+                     updated_at = excluded.updated_at, json = excluded.json
+                 WHERE (old.workflow_id, old.head_branch, old.event, old.status,
+                        old.conclusion, old.actor, old.updated_at, old.json)
+                    IS NOT (excluded.workflow_id, excluded.head_branch, excluded.event,
+                            excluded.status, excluded.conclusion, excluded.actor,
+                            excluded.updated_at, excluded.json)",
             )?;
             for run in runs {
                 upsert.execute(params![
@@ -1543,6 +1679,32 @@ fn api_url_prefixes(host: &str) -> Vec<String> {
 const PULL_COLUMNS: &str = "repo_id, number, node_id, state, is_draft, title, author, head_ref, \
                             head_oid, updated_at, review_decision, checks_state, list_json";
 
+const ISSUE_COLUMNS: &str = "repo_id, number, node_id, state, state_reason, title, author, \
+                             updated_at, list_json";
+
+/// The rows `sql` (repository, state, limit) finds for each of `states`, one state after the
+/// other. All see the database as it was at the first read: a row whose state changes
+/// meanwhile is found once.
+fn newest_of_states<T>(
+    conn: &Connection,
+    sql: &str,
+    repo: CachedRepoId,
+    states: &[&str],
+    limit: usize,
+    read: fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let snapshot = conn.unchecked_transaction()?;
+    let mut statement = snapshot.prepare(sql)?;
+    let mut found = Vec::new();
+    for state in states {
+        for row in statement.query_map(params![repo.0, state, limit], read)? {
+            found.push(row?);
+        }
+    }
+    Ok(found)
+}
+
 /// The rule of [`CacheDb::prune_pulls`] over `table` (`pulls` or `issues`, which share the
 /// `repo_id`, `number`, `state` and `updated_at` columns), inside the caller's transaction.
 fn prune_list_rows(
@@ -1577,6 +1739,20 @@ fn prune_list_rows(
         delete.execute(params![repo.0, number])?;
     }
     Ok(gone.len())
+}
+
+fn cached_issue(row: &Row<'_>) -> rusqlite::Result<CachedIssue> {
+    Ok(CachedIssue {
+        repo: CachedRepoId(row.get(0)?),
+        number: row.get(1)?,
+        node_id: row.get(2)?,
+        state: row.get(3)?,
+        state_reason: row.get(4)?,
+        title: row.get(5)?,
+        author: row.get(6)?,
+        updated_at: from_millis(row.get(7)?),
+        list_json: row.get(8)?,
+    })
 }
 
 fn cached_pull(row: &Row<'_>) -> rusqlite::Result<CachedPull> {
@@ -1629,4 +1805,73 @@ fn decompress(url: &str, compressed: &[u8]) -> Result<Vec<u8>, StoreError> {
             source,
         })?;
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    thread_local! {
+        /// The same cache through another connection, until it closed a pull request.
+        static OTHER: RefCell<Option<CacheDb>> = const { RefCell::new(None) };
+    }
+
+    /// The row's number; the first row read has pull request 1 closed before the next read.
+    fn number_then_close(row: &Row<'_>) -> rusqlite::Result<u32> {
+        if let Some(other) = OTHER.take() {
+            let closed = other
+                .db
+                .write(|tx| tx.execute("UPDATE pulls SET state = 'closed' WHERE number = 1", []));
+            assert_eq!(closed.unwrap(), 1);
+        }
+        row.get(0)
+    }
+
+    /// A list of several states reads one after the other; a pull request that changes its
+    /// state in between is neither listed twice nor left out.
+    #[test]
+    fn a_pull_request_closed_while_a_list_is_read_is_listed_once() {
+        for states in [["open", "closed"], ["closed", "open"]] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = Paths::under(root.path());
+            let cache = CacheDb::open(&paths).unwrap();
+            let at = DateTime::UNIX_EPOCH;
+            let repo = CachedRepo {
+                host: "github.com".to_owned(),
+                owner: "octo".to_owned(),
+                name: "a".to_owned(),
+                node_id: None,
+                json: "{}".to_owned(),
+                synced_at: at,
+            };
+            let repo = cache.upsert_repo(&repo).unwrap();
+            let pulls = [(1, "open"), (2, "closed")].map(|(number, state)| CachedPull {
+                repo,
+                number,
+                node_id: None,
+                state: state.to_owned(),
+                is_draft: false,
+                title: String::new(),
+                author: None,
+                head_ref: None,
+                head_oid: None,
+                updated_at: at,
+                review_decision: None,
+                checks_state: None,
+                list_json: String::new(),
+            });
+            cache.upsert_pulls(&pulls).unwrap();
+            OTHER.set(Some(CacheDb::open(&paths).unwrap()));
+
+            let sql = "SELECT number FROM pulls WHERE repo_id = ?1 AND state = ?2 LIMIT ?3";
+            let mut listed = cache
+                .db
+                .read(|conn| newest_of_states(conn, sql, repo, &states, 10, number_then_close))
+                .unwrap();
+            listed.sort_unstable();
+            assert_eq!(listed, [1, 2], "{states:?}");
+        }
+    }
 }

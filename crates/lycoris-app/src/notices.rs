@@ -210,7 +210,7 @@ pub(crate) fn toast(notice: &Notice) -> Toast {
 }
 
 /// A stable element id for a notice drawn as `kind`.
-fn element_id(kind: &str, id: NoticeId) -> ElementId {
+pub(crate) fn element_id(kind: &str, id: NoticeId) -> ElementId {
     ElementId::Name(format!("{kind}-{id:?}").into())
 }
 

@@ -264,6 +264,9 @@ impl PlanFailure {
             PlanFailure::Plan(PlanError::ContainsMerges { .. }) => refusal(Refusal::ContainsMerges),
             PlanFailure::Plan(PlanError::NotAnAncestor { .. }) => refusal(Refusal::NotAnAncestor),
             PlanFailure::Plan(PlanError::Stale) => refusal(Refusal::Stale),
+            PlanFailure::Plan(PlanError::Git(GitError::Refused { reason })) => {
+                refusal(Refusal::Engine(reason.clone()))
+            }
             PlanFailure::Plan(PlanError::Invalid(error))
             | PlanFailure::Quick(QuickError::Todo(error)) => {
                 NewNotice::warning(todo_error_message(error))
@@ -437,6 +440,16 @@ impl HistoryScreen {
     /// The file whose diff the detail shows.
     pub(crate) fn detail_file(&self, cx: &App) -> Option<BString> {
         self.detail.read(cx).selected_file().map(ToOwned::to_owned)
+    }
+
+    /// The commit chosen and the file whose diff shows, for a command to act on. While the
+    /// last commit is still on screen, this is already the next one, whose file is not known.
+    pub fn chosen(&self, cx: &App) -> (Option<Oid>, Option<BString>) {
+        let detail = self.detail.read(cx);
+        match detail.incoming() {
+            Some(next) => (Some(next), None),
+            None => (detail.oid(), self.detail_file(cx)),
+        }
     }
 
     /// The commit the detail shows.
@@ -869,7 +882,7 @@ impl HistoryScreen {
         if !list.abilities().reset {
             return;
         }
-        let branch = list.branch().unwrap_or_else(|| "HEAD".into());
+        let branch = list.branch();
         ResetDialog::open(model, oid, branch, window, cx);
     }
 

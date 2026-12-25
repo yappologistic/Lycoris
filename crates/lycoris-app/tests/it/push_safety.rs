@@ -493,6 +493,44 @@ fn a_refused_bypass_says_why_and_keeps_the_dialog(cx: &mut TestAppContext) {
     assert!(dialog::<BypassDialog>(&app, cx).is_some());
 }
 
+/// The refusal of a bypass sent just before its dialog was closed is said all the same.
+#[gpui::test]
+fn a_bypass_refused_after_its_dialog_closed_still_says_why(cx: &mut TestAppContext) {
+    let (repo, _bare) = refusing_remote(&gh013());
+    repo.run("write b.txt two\ncommit second");
+    let refused_write = exchange(
+        serde_json::json!({ "method": "POST", "url": BYPASSES }),
+        409,
+        serde_json::json!({ "message": "Conflict" }),
+    );
+    let mut followed = main_followed(&repo);
+    followed.push(refused_write);
+    let (app, _transport, cx) = signed_in(repo, followed, cx);
+    push(cx);
+    let refused = banner(PUSH_PROTECTION_TITLE, cx);
+    press(&refused, &custom("Bypass…"), cx);
+    let bypass = dialog::<BypassDialog>(&app, cx).expect("the bypass asks for a reason first");
+
+    bypass.update(cx, |dialog, cx| dialog.choose_reason(1, cx));
+    bypass.update_in(cx, BypassDialog::bypass);
+    drop(bypass);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    assert!(dialog::<BypassDialog>(&app, cx).is_none());
+    let titles: Vec<String> = all_notices(cx)
+        .iter()
+        .map(|notice| notice.title.to_string())
+        .collect();
+    assert!(
+        titles.contains(
+            &"GitHub didn't let the secret through: This changed on GitHub; refresh and try again."
+                .to_owned()
+        ),
+        "{titles:?}"
+    );
+}
+
 /// GitHub's GH013 refusal naming local commits: the recorded text with the token's two
 /// places put in `token` and the Stripe key in `stripe` (abbreviated ids, as GitHub prints).
 fn gh013_naming(token: &str, stripe: &str) -> String {

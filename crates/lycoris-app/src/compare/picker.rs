@@ -393,7 +393,7 @@ impl Render for ComparePicker {
                     }),
             )
             .footer(
-                Button::new("compare-cancel", "Cancel").on_click(|_, window, cx| {
+                Button::new("compare-cancel", "Cancel").ghost().on_click(|_, window, cx| {
                     close_dialog(window, cx);
                 }),
             )

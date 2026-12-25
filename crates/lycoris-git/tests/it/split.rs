@@ -536,7 +536,7 @@ fn a_shallow_clones_first_commit_is_not_taken_for_a_root() {
     let before = clone.rev_parse("HEAD");
     let refused = open(&clone).split_commit(&request(target, vec![whole(None, Some("b.txt"))]));
     assert!(
-        matches!(refused, Err(PlanError::Git(GitError::NotFound { .. }))),
+        matches!(refused, Err(PlanError::Git(GitError::Refused { .. }))),
         "{refused:?}"
     );
     assert_eq!(clone.rev_parse("HEAD"), before);

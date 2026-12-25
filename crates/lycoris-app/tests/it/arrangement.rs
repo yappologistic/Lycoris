@@ -488,6 +488,87 @@ fn moving_a_repository_to_the_trash_asks_then_moves_its_folder(cx: &mut TestAppC
     assert!(listed(&popover, cx).contains(&"kept".to_owned()));
 }
 
+/// A folder moved from under a running commit or rebase would leave the work half done.
+#[gpui::test]
+fn a_repository_with_work_running_is_not_moved_to_the_trash(cx: &mut TestAppContext) {
+    let doomed = TestRepo::script("write a.txt doomed\ncommit first");
+    let home = doomed.home().to_owned();
+    let dirs = Dirs::new();
+    let (shell, cx) = open_app(&dirs.paths, &[&doomed], &home, cx);
+    let popover = open_switcher(cx);
+    let line = listed(&popover, cx)
+        .iter()
+        .position(|line| *line == folder(&doomed))
+        .expect("the repository is listed");
+    menu_choose(&popover, line, "Move to trash…", cx);
+    assert!(shell.read_with(cx, |shell, _| shell.dialog().is_some()));
+
+    // The job is queued and the question answered before the job had a chance to run.
+    cx.update(|window, cx| {
+        let workspace = AppState::global(cx).workspace.clone();
+        let model = workspace.read(cx).repositories()[0].clone();
+        let job = lycoris_state::Job::local("Creating branch topic", |job| {
+            job.repository().create_branch("topic", None)
+        });
+        model
+            .update(cx, |model, cx| model.enqueue(job, cx))
+            .detach();
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert!(doomed.path().join("a.txt").is_file(), "the folder stays");
+    let said = cx.update(|_, cx| {
+        AppState::global(cx)
+            .notices
+            .read(cx)
+            .notices()
+            .iter()
+            .filter_map(|notice| notice.detail.clone())
+            .any(|detail| detail.contains("Creating branch topic"))
+    });
+    assert!(said, "why it stayed is said");
+}
+
+/// Work in a linked worktree writes into the main repository's folder: moving that one would
+/// leave it half done too.
+#[gpui::test]
+fn a_repository_whose_worktree_is_worked_in_is_not_moved_to_the_trash(cx: &mut TestAppContext) {
+    let doomed = TestRepo::script(
+        "write a.txt doomed\ncommit first\ngit worktree add -q -b topic ../doomed-topic",
+    );
+    let home = doomed.home().to_owned();
+    let linked = std::fs::canonicalize(doomed.path().join("../doomed-topic")).unwrap();
+    let dirs = Dirs::new();
+    let (_shell, cx) = open_app(&dirs.paths, &[&doomed], &home, cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(linked.clone(), cx));
+    cx.run_until_parked();
+    let popover = open_switcher(cx);
+    let line = listed(&popover, cx)
+        .iter()
+        .position(|line| *line == folder(&doomed))
+        .expect("the repository is listed");
+    menu_choose(&popover, line, "Move to trash…", cx);
+    cx.update(|window, cx| {
+        let workspace = AppState::global(cx).workspace.clone();
+        let model = workspace
+            .read(cx)
+            .repositories()
+            .iter()
+            .find(|model| model.read(cx).path() == linked)
+            .expect("the worktree is listed")
+            .clone();
+        let job = lycoris_state::Job::local("Creating branch other", |job| {
+            job.repository().create_branch("other", None)
+        });
+        model
+            .update(cx, |model, cx| model.enqueue(job, cx))
+            .detach();
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert!(doomed.path().join("a.txt").is_file(), "the folder stays");
+}
+
 /// The window's title names the active repository by the name the app shows for it, and
 /// follows an alias: taskbars, Alt+Tab and window rules read it.
 #[gpui::test]
@@ -515,4 +596,33 @@ fn the_window_title_names_the_active_repository(cx: &mut TestAppContext) {
 fn the_window_title_is_the_apps_name_without_a_repository(cx: &mut TestAppContext) {
     let (_app, cx) = crate::support::TestApp::new(cx);
     assert_eq!(cx.window_title().as_deref(), Some("Lycoris"));
+}
+
+/// The switcher's list follows the highlight: past the last row that fits, ↓ scrolls.
+#[gpui::test]
+fn the_switcher_scrolls_to_the_highlighted_repository(cx: &mut TestAppContext) {
+    let repos: Vec<TestRepo> = (0..18)
+        .map(|_| TestRepo::script("write a.txt one\ncommit first"))
+        .collect();
+    let home = repos[0].home().to_owned();
+    let dirs = Dirs::new();
+    let listed_repos: Vec<&TestRepo> = repos.iter().collect();
+    let (_shell, cx) = open_app(&dirs.paths, &listed_repos, &home, cx);
+    let popover = open_switcher(cx);
+    let last = listed(&popover, cx).len() - 1;
+    let last: &'static str = Box::leak(format!("switcher-line-{last}").into_boxed_str());
+    let in_view = |line: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("repository-switcher-list")
+            .expect("the list is drawn");
+        let line = cx.debug_bounds(line).expect("the line is laid out");
+        line.top() >= list.top() && line.bottom() <= list.bottom()
+    };
+    assert!(!in_view(last, cx), "the list is longer than its popover");
+    for _ in 0..40 {
+        cx.simulate_keystrokes("down");
+    }
+    assert!(in_view(last, cx), "the highlighted repository is seen");
 }

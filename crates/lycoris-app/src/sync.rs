@@ -19,6 +19,7 @@ pub(crate) mod controller;
 mod force_push;
 pub(crate) mod private_email;
 mod push_guard;
+pub(crate) use push_guard::shortened;
 mod push_protection;
 pub(crate) mod push_to;
 pub(crate) mod rejection;

@@ -126,15 +126,14 @@ fn stashing_before_the_first_commit_says_what_to_do(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let notices = all_notices(cx);
-    let failure = notices
-        .iter()
-        .find(|notice| notice.severity == Severity::Error)
-        .unwrap_or_else(|| panic!("the refused stash is reported: {notices:?}"));
-    assert_eq!(failure.title, "Stashing changes failed");
-    let detail = failure.detail.as_ref().expect("the reason is given");
+    // In the title: a toast draws nothing else.
     assert!(
-        detail.contains("no commits yet") && detail.contains("first commit"),
-        "{detail}"
+        notices.iter().any(|notice| {
+            notice.severity == Severity::Warning
+                && notice.title.contains("no commits yet")
+                && notice.title.contains("first commit")
+        }),
+        "the refused stash says why: {notices:?}"
     );
     assert_eq!(app.repo().git(&["status", "--porcelain"]), before);
     assert_eq!(app.repo().git(&["stash", "list"]), "");
