@@ -21,9 +21,10 @@
 //! # Motion
 //!
 //! The scrim belongs to the window, not to one dialog: it fades in with the first dialog, stays
-//! put while one dialog replaces another, and fades out after the last one closed
-//! ([`closing_scrim`]). The sheet fades in over it. A closed sheet is gone at once: its view, and
-//! any work it owns, ends with it, and nothing of it can be clicked again.
+//! put while one [`Dialog`] replaces another, and fades out after the last one closed
+//! ([`closing_scrim`]). A view with a scrim of its own takes no part in this. The sheet fades in
+//! over the scrim. A closed sheet is gone at once: its view, and any work it owns, ends with it,
+//! and nothing of it can be clicked again.
 
 use std::{fmt, rc::Rc, time::Duration};
 
