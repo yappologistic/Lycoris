@@ -125,7 +125,7 @@ impl Repository {
                 }
                 if !placeholders.is_empty() {
                     self.with_pathspecs(
-                        ["rm", "--cached", "--quiet", "--ignore-unmatch"],
+                        ["rm", "--cached", "--force", "--quiet", "--ignore-unmatch"],
                         &placeholders,
                     )
                     .run(&Interrupt::new())?
@@ -200,8 +200,17 @@ impl Repository {
             }
         }
         if !unindex.is_empty() {
+            // Forced: a new file edited after it was staged has other content in the index than
+            // on disk, which git refuses to drop. Both are recorded, and only the index changes.
             self.with_pathspecs(
-                ["rm", "--cached", "--quiet", "-r", "--ignore-unmatch"],
+                [
+                    "rm",
+                    "--cached",
+                    "--force",
+                    "--quiet",
+                    "-r",
+                    "--ignore-unmatch",
+                ],
                 &unindex,
             )
             .run(&Interrupt::new())?
