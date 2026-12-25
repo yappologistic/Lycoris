@@ -529,6 +529,46 @@ fn a_repository_with_work_running_is_not_moved_to_the_trash(cx: &mut TestAppCont
     assert!(said, "why it stayed is said");
 }
 
+/// Work in a linked worktree writes into the main repository's folder: moving that one would
+/// leave it half done too.
+#[gpui::test]
+fn a_repository_whose_worktree_is_worked_in_is_not_moved_to_the_trash(cx: &mut TestAppContext) {
+    let doomed = TestRepo::script(
+        "write a.txt doomed\ncommit first\ngit worktree add -q -b topic ../doomed-topic",
+    );
+    let home = doomed.home().to_owned();
+    let linked = std::fs::canonicalize(doomed.path().join("../doomed-topic")).unwrap();
+    let dirs = Dirs::new();
+    let (_shell, cx) = open_app(&dirs.paths, &[&doomed], &home, cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(linked.clone(), cx));
+    cx.run_until_parked();
+    let popover = open_switcher(cx);
+    let line = listed(&popover, cx)
+        .iter()
+        .position(|line| *line == folder(&doomed))
+        .expect("the repository is listed");
+    menu_choose(&popover, line, "Move to trash…", cx);
+    cx.update(|window, cx| {
+        let workspace = AppState::global(cx).workspace.clone();
+        let model = workspace
+            .read(cx)
+            .repositories()
+            .iter()
+            .find(|model| model.read(cx).path() == linked)
+            .expect("the worktree is listed")
+            .clone();
+        let job = lycoris_state::Job::local("Creating branch other", |job| {
+            job.repository().create_branch("other", None)
+        });
+        model
+            .update(cx, |model, cx| model.enqueue(job, cx))
+            .detach();
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+    });
+    cx.run_until_parked();
+    assert!(doomed.path().join("a.txt").is_file(), "the folder stays");
+}
+
 /// The window's title names the active repository by the name the app shows for it, and
 /// follows an alias: taskbars, Alt+Tab and window rules read it.
 #[gpui::test]
