@@ -7,15 +7,15 @@
 use std::{fmt, rc::Rc};
 
 use gpui::{
-    Animation, AnimationExt as _, App, ClickEvent, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, svg,
+    App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, svg,
 };
 use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, Colors, metrics, motion, selected_segment_shadow};
 
 use crate::{
-    Interaction, StyledExt as _, Surface, Tooltip, TooltipExt as _,
+    Interaction, StyledExt as _, Surface, Tooltip, TooltipExt as _, ease_to,
     interaction::{component_focus, focus_ring, is_focus_visible},
 };
 
@@ -457,26 +457,9 @@ impl fmt::Debug for Toggle {
     }
 }
 
-/// What a toggle remembers between frames, so its knob slides only when the value changes.
-struct KnobState {
-    on: bool,
-    changes: usize,
-}
-
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let knob_state = window.use_keyed_state((self.id.clone(), "knob"), cx, |_, _| KnobState {
-            on: self.on,
-            changes: 0,
-        });
-        let changes = knob_state.update(cx, |state, _| {
-            if state.on != self.on {
-                state.on = self.on;
-                state.changes += 1;
-            }
-            state.changes
-        });
         let track = match (self.on, self.disabled) {
             (true, false) => colors.accent_solid,
             (false, false) => colors.control_border,
@@ -489,28 +472,22 @@ impl RenderOnce for Toggle {
         };
         let off_left = metrics::TOGGLE_KNOB_INSET;
         let on_left = metrics::TOGGLE_WIDTH - metrics::TOGGLE_KNOB - metrics::TOGGLE_KNOB_INSET;
-        let (from, to) = if self.on {
-            (off_left, on_left)
-        } else {
-            (on_left, off_left)
-        };
+        // Clicked again while it slides, the knob turns round where it is.
+        let slid = ease_to(
+            (self.id.clone(), "knob"),
+            if self.on { 1.0 } else { 0.0 },
+            motion::KNOB_SLIDE,
+            motion::ease_out,
+            window,
+            cx,
+        );
         let knob = div()
             .absolute()
             .top(metrics::TOGGLE_KNOB_INSET)
+            .left(off_left + (on_left - off_left) * slid)
             .size(metrics::TOGGLE_KNOB)
             .rounded_full()
             .bg(knob_color);
-        // The first frame draws the knob in place; later value changes slide it.
-        let knob = if changes == 0 {
-            knob.left(to).into_any_element()
-        } else {
-            knob.with_animation(
-                (self.id.clone(), format!("slide-{changes}")),
-                Animation::new(motion::KNOB_SLIDE).with_easing(motion::ease_out),
-                move |knob, delta| knob.left(from + (to - from) * delta),
-            )
-            .into_any_element()
-        };
         let control = div()
             .w(metrics::TOGGLE_WIDTH)
             .h(metrics::TOGGLE_HEIGHT)

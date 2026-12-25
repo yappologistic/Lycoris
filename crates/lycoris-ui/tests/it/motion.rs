@@ -10,7 +10,8 @@ use gpui::{
 };
 use lycoris_theme::motion;
 use lycoris_ui::{
-    Button, Dialog, HoverFill as _, Toast, Tooltip, TooltipExt as _, dialog::closing_scrim,
+    Button, Dialog, HoverFill as _, ProgressBar, Toast, Toggle, Tooltip, TooltipExt as _,
+    dialog::closing_scrim,
 };
 
 use crate::support::init;
@@ -213,6 +214,92 @@ fn a_filled_button_moves_from_its_fill_to_its_hover_fill(cx: &mut TestAppContext
         value >= low.min(high) - 1e-3 && value <= low.max(high) + 1e-3
     };
     assert!(between(rest.r, first.r, hover.r) && first != hover);
+}
+
+fn progress(fraction: f32, _: &mut Window, _: &mut Context<'_, Scene<f32>>) -> gpui::AnyElement {
+    div()
+        .w(px(400.))
+        .child(ProgressBar::new("bar", fraction))
+        .into_any_element()
+}
+
+/// The width of the bar's filled part, in pixels of the window.
+fn progress_width(cx: &mut VisualTestContext) -> f32 {
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .last()
+            .map_or(0., |quad| quad.bounds.size.width.0 / scale)
+    })
+}
+
+#[gpui::test]
+fn a_progress_bar_eases_forward_and_never_slides_back(cx: &mut TestAppContext) {
+    let (scene, cx) = open(0.25, progress, cx);
+    assert!(
+        (progress_width(cx) - 100.).abs() < 1.,
+        "it appears where it is"
+    );
+    assert!(!frame_after(FRAME, cx));
+
+    let set = |fraction: f32, cx: &mut VisualTestContext| {
+        scene.update(cx, |scene, cx| {
+            scene.state = fraction;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    set(0.5, cx);
+    frame_after(FRAME, cx);
+    let width = progress_width(cx);
+    assert!(width > 101. && width < 199., "{width}");
+    // More progress on the way: it goes on from there.
+    set(0.75, cx);
+    assert!((progress_width(cx) - width).abs() < 1.);
+    frames_until_settled(cx);
+    assert!((progress_width(cx) - 300.).abs() < 1.);
+    // Another phase starts over.
+    set(0.1, cx);
+    assert!((progress_width(cx) - 40.).abs() < 1.);
+    assert!(!frame_after(FRAME, cx));
+}
+
+fn toggle(on: bool, _: &mut Window, _: &mut Context<'_, Scene<bool>>) -> gpui::AnyElement {
+    div()
+        .flex()
+        .child(Toggle::new("toggle", on))
+        .into_any_element()
+}
+
+/// Where the toggle's knob, the last quad painted, starts.
+fn knob_left(cx: &mut VisualTestContext) -> f32 {
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window.painted_quads().last().unwrap().bounds.origin.x.0 / scale
+    })
+}
+
+#[gpui::test]
+fn a_toggle_turned_back_on_the_way_continues_from_there(cx: &mut TestAppContext) {
+    let (scene, cx) = open(false, toggle, cx);
+    let off = knob_left(cx);
+    let flip = |cx: &mut VisualTestContext| {
+        scene.update(cx, |scene, cx| {
+            scene.state = !scene.state;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    flip(cx);
+    frame_after(FRAME, cx);
+    let partly = knob_left(cx);
+    assert!(partly > off, "it moves");
+    flip(cx);
+    assert!((knob_left(cx) - partly).abs() < 0.51, "the knob jumped");
+    frames_until_settled(cx);
+    assert!((knob_left(cx) - off).abs() < 0.51);
+    assert!(!frame_after(FRAME, cx));
 }
 
 /// Which dialog is open, if any, over a window that draws the scrim's rest as the app does.
