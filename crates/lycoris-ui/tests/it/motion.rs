@@ -449,6 +449,12 @@ fn after_the_first_tooltip_the_next_one_shows_at_once(cx: &mut TestAppContext) {
     assert!(tooltip_shows(cx));
     assert!(!frame_after(FRAME, cx), "it does not fade");
 
+    // Also when that one was read for longer than the first is remembered.
+    wait(motion::TOOLTIP_WARM * 2, cx);
+    point_at(one, cx);
+    wait(Duration::from_millis(1), cx);
+    assert!(tooltip_shows(cx), "after a long look at the second");
+
     // After a pause the wait is back.
     point_at(AWAY, cx);
     assert!(!tooltip_shows(cx));
@@ -456,4 +462,26 @@ fn after_the_first_tooltip_the_next_one_shows_at_once(cx: &mut TestAppContext) {
     point_at(one, cx);
     wait(FRAME * 4, cx);
     assert!(!tooltip_shows(cx));
+}
+
+#[gpui::test]
+fn a_click_ends_the_reading_of_tooltips(cx: &mut TestAppContext) {
+    let (_, cx) = open((), hints, cx);
+    let (one, two) = (center("one", cx), center("two", cx));
+    let wait = |time: Duration, cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    };
+    point_at(one, cx);
+    wait(motion::TOOLTIP_DELAY + FRAME, cx);
+    point_at(two, cx);
+    wait(Duration::from_millis(1), cx);
+    assert!(tooltip_shows(cx));
+
+    cx.simulate_click(two, Modifiers::none());
+    point_at(two + point(px(1.), px(0.)), cx);
+    wait(FRAME * 4, cx);
+    assert!(!tooltip_shows(cx), "it came straight back after the click");
+    wait(motion::TOOLTIP_DELAY, cx);
+    assert!(tooltip_shows(cx), "it waits as the first one does");
 }
