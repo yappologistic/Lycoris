@@ -510,6 +510,27 @@ impl Workspace {
         cx.background_spawn(async move { db.remove_repo(id).map(drop) })
     }
 
+    /// Ends the removal of the repository at `work_dir`, if one can still be undone.
+    fn forget_at(
+        &mut self,
+        work_dir: &Path,
+        cx: &mut Context<'_, Self>,
+    ) -> Vec<Task<Result<(), StoreError>>> {
+        let taken: Vec<Removal> = self
+            .aside
+            .iter()
+            .filter(|(_, aside)| aside.model.read(cx).path() == work_dir)
+            .map(|(id, aside)| Removal {
+                id: *id,
+                number: aside.number,
+            })
+            .collect();
+        taken
+            .into_iter()
+            .map(|removal| self.forget(removal, cx))
+            .collect()
+    }
+
     /// Points a missing repository at the folder it moved to ("Locate…").
     pub fn locate(
         &mut self,
@@ -519,27 +540,17 @@ impl Workspace {
     ) -> Task<Result<(), AddError>> {
         let options = self.services.options.clone();
         let db = self.services.db.clone();
-        // A removed entry of that folder makes room for this one.
-        let taken: Vec<Removal> = self
-            .aside
-            .iter()
-            .filter(|(_, aside)| aside.model.read(cx).path() == path)
-            .map(|(id, aside)| Removal {
-                id: *id,
-                number: aside.number,
-            })
-            .collect();
-        let forgotten: Vec<_> = taken
-            .into_iter()
-            .map(|removal| self.forget(removal, cx))
-            .collect();
         cx.spawn(async move |this, cx| {
-            for removal in forgotten {
+            let work_dir = cx
+                .background_spawn(async move { discover(&path, options) })
+                .await?;
+            // A removed entry of that folder makes room for this one.
+            let forgotten = this.update(cx, |workspace, cx| workspace.forget_at(&work_dir, cx));
+            for removal in forgotten.unwrap_or_default() {
                 removal.await.map_err(AddError::Store)?;
             }
             let work_dir = cx
                 .background_spawn(async move {
-                    let work_dir = discover(&path, options)?;
                     db.set_repo_path(id, &work_dir).map_err(AddError::Store)?;
                     Ok::<_, AddError>(work_dir)
                 })
@@ -567,7 +578,9 @@ impl Workspace {
             return;
         }
         self.services.options.hidden_refs = hidden_refs;
-        for model in &self.repositories {
+        // One that is off the list for now can come back.
+        let aside = self.aside.values().map(|aside| &aside.model);
+        for model in self.repositories.iter().chain(aside) {
             let hidden_refs = self.services.options.hidden_refs.clone();
             model.update(cx, |model, cx| model.set_hidden_refs(hidden_refs, cx));
         }

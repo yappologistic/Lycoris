@@ -284,6 +284,57 @@ async fn a_moved_repository_is_located(cx: &mut TestAppContext) {
     );
 }
 
+/// "Locate…" on a subfolder of a repository whose removal can still be undone ends that
+/// removal: one folder is one repository in the list.
+#[gpui::test]
+async fn locating_through_a_subfolder_ends_the_removal_of_that_folder(cx: &mut TestAppContext) {
+    let moved = TestRepo::script("write a.txt one\ncommit first");
+    let removed = TestRepo::script("write src/main.rs fn\ncommit first");
+    let fixture = RepoServices::new(moved.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let id = add(&workspace, moved.path(), cx).await.unwrap().id;
+    let other = add(&workspace, removed.path(), cx).await.unwrap().id;
+    let removal = workspace
+        .update(cx, |workspace, cx| workspace.put_aside(other, cx))
+        .unwrap();
+
+    let folder = removed.path().join("src");
+    let located = workspace.update(cx, |workspace, cx| workspace.locate(id, folder, cx));
+    located.await.unwrap();
+    cx.run_until_parked();
+
+    let model = model(&workspace, id, cx);
+    assert_eq!(
+        model.read_with(cx, |model, _| model.path().to_owned()),
+        removed.path()
+    );
+    assert!(!workspace.update(cx, |workspace, cx| workspace.bring_back(removal, cx)));
+    assert_eq!(fixture.services.db.repos().unwrap().len(), 1);
+}
+
+/// "Locate…" on a folder that is no repository any more leaves the removal of the one that was
+/// there undoable.
+#[gpui::test]
+async fn a_failed_locate_ends_no_removal(cx: &mut TestAppContext) {
+    let moved = TestRepo::script("write a.txt one\ncommit first");
+    let removed = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(moved.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let id = add(&workspace, moved.path(), cx).await.unwrap().id;
+    let other = add(&workspace, removed.path(), cx).await.unwrap().id;
+    let removal = workspace
+        .update(cx, |workspace, cx| workspace.put_aside(other, cx))
+        .unwrap();
+    let git = removed.path().join(".git");
+    std::fs::rename(&git, removed.path().join("no-git")).unwrap();
+
+    let folder = removed.path().to_owned();
+    let located = workspace.update(cx, |workspace, cx| workspace.locate(id, folder, cx));
+    assert!(located.await.is_err(), "no repository is there");
+
+    assert!(workspace.update(cx, |workspace, cx| workspace.bring_back(removal, cx)));
+}
+
 #[gpui::test]
 async fn only_the_most_recently_active_repositories_stay_warm(cx: &mut TestAppContext) {
     let repos: Vec<TestRepo> = (0..=WARM_REPOSITORIES)
