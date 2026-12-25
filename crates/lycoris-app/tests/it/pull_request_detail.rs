@@ -1508,14 +1508,28 @@ impl Gate {
     /// Stops holding and answers every waiting request.
     pub(crate) fn release(&self) {
         *self.held.lock() = false;
-        for (request, answer) in std::mem::take(&mut *self.waiting.lock()) {
-            let replay = self.replay.clone();
-            let response = futures::FutureExt::now_or_never(lycoris_github::Transport::send(
-                &*replay, request,
-            ))
-            .unwrap_or_else(|| Err(lycoris_github::TransportError::Other("not ready".into())));
-            let _ = answer.send(response);
+        for held in std::mem::take(&mut *self.waiting.lock()) {
+            self.answer(held);
         }
+    }
+
+    /// Answers the request that waits longest and keeps holding the others.
+    pub(crate) fn release_one(&self) {
+        let first = {
+            let mut waiting = self.waiting.lock();
+            assert!(!waiting.is_empty(), "no request waits");
+            waiting.remove(0)
+        };
+        self.answer(first);
+    }
+
+    fn answer(&self, (request, answer): Held) {
+        let response = futures::FutureExt::now_or_never(lycoris_github::Transport::send(
+            &*self.replay,
+            request,
+        ))
+        .unwrap_or_else(|| Err(lycoris_github::TransportError::Other("not ready".into())));
+        let _ = answer.send(response);
     }
 
     /// How many requests wait.
