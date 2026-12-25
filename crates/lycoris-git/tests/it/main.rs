@@ -116,6 +116,9 @@ mod file_log;
 // onto another branch, squash merge, path and staged stashes.
 #[cfg(test)]
 mod rewrite;
+
+#[cfg(test)]
+mod many_paths;
 // History search, compare, containment and shallow clones against git.
 #[cfg(test)]
 mod compare;

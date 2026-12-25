@@ -7,10 +7,12 @@
 //! spaces, newlines, `*` or a leading `:` are taken literally and argv never overflows.
 //! Patches come from `lycoris_diff::selection_patch`.
 
+use std::collections::HashSet;
 use std::io::Write as _;
 
 use bstr::{BStr, BString, ByteSlice as _};
 
+use crate::many_paths::DistinctPaths;
 use crate::{GitCommand, GitError, Interrupt, Repository};
 
 /// Where [`Repository::apply_patch`] applies a patch, matching the diff it was built from.
@@ -35,6 +37,9 @@ impl Repository {
         if paths.is_empty() {
             return Ok(());
         }
+        if self.may_stage_list(paths)? {
+            return self.stage_list(paths);
+        }
         self.with_pathspecs(["add", "--all"], paths)
             .run(&Interrupt::new())?
             .ensure_success()?;
@@ -51,18 +56,24 @@ impl Repository {
             return Ok(());
         }
         let status = self.status(&Interrupt::new())?;
-        let mut all = paths.to_vec();
+        let requested: HashSet<&BString> = paths.iter().collect();
+        let mut all: DistinctPaths = paths.iter().cloned().collect();
         for entry in &status.entries {
             if let Some(from) = &entry.renamed_from
-                && paths.contains(&entry.path)
-                && !all.contains(from)
+                && requested.contains(&entry.path)
             {
-                all.push(from.clone());
+                all.push(from.as_bstr());
             }
+        }
+        let all = all.into_vec();
+        let head = self.head_tree()?;
+        if let Some(entries) = self.unstaged_list(&all, &status, head)? {
+            self.write_index_list(all.iter().zip(entries))?;
+            return self.refresh_index();
         }
         // Before the first commit git refuses to drop a file edited after it was staged, unless
         // forced to; `--cached` leaves the file itself alone.
-        let command = if self.head()?.oid().is_some() {
+        let command = if head.is_some() {
             self.with_pathspecs(["restore", "--staged"], &all)
         } else {
             self.with_pathspecs(

@@ -7,11 +7,13 @@
 //! Each write finds the entry's current position right before git runs and changes nothing
 //! when the entry is gone.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bstr::{BStr, BString, ByteSlice as _};
 
+use crate::oplog::paths::self_and_parents;
 use crate::{Change, GitError, Interrupt, Oid, RefError, Repository};
 
 /// What a stash asked for before the first commit is refused with.
@@ -79,16 +81,6 @@ pub enum StashOutcome {
     Missing,
 }
 
-/// Whether the pathspec `path` (a file, or a directory standing for what is below it) covers
-/// `candidate`.
-fn covers(path: &[u8], candidate: &[u8]) -> bool {
-    let directory = path.strip_suffix(b"/").unwrap_or(path);
-    candidate == directory
-        || candidate
-            .strip_prefix(directory)
-            .is_some_and(|rest| rest.starts_with(b"/"))
-}
-
 /// A temporary index in the git directory, removed on drop.
 #[derive(Debug)]
 pub(crate) struct ScratchIndex {
@@ -96,16 +88,18 @@ pub(crate) struct ScratchIndex {
 }
 
 impl ScratchIndex {
-    /// Copies `<git_dir>/index` to a new file beside it.
-    fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
+    /// Copies `<git_dir>/index` to a new file beside it. Without one the copy is missing too,
+    /// which git takes for an empty index.
+    pub(crate) fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
         let scratch = ScratchIndex::empty(git_dir);
-        std::fs::copy(git_dir.join("index"), &scratch.path).map_err(|source| {
-            GitError::WriteFile {
+        match std::fs::copy(git_dir.join("index"), &scratch.path) {
+            Ok(_) => Ok(scratch),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(scratch),
+            Err(source) => Err(GitError::WriteFile {
                 path: scratch.path.clone(),
                 source,
-            }
-        })?;
-        Ok(scratch)
+            }),
+        }
     }
 
     /// Names a new index beside `<git_dir>/index`; the first git command that writes it
@@ -219,10 +213,16 @@ impl Repository {
         if let Some(message) = message {
             args.extend(["-m", message]);
         }
+        let given: HashSet<&BStr> = paths
+            .iter()
+            .map(|path| path.strip_suffix(b"/").unwrap_or(path).as_bstr())
+            .collect();
         let others: Vec<BString> = self
             .staged_paths()?
             .into_iter()
-            .filter(|staged| !paths.iter().any(|path| covers(path, staged)))
+            .filter(|staged| {
+                !self_and_parents(staged.as_bstr()).any(|covering| given.contains(covering))
+            })
             .collect();
         if others.is_empty() {
             return self.pushed(self.with_pathspecs(args, paths));

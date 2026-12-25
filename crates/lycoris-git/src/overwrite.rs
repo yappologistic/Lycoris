@@ -32,6 +32,7 @@
 
 use bstr::{BString, ByteSlice as _};
 
+use crate::many_paths::DistinctPaths;
 use crate::{Change, GitError, Interrupt, Repository};
 
 /// Header lines that introduce a tab-indented list of paths, matched after an optional
@@ -117,18 +118,13 @@ enum Blocking {
 /// assert_eq!(paths, ["a.txt"]);
 /// ```
 pub fn parse_overwritten(stderr: &[u8]) -> Option<Vec<BString>> {
-    let mut paths: Vec<BString> = Vec::new();
-    let mut push = |path: BString| {
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-    };
+    let mut paths = DistinctPaths::default();
     let mut in_list = false;
     // Split on `\n` alone: a path is every byte git printed, a trailing `\r` included.
     for raw in stderr.split(|byte| *byte == b'\n') {
         if in_list {
             if let Some(path) = raw.strip_prefix(b"\t") {
-                push(BString::from(path));
+                paths.push(path.as_bstr());
                 continue;
             }
             in_list = false;
@@ -142,9 +138,10 @@ pub fn parse_overwritten(stderr: &[u8]) -> Option<Vec<BString>> {
             continue;
         }
         if let Some(path) = single_path(line) {
-            push(BString::from(path));
+            paths.push(path.as_bstr());
         }
     }
+    let paths = paths.into_vec();
     (!paths.is_empty()).then_some(paths)
 }
 

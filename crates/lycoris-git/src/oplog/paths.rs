@@ -19,16 +19,17 @@
 //! file standing where a recorded path needs its parent directory is removed (it is written
 //! back itself, or was captured by whoever runs the restore).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
-use bstr::{BStr, BString, ByteSlice as _};
+use bstr::{BStr, BString, ByteSlice};
 
 use super::{IndexEntry, PathState, WorktreeState};
+use crate::many_paths::DistinctPaths;
 use crate::{GitError, Interrupt, Oid, Repository, Status, StatusEntry};
 
 /// Git's mode for a regular file, an executable file, a symbolic link and a submodule.
@@ -51,50 +52,57 @@ pub(crate) enum Store {
 /// requested path itself; plus the source of every rename among them. Order of first
 /// appearance, no duplicates.
 pub(crate) fn expand_paths(requested: &[BString], status: &Status) -> Vec<BString> {
-    let mut paths: Vec<BString> = Vec::new();
-    let mut push = |path: &BStr| {
-        if !paths.iter().any(|known| known == path) {
-            paths.push(path.to_owned());
-        }
-    };
-    for path in requested {
-        let trimmed = path.trim_end_with(|c| c == '/').as_bstr();
-        let mut matched = false;
-        for entry in &status.entries {
-            let entry_path = entry.path.trim_end_with(|c| c == '/').as_bstr();
-            let below = entry_path.len() > trimmed.len()
-                && entry_path.starts_with(trimmed)
-                && entry_path.get(trimmed.len()) == Some(&b'/');
-            if entry_path == trimmed || below {
-                matched = true;
-                push(entry_path);
-                if let Some(from) = &entry.renamed_from {
-                    push(from.as_bstr());
-                }
+    let mut paths = DistinctPaths::default();
+    // The entries at each path and below it, by their position in the status.
+    let mut covered: HashMap<&BStr, Vec<usize>> = requested
+        .iter()
+        .map(|path| (path.trim_end_with(|c| c == '/').as_bstr(), Vec::new()))
+        .collect();
+    for (at, entry) in status.entries.iter().enumerate() {
+        let path = entry.path.trim_end_with(|c| c == '/').as_bstr();
+        for candidate in self_and_parents(path) {
+            if let Some(entries) = covered.get_mut(candidate) {
+                entries.push(at);
             }
         }
-        if !matched {
-            push(trimmed);
+    }
+    for path in requested {
+        let trimmed = path.trim_end_with(|c| c == '/').as_bstr();
+        // Taken: asking for the same path again adds nothing.
+        let Some(entries) = covered.remove(trimmed) else {
+            continue;
+        };
+        if entries.is_empty() {
+            paths.push(trimmed);
+        }
+        for entry in entries.iter().filter_map(|&at| status.entries.get(at)) {
+            paths.push(entry.path.trim_end_with(|c| c == '/').as_bstr());
+            if let Some(from) = &entry.renamed_from {
+                paths.push(from.as_bstr());
+            }
         }
     }
-    paths
+    paths.into_vec()
+}
+
+/// `path` and every directory it is in, the working directory itself left out.
+pub(crate) fn self_and_parents(path: &BStr) -> impl Iterator<Item = &BStr> {
+    std::iter::successors(Some(path), |path| {
+        let at = path.rfind_byte(b'/')?;
+        path.get(..at).map(ByteSlice::as_bstr)
+    })
 }
 
 /// Every path with a staged, unstaged or untracked change, rename sources included.
 pub(crate) fn changed_paths(status: &Status) -> Vec<BString> {
-    let mut paths: Vec<BString> = Vec::new();
+    let mut paths = DistinctPaths::default();
     for entry in &status.entries {
-        let path = BString::from(entry.path.trim_end_with(|c| c == '/'));
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-        if let Some(from) = &entry.renamed_from
-            && !paths.contains(from)
-        {
-            paths.push(from.clone());
+        paths.push(entry.path.trim_end_with(|c| c == '/').as_bstr());
+        if let Some(from) = &entry.renamed_from {
+            paths.push(from.as_bstr());
         }
     }
-    paths
+    paths.into_vec()
 }
 
 impl Repository {
@@ -178,7 +186,7 @@ impl Repository {
             .ensure_success()?;
 
         let repo = self.gix();
-        let restored: Vec<&BStr> = states.iter().map(|(path, _)| path.as_bstr()).collect();
+        let restored: HashSet<&BStr> = states.iter().map(|(path, _)| path.as_bstr()).collect();
         for (path, state) in states {
             if state.worktree == WorktreeState::Missing {
                 let existed = std::fs::symlink_metadata(self.worktree_path(path.as_bstr()))
@@ -211,13 +219,8 @@ impl Repository {
                 .run(&Interrupt::new())?
                 .ensure_success()?;
         }
-        // The entries written above carry no stat data; refreshing spares the next status
-        // from re-reading every restored file. A path that still differs makes the exit code
-        // non-zero, which is expected and harmless here.
-        self.git()
-            .args(["update-index", "-q", "--refresh"])
-            .run(&Interrupt::new())?;
-        Ok(())
+        // The entries written above carry no stat data.
+        self.refresh_index()
     }
 
     /// The absolute path of `path` (relative to the working directory).
@@ -259,7 +262,7 @@ impl Repository {
     /// Makes room to write `path`: an empty directory at `path` itself is removed, and so is a
     /// file or symbolic link standing where one of its parent directories goes, when that
     /// file is one of `restored` (never anything else).
-    fn make_room(&self, path: &BStr, restored: &[&BStr]) -> Result<(), GitError> {
+    fn make_room(&self, path: &BStr, restored: &HashSet<&BStr>) -> Result<(), GitError> {
         let absolute = self.worktree_path(path);
         if std::fs::symlink_metadata(&absolute).is_ok_and(|metadata| metadata.is_dir()) {
             // Fails, and leaves it, when it is not empty.
@@ -275,7 +278,7 @@ impl Repository {
             let at = self.worktree_path(ancestor.as_bstr());
             let in_the_way =
                 std::fs::symlink_metadata(&at).is_ok_and(|metadata| !metadata.is_dir());
-            if in_the_way && restored.contains(&ancestor.as_bstr()) {
+            if in_the_way && restored.contains(ancestor.as_bstr()) {
                 std::fs::remove_file(&at).map_err(|source| GitError::WriteFile {
                     path: at.clone(),
                     source,

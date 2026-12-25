@@ -19,6 +19,7 @@ use super::{
     WorktreeState,
 };
 use crate::branch::branch_ref;
+use crate::many_paths::DistinctPaths;
 use crate::{
     CarryChanges, CheckoutTarget, Discard, GitError, Interrupt, Oid, Repository, ResetMode, Status,
 };
@@ -521,12 +522,11 @@ impl Repository {
                 Vec::new()
             }
         };
-        for path in extra {
-            if !paths.contains(&path) {
-                paths.push(path);
-            }
+        if extra.is_empty() {
+            return Ok(paths);
         }
-        Ok(paths)
+        paths.extend(extra);
+        Ok(paths.into_iter().collect::<DistinctPaths>().into_vec())
     }
 
     /// Every path the stash commit `stash` changes: its worktree and index commits against
@@ -544,15 +544,11 @@ impl Repository {
             });
         };
         let mut paths = self.changed_between(base, &stash.to_string())?;
-        for path in self.changed_between(base, index_commit)? {
-            if !paths.contains(&path) {
-                paths.push(path);
-            }
-        }
+        paths.extend(self.changed_between(base, index_commit)?);
         if let Some(untracked) = untracked.first() {
             paths.extend(self.tree_paths(untracked)?);
         }
-        Ok(paths)
+        Ok(paths.into_iter().collect::<DistinctPaths>().into_vec())
     }
 
     /// Paths whose content differs between two commits, renames split into both paths.
