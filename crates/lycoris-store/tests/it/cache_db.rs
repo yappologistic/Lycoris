@@ -5,7 +5,8 @@ use std::io::Read as _;
 
 use chrono::{DateTime, Duration, Utc};
 use lycoris_store::{
-    CacheDb, CachedPull, CachedRepo, CachedRepoId, CachedResponse, Paths, SearchEntry, SyncState,
+    CacheDb, CachedIssue, CachedNotification, CachedPull, CachedRepo, CachedRepoId, CachedResponse,
+    CachedRun, Paths, SearchEntry, SyncState,
 };
 
 fn open() -> (tempfile::TempDir, Paths, CacheDb) {
@@ -494,7 +495,7 @@ fn pruning_drops_only_rows_a_fresh_first_page_proves_have_left_the_list() {
 fn pruning_issues_follows_the_same_rule() {
     let (_root, _paths, db) = open();
     let a = repo(&db, "github.com", "a");
-    let issue = |number: u32, state: &str, updated: i64| lycoris_store::CachedIssue {
+    let issue = |number: u32, state: &str, updated: i64| CachedIssue {
         repo: a,
         number,
         node_id: None,
@@ -564,4 +565,199 @@ fn a_damaged_cache_db_is_set_aside_once_and_a_new_one_kept() {
             .is_some(),
         "what was cached in the new database is kept"
     );
+}
+
+/// The file's `data_version` as another connection sees it: it moves whenever `db` changes
+/// the file, and only then.
+fn data_version(watcher: &rusqlite::Connection) -> i64 {
+    watcher
+        .pragma_query_value(None, "data_version", |row| row.get(0))
+        .unwrap()
+}
+
+/// Most of a list read again did not change. Storing such rows used to write every one of them
+/// (with its indexes) each time a list was refreshed.
+#[test]
+fn storing_a_list_again_as_it_is_writes_nothing() {
+    let (_root, paths, db) = open();
+    let repo = repo(&db, "github.com", "a");
+    let mut pulls: Vec<CachedPull> = (1..=50).map(|n| pull(repo, n, "open", 0, "x")).collect();
+    let mut issues: Vec<CachedIssue> = (51..=100).map(|n| issue(repo, n, "open", 0)).collect();
+    let mut threads: Vec<CachedNotification> = (0..50).map(notification).collect();
+    let mut runs: Vec<CachedRun> = (0..50).map(|id| run(repo, id)).collect();
+    let mut entries: Vec<SearchEntry> = (1..=50)
+        .map(|n| entry("github.com", n, "Fix the widget", ""))
+        .collect();
+    let watcher = rusqlite::Connection::open(paths.cache_db_file()).unwrap();
+    db.upsert_pulls(&pulls).unwrap();
+    db.upsert_issues(&issues).unwrap();
+    db.upsert_notifications(&threads).unwrap();
+    db.upsert_runs(&runs).unwrap();
+    db.index_search_batch(&entries).unwrap();
+
+    let mut written = Vec::new();
+    let mut before = data_version(&watcher);
+    let mut check = |table: &'static str| {
+        let now = data_version(&watcher);
+        if now != before {
+            written.push(table);
+        }
+        before = now;
+    };
+    db.upsert_pulls(&pulls).unwrap();
+    check("pulls");
+    db.upsert_issues(&issues).unwrap();
+    check("issues");
+    db.upsert_notifications(&threads).unwrap();
+    check("notifications");
+    db.upsert_runs(&runs).unwrap();
+    check("workflow_runs");
+    db.index_search_batch(&entries).unwrap();
+    check("search_fts");
+    assert!(written.is_empty(), "written again unchanged: {written:?}");
+
+    // A change of any one column is stored, in each table.
+    pulls[7].checks_state = None;
+    db.upsert_pulls(&pulls).unwrap();
+    assert!(db.pulls(repo, None).unwrap().contains(&pulls[7]));
+    issues[7].state_reason = Some("completed".to_owned());
+    db.upsert_issues(&issues).unwrap();
+    assert!(db.issues(repo, None).unwrap().contains(&issues[7]));
+    threads[7].unread = false;
+    db.upsert_notifications(&threads).unwrap();
+    assert!(
+        db.notifications("github.com")
+            .unwrap()
+            .contains(&threads[7])
+    );
+    runs[7].conclusion = Some("failure".to_owned());
+    db.upsert_runs(&runs).unwrap();
+    assert!(db.runs(repo, 100).unwrap().contains(&runs[7]));
+    entries[7].title = "Mend the gadget".to_owned();
+    db.index_search_batch(&entries).unwrap();
+    assert_eq!(db.search("gadget", 10).unwrap(), [entries[7].clone()]);
+    assert_eq!(db.search("widget", 100).unwrap().len(), 49);
+}
+
+/// Of two entries for one item in a batch the last one stays, once, as when each is indexed
+/// on its own.
+#[test]
+fn an_item_twice_in_a_batch_is_indexed_once() {
+    let (_root, _paths, db) = open();
+    let batch = [
+        entry("github.com", 1, "Old title", ""),
+        entry("github.com", 1, "New title", ""),
+    ];
+    for _ in 0..2 {
+        db.index_search_batch(&batch).unwrap();
+        assert_eq!(db.search("title", 10).unwrap(), [batch[1].clone()]);
+    }
+}
+
+/// The newest rows of some states are the first rows of the whole list with those states.
+#[test]
+fn the_newest_rows_are_the_first_of_the_whole_list() {
+    let (_root, _paths, db) = open();
+    let this = repo(&db, "github.com", "a");
+    let other = repo(&db, "github.com", "b");
+    let states = ["open", "closed", "merged"];
+    for n in 1..=90_u32 {
+        let state = states[n as usize % 3];
+        // Every third update time is shared, so ties are ordered too.
+        let updated = i64::from(n * 7 % 30);
+        db.upsert_pull(&pull(this, n, state, updated, "x")).unwrap();
+        db.upsert_pull(&pull(other, n, state, 100, "x")).unwrap();
+        let state = states[n as usize % 2];
+        db.upsert_issues(&[issue(this, n + 100, state, updated)])
+            .unwrap();
+    }
+    for wanted in [&["open"][..], &["closed", "merged"], &states] {
+        for limit in [0, 1, 25, 1000] {
+            let mut pulls = db.pulls(this, None).unwrap();
+            pulls.retain(|pull| wanted.contains(&pull.state.as_str()));
+            pulls.truncate(limit);
+            assert_eq!(db.newest_pulls(this, wanted, limit).unwrap(), pulls);
+            let mut issues = db.issues(this, None).unwrap();
+            issues.retain(|issue| wanted.contains(&issue.state.as_str()));
+            issues.truncate(limit);
+            assert_eq!(db.newest_issues(this, wanted, limit).unwrap(), issues);
+        }
+    }
+}
+
+/// Completion gets every cached number of the repository, pull requests and issues together,
+/// most recently updated first.
+#[test]
+fn references_are_the_numbers_and_titles_of_a_repository() {
+    let (_root, _paths, db) = open();
+    let this = repo(&db, "github.com", "a");
+    let other = repo(&db, "github.com", "b");
+    db.upsert_pulls(&[
+        pull(this, 1, "merged", 10, "x"),
+        pull(this, 4, "open", 40, "x"),
+        pull(other, 9, "open", 90, "x"),
+    ])
+    .unwrap();
+    db.upsert_issues(&[issue(this, 3, "open", 30), issue(this, 2, "closed", 50)])
+        .unwrap();
+
+    let found: Vec<(u32, String, bool)> = db
+        .references(this)
+        .unwrap()
+        .into_iter()
+        .map(|reference| (reference.number, reference.title, reference.is_pull))
+        .collect();
+
+    assert_eq!(
+        found,
+        [
+            (2, "Issue 2".to_owned(), false),
+            (4, "Pull 4".to_owned(), true),
+            (3, "Issue 3".to_owned(), false),
+            (1, "Pull 1".to_owned(), true),
+        ]
+    );
+}
+
+fn issue(repo: CachedRepoId, number: u32, state: &str, updated: i64) -> CachedIssue {
+    CachedIssue {
+        repo,
+        number,
+        node_id: None,
+        state: state.to_owned(),
+        state_reason: None,
+        title: format!("Issue {number}"),
+        author: Some("octo".to_owned()),
+        updated_at: at(updated),
+        list_json: format!("{{\"number\":{number}}}"),
+    }
+}
+
+fn notification(id: u32) -> CachedNotification {
+    CachedNotification {
+        host: "github.com".to_owned(),
+        id: id.to_string(),
+        repo: "octo/a".to_owned(),
+        subject_type: "Issue".to_owned(),
+        subject_url: None,
+        reason: "mention".to_owned(),
+        unread: true,
+        updated_at: at(i64::from(id)),
+        json: "{}".to_owned(),
+    }
+}
+
+fn run(repo: CachedRepoId, id: i64) -> CachedRun {
+    CachedRun {
+        repo,
+        id,
+        workflow_id: 1,
+        head_branch: Some("main".to_owned()),
+        event: "push".to_owned(),
+        status: "completed".to_owned(),
+        conclusion: None,
+        actor: None,
+        updated_at: at(id),
+        json: "{}".to_owned(),
+    }
 }
