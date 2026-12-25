@@ -157,7 +157,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use lycoris_git::RemoteRepo;
@@ -657,11 +657,8 @@ struct Edit<T> {
 enum Asked {
     /// A poll, a show or a focus.
     Background,
-    /// The user (refresh, opening an item).
+    /// The user: a refresh, opening an item, or a write of theirs that was confirmed.
     User,
-    /// A write this scope refreshes was confirmed: user priority, and no probe (module docs,
-    /// "Optimistic writes").
-    AfterWrite,
 }
 
 /// What a fetch produced, ready to apply.
@@ -807,6 +804,8 @@ pub struct ScopeSync<S: GitHubScope> {
     load: Option<Task<()>>,
     /// The running revalidation (latest wins).
     fetch: Option<Task<()>>,
+    /// Done once the cache forgot the ETag a write outdated; the next read waits for it.
+    forgetting: Option<oneshot::Receiver<()>>,
     /// The next poll.
     timer: Option<Task<()>>,
     /// The account whose client asked last: when another one takes over the scope, what is
@@ -925,6 +924,7 @@ impl<S: GitHubScope> ScopeSync<S> {
             shown: false,
             load: None,
             fetch: None,
+            forgetting: None,
             timer: None,
             asked_as: None,
             _subscriptions: subscriptions,
@@ -1103,12 +1103,27 @@ impl<S: GitHubScope> ScopeSync<S> {
     /// [`is_fetching`](Self::is_fetching) is false again the value was read after the call.
     ///
     /// The ETag is forgotten, here and in the cache, not only left out once: when this read
-    /// fails (offline, an outage) or is never made (the screen closed, the app quit), the one
-    /// that replaces it must not send it either.
+    /// fails (offline, an outage) or is never made (signed out, the screen closed), the one
+    /// that replaces it must not send it either. So the cache forgets it in a task of its own,
+    /// which the read waits for.
     pub fn refresh_after_write(&mut self, cx: &mut Context<'_, Self>) {
         self.fetch = None;
         self.validators.probe_etag = None;
-        self.revalidate(Asked::AfterWrite, cx);
+        // A value read ahead has the old ETag too.
+        forget_warm(&self.sync_key, cx);
+        let (done, forgotten) = oneshot::channel();
+        self.forgetting = Some(forgotten);
+        let cache = self.context.cache.clone();
+        let key = self.sync_key.clone();
+        cx.background_spawn(async move {
+            if let Err(error) = cache.forget_etag(&key) {
+                tracing::warn!(%error, "could not forget a GitHub scope's ETag");
+            }
+            // No receiver: the read it was for was dropped.
+            let _ = done.send(());
+        })
+        .detach();
+        self.revalidate(Asked::User, cx);
     }
 
     /// Submits `write` and shows `edit` applied to the value at once. The edit is rolled back
@@ -1195,7 +1210,7 @@ impl<S: GitHubScope> ScopeSync<S> {
             return;
         };
         let client = match asked {
-            Asked::User | Asked::AfterWrite => client,
+            Asked::User => client,
             Asked::Background => client.background(),
         };
         self.asked_as = scope_account(session, &self.scope);
@@ -1211,19 +1226,12 @@ impl<S: GitHubScope> ScopeSync<S> {
             .is_none_or(|value| self.scope.probe_covers(value));
         let cache = self.context.cache.clone();
         let key = self.sync_key.clone();
+        let forgetting = self.forgetting.take();
         let stored = cx.background_spawn(async move {
-            let state = cache.sync_state(&key)?;
-            if asked == Asked::AfterWrite
-                && let Some(state) = &state
-                && state.etag.is_some()
-            {
-                let unvouched = SyncState {
-                    etag: None,
-                    ..state.clone()
-                };
-                cache.set_sync_state(&key, &unvouched)?;
+            if let Some(forgotten) = forgetting {
+                let _ = forgotten.await;
             }
-            Ok::<_, StoreError>(state)
+            cache.sync_state(&key)
         });
         self.fetch = Some(cx.spawn(async move |this, cx| {
             // "Clear cache" and signing out delete the stored validators together with the rows

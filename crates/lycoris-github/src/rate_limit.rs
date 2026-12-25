@@ -68,15 +68,17 @@ impl RateLimit {
 /// When a refused request (403 or 429) may be retried, if the refusal is a rate limit:
 ///
 /// - `retry-after` (secondary limits): that many seconds after the response's `Date`, or the
-///   date it names;
+///   date it names, when that is a wait at all;
 /// - `x-ratelimit-remaining: 0` (primary limit): at `x-ratelimit-reset`;
-/// - a body mentioning a rate limit, or `x-ratelimit-remaining: 0` without a reset time: one
-///   minute after `Date`, the wait GitHub's best-practices page recommends.
+/// - a body mentioning a rate limit, `x-ratelimit-remaining: 0` without a reset time, or a
+///   `retry-after` that is no wait: one minute after `Date`, the wait GitHub's best-practices
+///   page recommends.
 ///
 /// `None` means the refusal is not about rate limits (a permission problem, for instance).
 /// `Date` anchors the relative cases so the result does not depend on the local clock.
 pub(crate) fn retry_at(headers: &HeaderMap, body: &[u8]) -> Option<DateTime<Utc>> {
-    if let Some(wait) = retry_after(headers) {
+    let wait = retry_after(headers);
+    if let Some(wait) = wait.filter(is_a_wait) {
         let retry = sent_at(headers).checked_add_signed(wait);
         return Some(retry.unwrap_or(DateTime::<Utc>::MAX_UTC));
     }
@@ -90,7 +92,7 @@ pub(crate) fn retry_at(headers: &HeaderMap, body: &[u8]) -> Option<DateTime<Utc>
         // need not be present for the reset time to be known.
         return Some(reset);
     }
-    (exhausted || names_rate_limit(&String::from_utf8_lossy(body)))
+    (exhausted || wait.is_some() || names_rate_limit(&String::from_utf8_lossy(body)))
         .then(|| sent_at(headers) + TimeDelta::minutes(1))
 }
 
@@ -110,7 +112,8 @@ pub(crate) enum Refusal {
         /// When it refills.
         reset_at: DateTime<Utc>,
     },
-    /// A 403 or 429 about a secondary limit with no wait given: wait a minute, then
+    /// A 403 or 429 about a secondary limit with no wait given (or one of no time at all, such
+    /// as a date a proxy keeps repeating after it has passed): wait a minute, then
     /// exponentially longer while refusals continue.
     Secondary,
 }
@@ -128,7 +131,8 @@ pub(crate) fn refusal(
         status,
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
     );
-    if refused && let Some(wait) = retry_after(headers) {
+    let wait = retry_after(headers);
+    if refused && let Some(wait) = wait.filter(is_a_wait) {
         let until = now
             .checked_add_signed(wait)
             .unwrap_or(DateTime::<Utc>::MAX_UTC);
@@ -146,7 +150,7 @@ pub(crate) fn refusal(
         });
     }
     let mentions_limit = || names_rate_limit(&String::from_utf8_lossy(body));
-    (refused && (exhausted || mentions_limit())).then_some(Refusal::Secondary)
+    (refused && (exhausted || wait.is_some() || mentions_limit())).then_some(Refusal::Secondary)
 }
 
 /// Whether an error of a GraphQL answer is a rate limit, by its `type` and message: the primary
@@ -193,19 +197,23 @@ fn names_rate_limit(text: &str) -> bool {
 }
 
 /// The clock difference below which a server's times are taken as they are: `Date` has whole
-/// seconds and is read after the answer travelled.
+/// seconds, and no clock is exact.
 const CLOCK_TOLERANCE: TimeDelta = TimeDelta::minutes(1);
 
 /// Rewrites the times in an answer's headers (`Date`, `x-ratelimit-reset`) from the server's
-/// clock to this computer's, which reads `now`, when the two are more than
-/// [`CLOCK_TOLERANCE`] apart. Everything after compares those times with the local clock: on a
-/// computer two hours ahead the reset would look long gone, so nothing would wait for it, and
-/// on one two hours behind everything would wait two hours too long.
-pub(crate) fn to_local_clock(headers: &mut HeaderMap, now: DateTime<Utc>) {
+/// clock to this computer's, when the two are more than [`CLOCK_TOLERANCE`] apart. Everything
+/// after compares those times with the local clock: on a computer two hours ahead the reset
+/// would look long gone, so nothing would wait for it, and on one two hours behind everything
+/// would wait two hours too long.
+///
+/// By this computer's clock the request left at `sent` and its answer was whole at `now`, so
+/// the server wrote `Date` in between: one within that span shows no difference, however long
+/// the answer took, and one outside it shows at least the difference to the nearer end.
+pub(crate) fn to_local_clock(headers: &mut HeaderMap, sent: DateTime<Utc>, now: DateTime<Utc>) {
     let Some(date) = header_date(headers, "date") else {
         return;
     };
-    let ahead = now - date;
+    let ahead = date.clamp(sent.min(now), now) - date;
     if ahead.abs() < CLOCK_TOLERANCE {
         return;
     }
@@ -221,8 +229,8 @@ pub(crate) fn to_local_clock(headers: &mut HeaderMap, now: DateTime<Utc>) {
     {
         headers.insert("retry-after", retry);
     }
-    if let Some(now) = http_date(now) {
-        headers.insert(DATE, now);
+    if let Some(date) = date.checked_add_signed(ahead).and_then(http_date) {
+        headers.insert(DATE, date);
     }
 }
 
@@ -236,15 +244,21 @@ fn sent_at(headers: &HeaderMap) -> DateTime<Utc> {
     header_date(headers, "date").unwrap_or_else(Utc::now)
 }
 
+/// Whether `retry-after` asks for any wait. Taken at its word, "0" or a date already past on
+/// every refusal would have the same request asked again at once, for as long as it is refused.
+fn is_a_wait(wait: &TimeDelta) -> bool {
+    *wait > TimeDelta::zero()
+}
+
 /// How long `retry-after` asks to wait from the answer on: seconds, or a date (RFC 9110,
-/// section 10.2.3).
+/// section 10.2.3). Not always a wait ([`is_a_wait`]).
 fn retry_after(headers: &HeaderMap) -> Option<TimeDelta> {
     if let Some(seconds) = header_u64(headers, "retry-after") {
         let wait = i64::try_from(seconds).ok().and_then(TimeDelta::try_seconds);
         return Some(wait.unwrap_or(TimeDelta::MAX));
     }
     let until = header_date(headers, "retry-after")?;
-    Some((until - sent_at(headers)).max(TimeDelta::zero()))
+    Some(until - sent_at(headers))
 }
 
 fn header_date(headers: &HeaderMap, name: &str) -> Option<DateTime<Utc>> {

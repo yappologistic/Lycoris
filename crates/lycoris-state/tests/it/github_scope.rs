@@ -681,6 +681,48 @@ fn a_scope_reopened_after_an_unread_write_is_read_in_full(cx: &mut TestAppContex
     fixture.assert_finished();
 }
 
+/// Whether the cache still has an ETag for issue 7, whose sync state must be there.
+fn keeps_an_etag(fixture: &Fixture) -> bool {
+    let state = fixture.context.cache.sync_state(SYNC_KEY).unwrap();
+    state.expect("the sync state stays").etag.is_some()
+}
+
+/// The screen may close with the write: the read that follows is dropped before it began, and
+/// the stored ETag, as old as the title, must be forgotten all the same.
+#[gpui::test]
+fn a_scope_closed_right_after_a_write_forgets_the_stored_etag(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, Some(("Spin the widget", "W/\"1\"")), Vec::new());
+    let scope = fixture.scope(cx);
+    assert!(keeps_an_etag(&fixture));
+
+    scope.update(cx, ScopeSync::refresh_after_write);
+    cx.update(|_| drop(scope));
+    cx.run_until_parked();
+
+    assert_eq!(fixture.requests(), Vec::<String>::new());
+    assert!(!keeps_an_etag(&fixture));
+}
+
+/// Without a client nothing is read after the write either.
+#[gpui::test]
+fn a_write_read_back_by_nobody_forgets_the_stored_etag(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, Some(("Spin the widget", "W/\"1\"")), Vec::new());
+    let scope = fixture.scope(cx);
+    let key = AccountKey::new("github.com", "octocat");
+    let signed_out = fixture
+        .context
+        .session
+        .update(cx, |session, cx| session.sign_out(&key, None, cx));
+    cx.run_until_parked();
+    cx.foreground_executor().block_test(signed_out);
+    assert!(keeps_an_etag(&fixture));
+
+    scope.update(cx, ScopeSync::refresh_after_write);
+    cx.run_until_parked();
+
+    assert!(!keeps_an_etag(&fixture));
+}
+
 #[gpui::test]
 fn a_write_left_at_quit_comes_back_not_sent_and_is_never_retried_on_its_own(
     cx: &mut TestAppContext,
