@@ -109,7 +109,7 @@ use crate::{
     ui_state,
 };
 
-pub(crate) use dialogs::{close_dialog, close_if_shown, dialog_handler};
+pub(crate) use dialogs::{close_dialog, close_if_shown, dialog_handler, is_open};
 pub use window_frame::ForceClientDecorations;
 
 actions!(

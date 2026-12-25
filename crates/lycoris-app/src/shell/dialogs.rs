@@ -154,6 +154,20 @@ pub(crate) fn close_if_shown(dialog: EntityId, window: &mut Window, cx: &mut App
     }
 }
 
+/// Whether `dialog` is still open: on screen, or waiting behind git's credential question.
+pub(crate) fn is_open(dialog: EntityId, cx: &App) -> bool {
+    let Some(shell) = AppState::global(cx).shell() else {
+        return false;
+    };
+    let Some(shown) = shell.read(cx).dialog().cloned() else {
+        return false;
+    };
+    shown.entity_id() == dialog
+        || shown
+            .downcast::<PromptSheet>()
+            .is_ok_and(|sheet| sheet.read(cx).covers(dialog))
+}
+
 /// A `lycoris_ui::Dialog` confirm or cancel handler that runs `f` on the dialog's view, for
 /// as long as the view exists.
 pub(crate) fn dialog_handler<V: 'static>(
