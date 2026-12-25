@@ -674,6 +674,30 @@ fn search_for(text: &str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
+/// Enter right after typing: the results listed still belong to the text before, so none of
+/// them is opened. The search starts at once instead of waiting for the text to rest.
+#[gpui::test]
+fn enter_before_the_query_rested_searches_and_opens_no_older_result(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(PROJECT, cx);
+    let screen = open(&app, None, "", None, cx);
+    cx.dispatch_action(SearchCode);
+    settle(cx);
+    search_for("// t", cx);
+    assert_ne!(results(&screen, cx), []);
+
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("nothing says this");
+    cx.dispatch_action(lycoris_ui::text_actions::Confirm);
+    settle(cx);
+    assert!(
+        screen.read_with(cx, |screen, _| screen.is_searching()),
+        "no file was opened"
+    );
+    assert_eq!(open_file(&screen, cx), None);
+    assert_eq!(results(&screen, cx), []);
+    assert_eq!(search_state(&screen, cx), SearchState::Done);
+}
+
 #[gpui::test]
 fn code_search_equals_git_grep_at_the_commit_and_enter_opens_the_line(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(PROJECT, cx);

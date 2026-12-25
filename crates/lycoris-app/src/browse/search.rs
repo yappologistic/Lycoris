@@ -146,7 +146,7 @@ impl CodeSearch {
                 window,
                 |this: &mut Self, _, event, window, cx| match event {
                     TextInputEvent::Changed => this.query_changed(window, cx),
-                    TextInputEvent::Confirmed => this.open_selected(cx),
+                    TextInputEvent::Confirmed => this.confirm(window, cx),
                     TextInputEvent::Cancelled => cx.emit(SearchEvent::Closed),
                     TextInputEvent::Focused | TextInputEvent::Blurred => {}
                 },
@@ -397,6 +397,16 @@ impl CodeSearch {
             self.selected = Some(row);
             self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
             cx.notify();
+        }
+    }
+
+    /// Enter: opens the selected result. The results still belong to the text before when the
+    /// query has not rested yet; Enter then searches at once instead of opening one of them.
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.debounce.is_some() {
+            self.start(window, cx);
+        } else {
+            self.open_selected(cx);
         }
     }
 

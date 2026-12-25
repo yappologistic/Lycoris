@@ -326,6 +326,31 @@ fn the_palettes_file_history_asks_for_the_file_and_opens_it(cx: &mut TestAppCont
     );
 }
 
+/// Enter right after typing: the rows still listed answer the text before, so the picker
+/// waits for those of the text typed and opens the first of them.
+#[gpui::test]
+fn enter_right_after_typing_opens_the_file_that_was_typed(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(TWICE_RENAMED, cx);
+    cx.dispatch_action(Open);
+    settle(cx);
+    assert!(dialog::<FilePicker>(&app, cx).is_some());
+    // In one update, so the ranking in the background has not run when Enter comes.
+    cx.update(|window, cx| {
+        for key in ["o", "t", "h"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(lycoris_ui::dialog::Confirm), cx);
+    });
+    settle(cx);
+    let sheet = dialog::<FileHistorySheet>(&app, cx).expect("the file's history");
+    assert_eq!(
+        sheet.read_with(cx, |sheet, _| sheet.path().to_string()),
+        "other.txt"
+    );
+}
+
 #[gpui::test]
 fn the_palettes_blame_picks_with_the_arrows_and_esc_closes_the_picker(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(TWICE_RENAMED, cx);
