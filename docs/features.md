@@ -50,6 +50,8 @@ It also keeps a few view choices, such as the file tree in Changes and the graph
 - 42 colour themes, 21 dark and 21 light; the light and the dark theme are chosen separately (Settings → Appearance).
 - The font pickers show each font's name in that font.
 - See [Configuration](configuration.md#themes) for the theme names.
+- Short, quiet transitions; menus, the palette, selecting, staging and moving between screens are instant.
+  When the desktop asks for less motion (GNOME: Settings → Accessibility → Reduce Animation), nothing moves.
 
 ## Changes and commit
 
