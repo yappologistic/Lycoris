@@ -2179,3 +2179,104 @@ fn a_file_menu_asked_for_never_opens_over_the_next_commit(cx: &mut TestAppContex
         );
     }
 }
+
+/// Scrolling or going to another commit while a refresh reads the history counts: the list is
+/// kept where the user took it, not where it was when the read began.
+#[gpui::test]
+fn a_refresh_does_not_undo_scrolling_or_a_jump_made_while_it_reads(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(450), cx);
+    let history = open(&app, cx);
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    let list = drawn(cx, "history-rows-area");
+    let top = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        history.read_with(cx, HistoryScreen::list_scroll_top)
+    };
+    let wheel = |by: f32, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let event = gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position: list.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+                ..Default::default()
+            });
+            window.dispatch_event(event, cx);
+        });
+    };
+    wheel(-3_010., cx);
+    assert_eq!(top(cx), gpui::px(3_010.));
+
+    // Scrolled a little between any two steps of the refresh.
+    let commit = |cx: &mut VisualTestContext| {
+        app.repo()
+            .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+        cx.update(|window, cx| window.dispatch_action(Box::new(lycoris_app::Refresh), cx));
+    };
+    commit(cx);
+    let mut scrolled = gpui::px(3_010.);
+    while cx.executor().tick() {
+        wheel(-2., cx);
+        scrolled += gpui::px(2.);
+    }
+    assert_eq!(top(cx), scrolled + row_height, "one commit was added above");
+
+    // Gone to another commit at the same time.
+    let target = oid(&app, "HEAD~300");
+    commit(cx);
+    while cx.executor().tick() {
+        cx.update(|window, cx| {
+            history.update(cx, |history, cx| history.select_commit(target, window, cx));
+            window.draw(cx).clear(cx);
+        });
+    }
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        [target]
+    );
+    let row = row_height * 301.;
+    let top = top(cx);
+    assert!(
+        top <= row && row < top + list.size.height,
+        "row 301 is on the screen: {top:?}"
+    );
+}
+
+/// A commit selected below the first page of the history and scrolled away from stays selected,
+/// and stays away.
+#[gpui::test]
+fn a_refresh_does_not_go_back_to_a_selection_far_down(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with(large_repository(900), cx);
+    let history = open(&app, cx);
+    let row_height = cx.update(|_, cx| {
+        use lycoris_theme::ActiveTheme as _;
+        cx.theme().commit_row_height()
+    });
+    select(&app, &history, "HEAD~700", cx);
+    let selected = history.read_with(cx, HistoryScreen::selected_commits);
+    let list = drawn(cx, "history-rows-area").center();
+    let wheel = |by: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    wheel(1_000_000., cx);
+    wheel(-3_010., cx);
+    app.repo()
+        .git(&["commit", "--allow-empty", "--quiet", "-m", "new"]);
+    cx.dispatch_action(lycoris_app::Refresh);
+    cx.run_until_parked();
+    next_frame(cx);
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::selected_commits),
+        selected
+    );
+    assert_eq!(
+        history.read_with(cx, HistoryScreen::list_scroll_top),
+        gpui::px(3_010.) + row_height
+    );
+}
