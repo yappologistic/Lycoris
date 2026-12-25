@@ -1235,6 +1235,53 @@ fn the_reviewer_picker_suggests_first_and_asks_a_team(cx: &mut TestAppContext) {
     assert_all_served(&gate);
 }
 
+/// A team picked with Enter moves up among the picked ones. The highlight goes with it, so a
+/// second Enter takes the team back instead of asking whoever stands there now.
+#[gpui::test]
+fn a_second_enter_in_the_reviewer_picker_never_asks_somebody_else(cx: &mut TestAppContext) {
+    let teams: Value = serde_json::from_str(include_str!(
+        "../../../lycoris-github/tests/fixtures/reviewer_teams.json"
+    ))
+    .unwrap();
+    let exchange = |index: usize| teams["exchanges"][index].clone();
+    let body = json!({ "team_reviewers": ["docs-writers"] });
+    let mut ask_docs = exchange(2);
+    ask_docs["request"]["body"] = body.clone();
+    let mut take_back = ask_docs.clone();
+    let taken_back = json!({ "reviewers": [], "team_reviewers": ["docs-writers"] });
+    take_back["request"]["method"] = json!("DELETE");
+    take_back["request"]["body"] = taken_back.clone();
+    take_back["response"]["status"] = json!(200);
+    let mut rest = opened(&|_| {});
+    rest.push(exchange(0).to_string());
+    rest.push(ask_docs.to_string());
+    rest.extend(after_write(&|_| {}));
+    rest.push(take_back.to_string());
+    rest.extend(after_write(&|_| {}));
+    rest.push(collaborators("octocat", "Hello-World"));
+    let (_app, gate, cx) = open_merge_box(rest, cx);
+    click("meta-reviewers-edit", cx);
+    assert!(drawn("team-docs-writers", cx));
+
+    // Up from the first row goes to the last one: Docs Writers, after the people suggested.
+    cx.simulate_keystrokes("up");
+    for _ in 0..2 {
+        cx.dispatch_action(lycoris_ui::text_actions::Confirm);
+        redraw(cx);
+    }
+    let reviewers =
+        "https://api.github.com/repos/octocat/Hello-World/pulls/1347/requested_reviewers";
+    assert_eq!(
+        (
+            bodies(&gate, "POST", reviewers),
+            bodies(&gate, "DELETE", reviewers)
+        ),
+        (vec![body], vec![taken_back]),
+        "one team was asked and taken back, and nobody else was asked"
+    );
+    assert_all_served(&gate);
+}
+
 // ---------------------------------------------------------------------------------------
 // The review (its panel and drafts, wired here)
 

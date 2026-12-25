@@ -22,7 +22,7 @@ use lycoris_state::{SavedReplies, SavedRepliesState};
 use lycoris_store::AccountKey;
 use lycoris_ui::{TextInput, TextInputEvent, text_actions};
 
-use super::pickers::{Choice, filter_field, frame, matches, move_highlight};
+use super::pickers::{Choice, Highlight, filter_field, frame, matches, move_highlight};
 use crate::AppState;
 
 /// How long after a composer is first focused the account's saved replies are read: long
@@ -64,7 +64,7 @@ pub(super) struct SavedReplyPicker {
     account: Option<AccountKey>,
     replies: Option<Entity<SavedReplies>>,
     input: Entity<TextInput>,
-    highlighted: usize,
+    highlight: Highlight,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -91,7 +91,7 @@ impl SavedReplyPicker {
             vec![
                 cx.subscribe_in(&input, window, |this: &mut Self, _, event, _, cx| {
                     if *event == TextInputEvent::Changed {
-                        this.highlighted = 0;
+                        this.highlight.reset();
                         cx.notify();
                     }
                 }),
@@ -107,7 +107,7 @@ impl SavedReplyPicker {
             account,
             replies,
             input,
-            highlighted: 0,
+            highlight: Highlight::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -183,9 +183,8 @@ impl Render for SavedReplyPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let rows = self.rows(cx);
         let count = rows.len();
-        self.highlighted = self.highlighted.min(count.saturating_sub(1));
         let empty = Some(self.empty_text(cx));
-        let choices = rows
+        let choices: Vec<Choice> = rows
             .into_iter()
             .map(|reply| Choice {
                 id: format!("saved-reply-{}", reply.id).into(),
@@ -195,17 +194,18 @@ impl Render for SavedReplyPicker {
                 checked: false,
             })
             .collect();
+        self.highlight.follow(&choices);
         div()
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.choose(this.highlighted, window, cx);
+                    this.choose(this.highlight.index(), window, cx);
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
                 cx.emit(SavedReplyPickerEvent::Dismissed);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if move_highlight(event, &mut this.highlighted, count) {
+                if move_highlight(event, &mut this.highlight, count) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -218,7 +218,7 @@ impl Render for SavedReplyPicker {
                 "Saved replies",
                 &self.input,
                 choices,
-                self.highlighted,
+                &self.highlight,
                 empty,
                 |this: &mut Self, index, window, cx| this.choose(index, window, cx),
                 cx,

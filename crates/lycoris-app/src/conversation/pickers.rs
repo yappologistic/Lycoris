@@ -14,8 +14,8 @@
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
 use lycoris_assets::IconName;
@@ -42,6 +42,48 @@ pub(super) struct Choice {
     pub(super) checked: bool,
 }
 
+/// The highlighted row of a picker. Its list scrolls to keep it in view, and it stays on its
+/// row when the rows around it change: what GitHub answers meanwhile, or a pick that moves to
+/// the top, must not put another row under Enter.
+#[derive(Default)]
+pub(super) struct Highlight {
+    index: usize,
+    /// The row's id ([`Choice::id`]) as last drawn.
+    id: Option<SharedString>,
+    scroll: ScrollHandle,
+}
+
+impl Highlight {
+    /// The row's position.
+    pub(super) fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Goes to the first row: the filter changed.
+    pub(super) fn reset(&mut self) {
+        self.set(0);
+    }
+
+    fn set(&mut self, index: usize) {
+        self.index = index;
+        self.id = None;
+        self.scroll.scroll_to_item(index);
+    }
+
+    /// Finds the highlighted row again among the rows about to be drawn.
+    pub(super) fn follow(&mut self, choices: &[Choice]) {
+        let moved = self.id.as_ref().and_then(|id| {
+            let index = choices.iter().position(|choice| choice.id == *id)?;
+            (index != self.index).then_some(index)
+        });
+        if let Some(index) = moved {
+            self.set(index);
+        }
+        self.index = self.index.min(choices.len().saturating_sub(1));
+        self.id = choices.get(self.index).map(|choice| choice.id.clone());
+    }
+}
+
 /// What a picker's frame shows under the field when it has no rows.
 fn status_text<T>(loaded: &Loaded<T>, empty: &'static str) -> SharedString {
     match loaded {
@@ -63,7 +105,7 @@ pub(super) fn frame<V: 'static>(
     title: &'static str,
     input: &Entity<TextInput>,
     choices: Vec<Choice>,
-    highlighted: usize,
+    highlight: &Highlight,
     empty: Option<SharedString>,
     on_pick: impl Fn(&mut V, usize, &mut Window, &mut Context<'_, V>) + Clone + 'static,
     cx: &mut Context<'_, V>,
@@ -72,6 +114,7 @@ pub(super) fn frame<V: 'static>(
     let colors = theme.colors;
     let typography = theme.typography.clone();
     let count = choices.len();
+    let highlighted = highlight.index;
     div()
         .id(id)
         .w(metrics::CONVERSATION_PICKER_WIDTH)
@@ -89,8 +132,10 @@ pub(super) fn frame<V: 'static>(
         .child(
             div()
                 .id("picker-rows")
+                .debug_selector(|| "picker-rows".into())
                 .max_h(metrics::CONVERSATION_PICKER_LIST_HEIGHT)
                 .overflow_y_scroll()
+                .track_scroll(&highlight.scroll)
                 .flex()
                 .flex_col()
                 .children(choices.into_iter().enumerate().map(|(index, choice)| {
@@ -133,14 +178,18 @@ pub(super) fn frame<V: 'static>(
         )
 }
 
-/// Moves `highlighted` for ↑/↓ within `count` rows; true when the key was one of them.
-pub(super) fn move_highlight(event: &KeyDownEvent, highlighted: &mut usize, count: usize) -> bool {
+/// Moves `highlight` for ↑/↓ within `count` rows; true when the key was one of them.
+pub(super) fn move_highlight(
+    event: &KeyDownEvent,
+    highlight: &mut Highlight,
+    count: usize,
+) -> bool {
     if count == 0 {
         return false;
     }
     match event.keystroke.key.as_str() {
-        "down" => *highlighted = (*highlighted + 1) % count,
-        "up" => *highlighted = (*highlighted + count - 1) % count,
+        "down" => highlight.set((highlight.index + 1) % count),
+        "up" => highlight.set((highlight.index + count - 1) % count),
         _ => return false,
     }
     true
@@ -208,7 +257,7 @@ pub struct PeoplePicker {
     teams: Option<Vec<String>>,
     searched: Vec<UserSummary>,
     search: Option<Task<()>>,
-    highlighted: usize,
+    highlight: Highlight,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -253,7 +302,7 @@ impl PeoplePicker {
             teams: None,
             searched: Vec::new(),
             search: None,
-            highlighted: 0,
+            highlight: Highlight::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -414,7 +463,7 @@ impl PeoplePicker {
         cx: &mut Context<'_, Self>,
     ) {
         if *event == TextInputEvent::Changed {
-            self.highlighted = 0;
+            self.highlight.reset();
             self.search_github(cx);
             cx.notify();
         }
@@ -449,7 +498,7 @@ impl PeoplePicker {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.toggle(self.highlighted, window, cx);
+        self.toggle(self.highlight.index(), window, cx);
     }
 
     #[expect(clippy::unused_self, reason = "an action listener takes the view")]
@@ -468,8 +517,7 @@ impl Render for PeoplePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let people = self.people(cx);
         let count = people.len();
-        self.highlighted = self.highlighted.min(count.saturating_sub(1));
-        let choices = people
+        let choices: Vec<Choice> = people
             .into_iter()
             .map(|row| match row {
                 PeopleRow::Person {
@@ -504,11 +552,12 @@ impl Render for PeoplePicker {
                 },
             })
             .collect();
+        self.highlight.follow(&choices);
         div()
             .on_action(cx.listener(Self::on_confirm))
             .on_action(cx.listener(Self::on_cancel))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if move_highlight(event, &mut this.highlighted, count) {
+                if move_highlight(event, &mut this.highlight, count) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -519,7 +568,7 @@ impl Render for PeoplePicker {
                 self.title,
                 &self.input,
                 choices,
-                self.highlighted,
+                &self.highlight,
                 Some("No one matches.".into()),
                 |this: &mut Self, index, window, cx| this.toggle(index, window, cx),
                 cx,
@@ -543,7 +592,7 @@ pub struct LabelPicker {
     repo: RemoteRepo,
     input: Entity<TextInput>,
     selected: Vec<Label>,
-    highlighted: usize,
+    highlight: Highlight,
     _subscription: Subscription,
 }
 
@@ -568,7 +617,7 @@ impl LabelPicker {
         let input = filter_field("Filter labels", window, cx);
         let subscription = cx.subscribe_in(&input, window, |this: &mut Self, _, event, _, cx| {
             if *event == TextInputEvent::Changed {
-                this.highlighted = 0;
+                this.highlight.reset();
                 cx.notify();
             }
         });
@@ -577,7 +626,7 @@ impl LabelPicker {
             repo,
             input,
             selected,
-            highlighted: 0,
+            highlight: Highlight::default(),
             _subscription: subscription,
         }
     }
@@ -641,12 +690,11 @@ impl Render for LabelPicker {
         let colors = cx.theme().colors;
         let labels = self.labels(cx);
         let count = labels.len();
-        self.highlighted = self.highlighted.min(count.saturating_sub(1));
         let empty = Some(status_text(
             &repo_meta::labels(&self.repo, cx),
             "No labels match.",
         ));
-        let choices = labels
+        let choices: Vec<Choice> = labels
             .into_iter()
             .map(|(label, checked)| {
                 let dot = div()
@@ -662,17 +710,18 @@ impl Render for LabelPicker {
                 }
             })
             .collect();
+        self.highlight.follow(&choices);
         div()
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.toggle(this.highlighted, window, cx);
+                    this.toggle(this.highlight.index(), window, cx);
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
                 cx.emit(LabelPickerEvent::Dismissed);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if move_highlight(event, &mut this.highlighted, count) {
+                if move_highlight(event, &mut this.highlight, count) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -683,7 +732,7 @@ impl Render for LabelPicker {
                 "Labels",
                 &self.input,
                 choices,
-                self.highlighted,
+                &self.highlight,
                 empty,
                 |this: &mut Self, index, window, cx| this.toggle(index, window, cx),
                 cx,
@@ -700,12 +749,15 @@ pub enum MilestonePickerEvent {
     Dismissed,
 }
 
+/// The row that takes the milestone away.
+const NO_MILESTONE: &str = "No milestone";
+
 /// Picks one of a repository's open milestones, or none.
 pub struct MilestonePicker {
     repo: RemoteRepo,
     input: Entity<TextInput>,
     selected: Option<Milestone>,
-    highlighted: usize,
+    highlight: Highlight,
     _subscription: Subscription,
 }
 
@@ -730,7 +782,7 @@ impl MilestonePicker {
         let input = filter_field("Filter milestones", window, cx);
         let subscription = cx.subscribe_in(&input, window, |this: &mut Self, _, event, _, cx| {
             if *event == TextInputEvent::Changed {
-                this.highlighted = 0;
+                this.highlight.reset();
                 cx.notify();
             }
         });
@@ -739,7 +791,7 @@ impl MilestonePicker {
             repo,
             input,
             selected,
-            highlighted: 0,
+            highlight: Highlight::default(),
             _subscription: subscription,
         }
     }
@@ -749,12 +801,17 @@ impl MilestonePicker {
         self.selected.as_ref()
     }
 
-    /// The rows: "No milestone", then the open milestones matching the filter (soonest due
-    /// first, as GitHub lists them).
+    /// The rows matching the filter: "No milestone", the one chosen, then the other open
+    /// milestones (soonest due first, as GitHub lists them).
     fn rows(&self, cx: &App) -> Vec<Option<Milestone>> {
         let query = self.input.read(cx).text().trim().to_lowercase();
-        let mut rows = vec![None];
-        if let Some(current) = &self.selected {
+        let mut rows = Vec::new();
+        if matches(NO_MILESTONE, &query) {
+            rows.push(None);
+        }
+        if let Some(current) = &self.selected
+            && matches(&current.title, &query)
+        {
             rows.push(Some(current.clone()));
         }
         if let Loaded::Ready(milestones) = repo_meta::milestones(&self.repo, cx) {
@@ -795,20 +852,16 @@ impl Render for MilestonePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let rows = self.rows(cx);
         let count = rows.len();
-        self.highlighted = self.highlighted.min(count.saturating_sub(1));
         let current = self.selected.as_ref().map(|m| m.number);
         let loaded = repo_meta::milestones(&self.repo, cx);
-        let empty = match loaded {
-            Loaded::Ready(_) => None,
-            other => Some(status_text(&other, "")),
-        };
-        let choices = rows
+        let empty = Some(status_text(&loaded, "No milestones match."));
+        let choices: Vec<Choice> = rows
             .into_iter()
             .map(|row| match row {
                 None => Choice {
                     id: "milestone-none".into(),
                     leading: None,
-                    label: "No milestone".into(),
+                    label: NO_MILESTONE.into(),
                     secondary: None,
                     checked: current.is_none(),
                 },
@@ -823,17 +876,18 @@ impl Render for MilestonePicker {
                 },
             })
             .collect();
+        self.highlight.follow(&choices);
         div()
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.choose(this.highlighted, window, cx);
+                    this.choose(this.highlight.index(), window, cx);
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
                 cx.emit(MilestonePickerEvent::Dismissed);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if move_highlight(event, &mut this.highlighted, count) {
+                if move_highlight(event, &mut this.highlight, count) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -844,7 +898,7 @@ impl Render for MilestonePicker {
                 "Milestone",
                 &self.input,
                 choices,
-                self.highlighted,
+                &self.highlight,
                 empty,
                 |this: &mut Self, index, window, cx| this.choose(index, window, cx),
                 cx,
@@ -870,7 +924,7 @@ pub struct BasePicker {
     input: Entity<TextInput>,
     current: String,
     branches: Vec<String>,
-    highlighted: usize,
+    highlight: Highlight,
     _subscription: Subscription,
 }
 
@@ -905,7 +959,7 @@ impl BasePicker {
         let input = filter_field("Find or type a branch", window, cx);
         let subscription = cx.subscribe_in(&input, window, |this: &mut Self, _, event, _, cx| {
             if *event == TextInputEvent::Changed {
-                this.highlighted = 0;
+                this.highlight.reset();
                 cx.notify();
             }
         });
@@ -913,7 +967,7 @@ impl BasePicker {
             input,
             current,
             branches,
-            highlighted: 0,
+            highlight: Highlight::default(),
             _subscription: subscription,
         }
     }
@@ -963,8 +1017,7 @@ impl Render for BasePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let rows = self.rows(cx);
         let count = rows.len();
-        self.highlighted = self.highlighted.min(count.saturating_sub(1));
-        let choices = rows
+        let choices: Vec<Choice> = rows
             .into_iter()
             .enumerate()
             .map(|(index, row)| match row {
@@ -984,18 +1037,19 @@ impl Render for BasePicker {
                 },
             })
             .collect();
+        self.highlight.follow(&choices);
         div()
             .debug_selector(|| "base-picker".into())
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.choose(this.highlighted, window, cx);
+                    this.choose(this.highlight.index(), window, cx);
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
                 cx.emit(BasePickerEvent::Dismissed);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if move_highlight(event, &mut this.highlighted, count) {
+                if move_highlight(event, &mut this.highlight, count) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -1006,7 +1060,7 @@ impl Render for BasePicker {
                 "Base branch",
                 &self.input,
                 choices,
-                self.highlighted,
+                &self.highlight,
                 Some("Type the name of a branch on GitHub.".into()),
                 |this: &mut Self, index, window, cx| this.choose(index, window, cx),
                 cx,
