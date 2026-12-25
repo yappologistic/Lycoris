@@ -2035,3 +2035,40 @@ fn stepping_back_before_the_next_commit_is_read_keeps_the_page(cx: &mut TestAppC
         Some(head)
     );
 }
+
+/// The next commit's diff opens at its top, also when it is of the same file or even the same
+/// change as the one before it.
+#[gpui::test]
+fn another_commits_diff_opens_at_its_top(cx: &mut TestAppContext) {
+    let lines = |word: &str| -> String { (0..300).map(|n| format!("{word} {n}\\n")).collect() };
+    let (one, two) = (lines("one"), lines("two"));
+    let (app, cx) = TestApp::with_repo(
+        &format!(
+            "write a.txt {one}
+             commit c0
+             write a.txt {two}
+             commit c1
+             write a.txt {one}
+             commit c2
+             write a.txt {two}
+             commit c3"
+        ),
+        cx,
+    );
+    let history = open(&app, cx);
+    let diff = history.read_with(cx, HistoryScreen::diff_pane);
+    let first_row = |cx: &mut VisualTestContext| {
+        next_frame(cx);
+        diff.read_with(cx, |pane, cx| pane.view().read(cx).drawn_rows().start)
+    };
+    for (next, what) in [("HEAD~1", "the same file"), ("HEAD~2", "the same change")] {
+        select(&app, &history, "HEAD", cx);
+        diff.update(cx, |pane, cx| pane.go_to_line(250, cx));
+        assert!(first_row(cx) > 0, "scrolled down");
+        select(&app, &history, next, cx);
+        assert_eq!(first_row(cx), 0, "{what}");
+        diff.read_with(cx, |pane, cx| {
+            assert_eq!(pane.view().read(cx).cursor_line(), None, "{what}");
+        });
+    }
+}

@@ -178,6 +178,18 @@ pub enum DiffSource {
 }
 
 impl DiffSource {
+    /// The commit or the stash entry this shows a change of.
+    fn entry(&self) -> Option<Oid> {
+        match self {
+            Self::Commit(oid) | Self::Stash(oid) | Self::StashUntracked(oid) => Some(*oid),
+            Self::Unstaged
+            | Self::Staged
+            | Self::Untracked(_)
+            | Self::Conflict(_)
+            | Self::Range { .. } => None,
+        }
+    }
+
     /// The engine's diff target for this source.
     pub fn target(&self) -> DiffTarget {
         match self {
@@ -334,6 +346,9 @@ pub struct DiffPane {
     toolbar: Option<AnyView>,
     model: Option<WeakEntity<RepositoryModel>>,
     file: Option<DiffFile>,
+    /// The file whose diff was last put into the view: the one shown before while `file` is
+    /// read.
+    viewed: Option<DiffFile>,
     load: Load,
     load_task: Option<Task<()>>,
     /// Takes another file's diff away once the shown one has been read for a while.
@@ -416,6 +431,7 @@ impl DiffPane {
             toolbar: None,
             model: None,
             file: None,
+            viewed: None,
             load: Load::Idle,
             load_task: None,
             outstayed_task: None,
@@ -565,6 +581,7 @@ impl DiffPane {
         self.pull_media = pull_media;
         self.model = None;
         self.file = None;
+        self.viewed = None;
         self.new_side = None;
         self.pending_context.clear();
         self.load_task = None;
@@ -722,7 +739,15 @@ impl DiffPane {
                 // Before the diff goes in, so the first frame of a binary file is its media.
                 self.pull_media = None;
                 self.update_media(&diff, cx);
-                if !unchanged || empty {
+                // What another commit did to the same path starts at its top, with nothing
+                // unfolded, even when it is the same change.
+                let viewed = self.viewed.replace(file.clone());
+                let another_commit =
+                    viewed.is_some_and(|viewed| viewed.source.entry() != file.source.entry());
+                if another_commit {
+                    self.view.update(cx, DiffView::clear);
+                }
+                if !unchanged || empty || another_commit {
                     let expandable = file.source.new_side().is_some()
                         && !self.full_file
                         && matches!(diff.content, Content::Text(_));
