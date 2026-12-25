@@ -469,6 +469,51 @@ fn the_worktree_dialogs_keep_the_chosen_row_when_the_list_changes(cx: &mut TestA
     assert!(git_worktrees(app.repo()).contains(&(made, Some("free".to_owned()))));
 }
 
+/// A chosen worktree or branch that is gone leaves nothing chosen: "Remove" and Enter must not
+/// act on the row that took its place.
+#[gpui::test]
+fn a_chosen_worktree_or_branch_that_is_gone_leaves_nothing_chosen(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(WORKTREES, cx);
+    cx.simulate_keystrokes("ctrl-alt-w");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    cx.simulate_input("wt-");
+    cx.simulate_keystrokes("down");
+    let chosen = |cx: &mut VisualTestContext| {
+        switcher.read_with(cx, |switcher, cx| {
+            switcher.highlighted(cx).map(|row| row.path)
+        })
+    };
+    let gone = chosen(cx).expect("the second match is chosen");
+    app.repo()
+        .git(&["worktree", "remove", gone.to_str().unwrap()]);
+    reread(cx);
+    assert!(!switcher.read_with(cx, WorktreeSwitcher::rows).is_empty());
+    assert_eq!(chosen(cx), None);
+    let left = git_worktrees(app.repo());
+    switcher.update_in(cx, WorktreeSwitcher::remove_highlighted);
+    cx.run_until_parked();
+    assert_eq!(git_worktrees(app.repo()), left, "no other one is removed");
+    cx.simulate_keystrokes("down");
+    assert!(chosen(cx).is_some(), "the arrows choose again");
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes("ctrl-shift-w");
+    let new = dialog::<NewWorktreeDialog>(&app, cx);
+    new.update(cx, |new, cx| new.set_mode(BranchMode::Existing, cx));
+    cx.simulate_input("free");
+    cx.run_until_parked();
+    app.repo().git(&["branch", "a-free-one"]);
+    app.repo().git(&["branch", "-D", "free"]);
+    reread(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(git_worktrees(app.repo()), left, "no other branch is taken");
+    assert_eq!(
+        new.read_with(cx, |new, _| new.error().cloned()).as_deref(),
+        Some("Choose a branch")
+    );
+}
+
 #[gpui::test]
 fn a_dirty_worktree_is_removed_only_after_force_and_its_changes_are_stashed(
     cx: &mut TestAppContext,

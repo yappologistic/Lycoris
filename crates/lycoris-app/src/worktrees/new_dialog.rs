@@ -79,9 +79,9 @@ pub struct NewWorktreeDialog {
     path: Entity<TextInput>,
     /// The user typed in the folder field: it no longer follows the branch.
     path_edited: bool,
-    /// The name of the highlighted branch among [`NewWorktreeDialog::options`]; `None` (or a
-    /// branch no longer listed) is the first. Not a position: a branch made in a terminal
-    /// moves the rows.
+    /// The name of the highlighted branch among [`NewWorktreeDialog::options`]; `None` is the
+    /// first, and a branch no longer listed is none: the folder still has its name. Not a
+    /// position: a branch made in a terminal moves the rows.
     highlighted: Option<SharedString>,
     /// Keeps the highlighted branch in view.
     scroll: ScrollHandle,
@@ -237,18 +237,18 @@ impl NewWorktreeDialog {
             }
             BranchMode::Existing => {
                 let options = self.options(cx);
-                let index = self.position(&options);
+                let index = self.position(&options)?;
                 options.into_iter().nth(index)
             }
         }
     }
 
-    /// Where the highlighted branch is among `options`.
-    fn position(&self, options: &[BranchOption]) -> usize {
-        self.highlighted
-            .as_ref()
-            .and_then(|name| options.iter().position(|option| option.name == *name))
-            .unwrap_or(0)
+    /// Where the highlighted branch is among `options`; `None` when it is gone.
+    fn position(&self, options: &[BranchOption]) -> Option<usize> {
+        match &self.highlighted {
+            Some(name) => options.iter().position(|option| option.name == *name),
+            None => Some(0),
+        }
     }
 
     /// The branch changed: the folder follows it unless the user edited the folder, and the
@@ -280,10 +280,11 @@ impl NewWorktreeDialog {
             return;
         }
         let current = self.position(&options);
-        let next = if forward {
-            (current + 1) % count
-        } else {
-            (current + count - 1) % count
+        let next = match current {
+            Some(current) if forward => (current + 1) % count,
+            Some(current) => (current + count - 1) % count,
+            None if forward => 0,
+            None => count - 1,
         };
         self.highlighted = options.into_iter().nth(next).map(|option| option.name);
         self.scroll.scroll_to_item(next);
@@ -445,7 +446,7 @@ impl Render for NewWorktreeDialog {
                             .icon(IconName::GitBranch)
                             .label(option.name)
                             .code_label()
-                            .selection(if index == highlighted {
+                            .selection(if Some(index) == highlighted {
                                 RowSelection::Focused
                             } else {
                                 RowSelection::None

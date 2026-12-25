@@ -47,7 +47,8 @@ pub(super) struct Choice {
 /// the top, must not put another row under Enter.
 #[derive(Default)]
 pub(super) struct Highlight {
-    index: usize,
+    /// The row's position; `None` when the row is gone, so that Enter takes no other one.
+    index: Option<usize>,
     /// The row's id ([`Choice::id`]) as last drawn.
     id: Option<SharedString>,
     scroll: ScrollHandle,
@@ -55,7 +56,7 @@ pub(super) struct Highlight {
 
 impl Highlight {
     /// The row's position.
-    pub(super) fn index(&self) -> usize {
+    pub(super) fn index(&self) -> Option<usize> {
         self.index
     }
 
@@ -65,22 +66,28 @@ impl Highlight {
     }
 
     fn set(&mut self, index: usize) {
-        self.index = index;
+        self.index = Some(index);
         self.id = None;
         self.scroll.scroll_to_item(index);
     }
 
     /// Finds the highlighted row again among the rows about to be drawn.
     pub(super) fn follow(&mut self, choices: &[Choice]) {
-        let moved = self.id.as_ref().and_then(|id| {
-            let index = choices.iter().position(|choice| choice.id == *id)?;
-            (index != self.index).then_some(index)
-        });
-        if let Some(index) = moved {
-            self.set(index);
+        if let Some(id) = &self.id {
+            let found = choices.iter().position(|choice| choice.id == *id);
+            match found {
+                Some(index) if Some(index) != self.index => self.set(index),
+                Some(_) => {}
+                None => {
+                    self.index = None;
+                    return;
+                }
+            }
         }
-        self.index = self.index.min(choices.len().saturating_sub(1));
-        self.id = choices.get(self.index).map(|choice| choice.id.clone());
+        let last = choices.len().saturating_sub(1);
+        let index = self.index.unwrap_or(0).min(last);
+        self.index = Some(index);
+        self.id = choices.get(index).map(|choice| choice.id.clone());
     }
 }
 
@@ -143,7 +150,7 @@ pub(super) fn frame<V: 'static>(
                     let selector = choice.id.to_string();
                     let mut row = ListRow::new(choice.id)
                         .surface(Surface::Raised)
-                        .cursor(index == highlighted)
+                        .cursor(Some(index) == highlighted)
                         .label(choice.label)
                         .trailing(div().when(choice.checked, |cell| {
                             cell.child(
@@ -187,9 +194,11 @@ pub(super) fn move_highlight(
     if count == 0 {
         return false;
     }
-    match event.keystroke.key.as_str() {
-        "down" => highlight.set((highlight.index + 1) % count),
-        "up" => highlight.set((highlight.index + count - 1) % count),
+    match (event.keystroke.key.as_str(), highlight.index) {
+        ("down", Some(index)) => highlight.set((index + 1) % count),
+        ("up", Some(index)) => highlight.set((index + count - 1) % count),
+        ("down", None) => highlight.set(0),
+        ("up", None) => highlight.set(count - 1),
         _ => return false,
     }
     true
@@ -498,7 +507,9 @@ impl PeoplePicker {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.toggle(self.highlight.index(), window, cx);
+        if let Some(index) = self.highlight.index() {
+            self.toggle(index, window, cx);
+        }
     }
 
     #[expect(clippy::unused_self, reason = "an action listener takes the view")]
@@ -714,7 +725,9 @@ impl Render for LabelPicker {
         div()
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.toggle(this.highlight.index(), window, cx);
+                    if let Some(index) = this.highlight.index() {
+                        this.toggle(index, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
@@ -880,7 +893,9 @@ impl Render for MilestonePicker {
         div()
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.choose(this.highlight.index(), window, cx);
+                    if let Some(index) = this.highlight.index() {
+                        this.choose(index, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
@@ -1042,7 +1057,9 @@ impl Render for BasePicker {
             .debug_selector(|| "base-picker".into())
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.choose(this.highlight.index(), window, cx);
+                    if let Some(index) = this.highlight.index() {
+                        this.choose(index, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {

@@ -198,7 +198,9 @@ impl Render for SavedReplyPicker {
         div()
             .on_action(
                 cx.listener(|this: &mut Self, _: &text_actions::Confirm, window, cx| {
-                    this.choose(this.highlight.index(), window, cx);
+                    if let Some(index) = this.highlight.index() {
+                        this.choose(index, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|_, _: &text_actions::Cancel, _, cx| {
