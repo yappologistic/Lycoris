@@ -72,8 +72,9 @@ impl Repository {
     /// [`Verb::Squash`], and an amend a fixup whose message replaces its target's
     /// ([`Verb::Reword`] on the target).
     ///
-    /// Refuses a base that is not an ancestor of HEAD ([`PlanError::NotAnAncestor`]) and a range
-    /// with merge commits ([`PlanError::ContainsMerges`]). Read-only.
+    /// Refuses a base that is not an ancestor of HEAD ([`PlanError::NotAnAncestor`]), a range
+    /// with merge commits ([`PlanError::ContainsMerges`]) and one that holds the commit a
+    /// shallow clone's history is cut at ([`GitError::NotFound`]). Read-only.
     pub fn history_plan(&self, base: Option<Oid>) -> Result<TodoList, PlanError> {
         let head = self.head_commit()?;
         if let Some(base) = base
@@ -97,7 +98,8 @@ impl Repository {
         Ok(TodoList { base, head, items })
     }
 
-    /// The commits of `base..head` oldest first, refusing merges.
+    /// The commits of `base..head` oldest first, refusing merges and a commit whose parent a
+    /// shallow clone never fetched.
     pub(super) fn edit_range(
         &self,
         base: Option<Oid>,
@@ -130,6 +132,19 @@ impl Repository {
             return Err(PlanError::ContainsMerges { merges });
         }
         let repo = self.gix();
+        // Without merges the range is one line, so only its oldest commit can be the one the
+        // clone is cut at. git reads that commit as a root and would write it anew without
+        // its parent: the branch would lose all the history below it. A real root is fine,
+        // also when git lists it with the cut-off commits (a depth that just reaches it).
+        if let Some(oldest) = lines.first().and_then(|line| line.first().copied())
+            && crate::diff::is_shallow_boundary(&repo, oldest)?
+            && find_commit(&repo, oldest)?.parent_ids().next().is_some()
+        {
+            return Err(GitError::NotFound {
+                what: format!("the parent of {oldest}, which this shallow clone has not fetched"),
+            }
+            .into());
+        }
         lines
             .iter()
             .filter_map(|line| line.first().copied())

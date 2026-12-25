@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use lycoris_git::{IntegrationOutcome, Operation, PlanError, TodoError, TodoList, Verb};
+use lycoris_git::{
+    GitError, IntegrationOutcome, Operation, PlanError, TodoError, TodoItem, TodoList, Verb,
+};
 use lycoris_testkit::TestRepo;
 
 use crate::sequencer::{fixture, history, message, oid};
@@ -254,6 +256,85 @@ fn the_root_commit_can_be_edited() {
     edit(&repo, &plan);
     assert_eq!(message(&repo, "HEAD~4"), "Start\n");
     assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]), "5\n");
+}
+
+/// A clone of `LINEAR` (five commits) that fetched only the newest `depth`.
+fn shallow(depth: usize) -> TestRepo {
+    let origin = fixture(LINEAR);
+    let clone = TestRepo::new();
+    let url = format!("file://{}", origin.path().display());
+    clone.git(&["fetch", "-q", &format!("--depth={depth}"), &url, "main"]);
+    clone.git(&["reset", "-q", "--hard", "FETCH_HEAD"]);
+    clone
+}
+
+/// Expects the refusal of a range that holds the commit a shallow clone is cut at.
+#[track_caller]
+fn assert_cut_off<T: std::fmt::Debug>(refused: &Result<T, PlanError>) {
+    assert!(
+        matches!(refused, Err(PlanError::Git(GitError::NotFound { .. }))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_shallow_clones_whole_history_is_not_planned() {
+    let clone = shallow(3);
+    assert_cut_off(&open(&clone).history_plan(None));
+}
+
+#[test]
+fn a_history_edit_never_drops_the_parent_a_shallow_clone_lacks() {
+    let clone = shallow(3);
+    let before = clone.rev_parse("HEAD");
+    let mut plan = TodoList {
+        base: None,
+        head: oid(&clone, "HEAD"),
+        items: ["HEAD~2", "HEAD~1", "HEAD"]
+            .map(|rev| TodoItem {
+                verb: Verb::Pick,
+                commit: oid(&clone, rev),
+                summary: "a commit".into(),
+            })
+            .into(),
+    };
+    plan.reword(0, "Add b, reworded\n".to_owned()).unwrap();
+    let scratch = Scratch::new(&clone);
+    let refused = open(&clone).edit_history(&plan, scratch.path());
+    // The commit object itself: `git log` shows no parent at the cut in either case.
+    let oldest = clone.git(&["cat-file", "commit", "HEAD~2"]);
+    assert!(
+        oldest.lines().any(|line| line.starts_with("parent ")),
+        "the branch lost its older history:\n{oldest}"
+    );
+    assert_cut_off(&refused);
+    assert_eq!(clone.rev_parse("HEAD"), before);
+    assert_eq!(open(&clone).operation().unwrap(), Operation::None);
+    scratch.assert_empty();
+}
+
+#[test]
+fn a_shallow_clones_history_above_the_cut_can_be_edited() {
+    let clone = shallow(3);
+    let cut = oid(&clone, "HEAD~2");
+    let mut plan = open(&clone).history_plan(Some(cut)).unwrap();
+    plan.reword(0, "Add c, reworded\n".to_owned()).unwrap();
+    edit(&clone, &plan);
+    assert_eq!(message(&clone, "HEAD~1"), "Add c, reworded\n");
+    assert_eq!(oid(&clone, "HEAD~2"), cut);
+}
+
+#[test]
+fn a_root_at_the_depth_of_a_shallow_clone_can_be_edited() {
+    // git lists the root as cut off here, though it has no parent to lose.
+    let clone = shallow(5);
+    let root = clone.rev_parse("HEAD~4");
+    let listed = std::fs::read_to_string(clone.path().join(".git/shallow")).unwrap();
+    assert_eq!(listed.trim(), root.trim());
+    let mut plan = open(&clone).history_plan(None).unwrap();
+    plan.reword(0, "Start\n".to_owned()).unwrap();
+    edit(&clone, &plan);
+    assert_eq!(message(&clone, "HEAD~4"), "Start\n");
 }
 
 #[test]
