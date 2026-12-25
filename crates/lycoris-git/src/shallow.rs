@@ -119,9 +119,9 @@ impl Repository {
         })
     }
 
-    /// Refuses ([`GitError::Refused`]) to revert or pick `commits` when a shallow clone's
-    /// history is cut at one of them. git reads such a commit as a root that brought every file
-    /// it holds, so a revert would delete them all and a pick bring them all.
+    /// Refuses ([`GitError::Refused`]) to revert, pick or replay `commits` when a shallow
+    /// clone's history is cut at one of them. git reads such a commit as a root that brought
+    /// every file it holds, so a revert would delete them all, a pick or a rebase bring them all.
     pub(crate) fn refuse_change_at_cut(&self, commits: &[Oid]) -> Result<(), GitError> {
         for oid in commits {
             if self.is_cut_at(*oid)? {

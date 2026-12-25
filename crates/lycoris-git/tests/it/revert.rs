@@ -1,6 +1,6 @@
 //! `revert`, checked against git reverting the same commit.
 
-use lycoris_git::{GitError, IntegrationOutcome, Operation};
+use lycoris_git::{GitError, IntegrationOutcome, Operation, RebaseRequest};
 use lycoris_testkit::TestRepo;
 
 use crate::history_edit::{assert_refused_at_cut, shallow_of};
@@ -189,4 +189,52 @@ fn commits_above_the_cut_and_a_real_root_are_reverted_and_picked() {
     let root = shallow_of(&TestRepo::script("write a.txt a\ncommit only"), 1);
     open(&root).revert(oid(&root, "HEAD"), None).unwrap();
     assert_eq!(root.git(&["ls-files"]), "");
+}
+
+fn rebase(clone: &TestRepo, onto: &str) -> Result<IntegrationOutcome, GitError> {
+    open(clone).rebase(&RebaseRequest {
+        onto: oid(clone, onto),
+        update_refs: false,
+        autostash: false,
+    })
+}
+
+/// Without a common commit a rebase replays the cut commit too, as a root: the file that
+/// `main` dropped came back on top of it.
+#[test]
+fn a_rebase_never_replays_the_commit_a_shallow_clone_is_cut_at() {
+    let clone = depth_one();
+    clone.run("switch side\nwrite own.txt o\ncommit own");
+    let before = clone.rev_parse("HEAD");
+    let outcome = rebase(&clone, "main");
+    let files = clone.git(&["ls-files"]);
+    assert_eq!(clone.rev_parse("HEAD"), before, "{outcome:?}: {files:?}");
+    assert_refused_at_cut(&outcome.unwrap_err());
+    assert_eq!(open(&clone).operation().unwrap(), Operation::None);
+}
+
+#[test]
+fn a_rebase_above_the_cut_or_of_a_real_root_is_done() {
+    let clone = depth_one();
+    clone
+        .run("switch -c next\nwrite n.txt n\ncommit next\nswitch main\nwrite m.txt m\ncommit more");
+    let up_to_date = rebase(&clone, "main~1").unwrap();
+    assert_eq!(up_to_date, IntegrationOutcome::UpToDate);
+    let main = oid(&clone, "main");
+    clone.run("switch next");
+    rebase(&clone, "main").unwrap();
+    assert_eq!(clone.git(&["ls-files"]), "a.txt\nm.txt\nn.txt\n");
+    assert_eq!(oid(&clone, "HEAD~1"), main);
+    // A fast-forward.
+    clone.run("switch main");
+    let next = oid(&clone, "next");
+    let forward = rebase(&clone, "next").unwrap();
+    assert_eq!(forward, IntegrationOutcome::Done { head: next });
+    // git may list this root with the cut-off commits, but no parent of it is missing.
+    let root = shallow_of(&TestRepo::script("write a.txt a\ncommit only"), 1);
+    root.git(&["switch", "-q", "--orphan", "other"]);
+    root.run("write b.txt b\ncommit other");
+    root.run("switch main");
+    rebase(&root, "other").unwrap();
+    assert_eq!(root.git(&["ls-files"]), "a.txt\nb.txt\n");
 }
