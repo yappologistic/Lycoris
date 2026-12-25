@@ -20,31 +20,26 @@
 //! infinite (`GENERATION_NUMBER_INFINITY`) and their date is the committer time in the object,
 //! read unsigned (`parse_timestamp` is `strtoumax`, so a date before 1970 counts as a very new
 //! one). A commit-graph is closed under parents, so only the commits above it are read; the
-//! walk below it stays incremental. Without a graph the whole history is read before the first
-//! commit, as any walk without generations must. History, the graphless search
+//! walk below it stays incremental. Without a graph the whole history is needed before the
+//! first commit, as for any walk without generations: the first walk reads it, and later ones
+//! find it in memory ([`super::commits`]). History, the graphless search
 //! (`crate::search`) and `git log --topo-order` then list every history in the same order,
 //! tied dates included.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::HashSet;
+use std::collections::binary_heap::{BinaryHeap, PeekMut};
+use std::sync::Arc;
 
 use gix::commitgraph::{Graph, Position};
 use gix::objs::Find as _;
 
-use crate::{GitError, Oid};
+use super::Walked;
+use super::commits::{CommitCache, Commits, plain_time};
+use crate::{GitError, Interrupt, Oid};
 
 /// The generation of a commit the graph does not hold.
 const INFINITY: u64 = u64::MAX;
-
-/// A commit the walk read as an object because the graph does not hold it. Its node number is
-/// the graph's commit count plus its index in [`GraphTopo::above`].
-struct Above {
-    id: gix::ObjectId,
-    /// The committer time as git keeps it (module docs).
-    commit_time: u64,
-    /// Its parents' node numbers, first parent first.
-    parents: Vec<u32>,
-}
 
 /// The topological walk over one commit-graph; see the module docs.
 ///
@@ -57,7 +52,7 @@ pub(super) struct GraphTopo {
     /// How many commits the graph holds: the first node number of [`GraphTopo::above`].
     in_graph: u32,
     /// The commits read as objects (module docs).
-    above: Vec<Above>,
+    above: Arc<Commits>,
     /// Whether generations are corrected commit dates (v2) rather than topological levels.
     corrected_dates: bool,
     /// Per node: 0 while the in-degree walk has not reached the commit, else one more
@@ -66,6 +61,9 @@ pub(super) struct GraphTopo {
     indegree: Vec<u32>,
     /// Per node: whether the in-degree walk has queued the commit (it is queued once).
     queued: Vec<bool>,
+    /// The commits of the in-degree walk's frontier the graph does not hold. Their generation
+    /// is infinite, so each pass takes them all, before any in `frontier`.
+    unordered: Vec<u32>,
     /// The in-degree walk's frontier, highest generation first (git's `indegree_queue`).
     frontier: BinaryHeap<Frontier>,
     /// How many commits entered `frontier`, for its insertion-order tie-break.
@@ -92,29 +90,40 @@ struct Frontier {
 impl GraphTopo {
     /// Starts a walk from `tips`, in the order they were given (duplicates after the first
     /// are ignored). The commits `graph` does not hold are read through `objects` now, down
-    /// to the graph (module docs); a missing one is [`GitError::NotFound`].
+    /// to the graph (module docs), or come from `cache` when there is no graph; a missing one
+    /// is [`GitError::NotFound`]. `interrupt` stops the reading with [`GitError::Cancelled`].
     pub(super) fn new(
         graph: Option<Graph>,
+        cache: &CommitCache,
         objects: &super::WalkObjects,
         tips: &[gix::ObjectId],
+        interrupt: &Interrupt,
     ) -> Result<GraphTopo, GitError> {
+        let (above, mut positions) = match &graph {
+            Some(graph) => {
+                let (above, positions) = Commits::above(graph, objects, tips, interrupt)?;
+                (Arc::new(above), positions)
+            }
+            None => cache.reachable(objects, tips, interrupt)?,
+        };
         let in_graph = graph.as_ref().map_or(0, Graph::num_commits);
+        let nodes = (in_graph as usize).saturating_add(above.len());
         let mut walk = GraphTopo {
             corrected_dates: graph
                 .as_ref()
                 .is_some_and(Graph::corrected_commit_dates_available),
             graph,
             in_graph,
-            above: Vec::new(),
-            indegree: vec![0; in_graph as usize],
-            queued: vec![false; in_graph as usize],
+            above,
+            indegree: vec![0; nodes],
+            queued: vec![false; nodes],
+            unordered: Vec::new(),
             frontier: BinaryHeap::new(),
             insertions: 0,
             min_generation: INFINITY,
             ready: Vec::new(),
             parents: Vec::new(),
         };
-        let mut positions = walk.read_above(objects, tips)?;
         // Thousands of tags make thousands of tips: a set keeps the dedup linear.
         let mut seen: HashSet<u32> = HashSet::with_capacity(positions.len());
         positions.retain(|&position| seen.insert(position));
@@ -136,56 +145,17 @@ impl GraphTopo {
         Ok(walk)
     }
 
-    /// The node numbers of `tips`, in their order, after reading every commit reachable from
-    /// them that the graph does not hold into [`GraphTopo::above`].
-    fn read_above(
-        &mut self,
-        objects: &super::WalkObjects,
-        tips: &[gix::ObjectId],
-    ) -> Result<Vec<u32>, GitError> {
-        let mut nodes: HashMap<gix::ObjectId, u32> = HashMap::new();
-        let mut pending: Vec<u32> = Vec::new();
-        let mut node_of = |walk: &mut GraphTopo, id: &gix::ObjectId, pending: &mut Vec<u32>| {
-            if let Some(Position(position)) = walk.graph.as_ref().and_then(|g| g.lookup(id)) {
-                return position;
-            }
-            *nodes.entry(*id).or_insert_with(|| {
-                let node = walk
-                    .in_graph
-                    .saturating_add(u32::try_from(walk.above.len()).unwrap_or(u32::MAX));
-                walk.above.push(Above {
-                    id: *id,
-                    commit_time: 0,
-                    parents: Vec::new(),
-                });
-                walk.indegree.push(0);
-                walk.queued.push(false);
-                pending.push(node);
-                node
-            })
-        };
-        let positions: Vec<u32> = tips
-            .iter()
-            .map(|tip| node_of(self, tip, &mut pending))
-            .collect();
-        let (mut buffer, mut parent_ids) = (Vec::new(), Vec::new());
-        while let Some(node) = pending.pop() {
-            let index = (node - self.in_graph) as usize;
-            let id = self
-                .above
-                .get(index)
-                .map(|above| above.id)
-                .ok_or_else(outside)?;
-            let commit_time = read_object(objects, &id, &mut parent_ids, &mut buffer)?;
-            let parents = parent_ids
-                .iter()
-                .map(|parent| node_of(self, parent, &mut pending))
-                .collect();
-            let above = self.above.get_mut(index).ok_or_else(outside)?;
-            above.commit_time = commit_time;
-            above.parents = parents;
-        }
-        Ok(positions)
+    /// How many commits the walk took from objects instead of the graph.
+    pub(super) fn commits_above(&self) -> usize {
+        self.above.len()
+    }
+
+    /// How many commits the walk lists from its start to its end, when that is known before
+    /// the end: without a graph, where the whole history is in memory.
+    pub(super) fn total(&self) -> Option<usize> {
+        self.graph
+            .is_none()
+            .then(|| self.queued.iter().filter(|&&queued| queued).count())
     }
 
     /// Whether `graph` holds every one of `tips`. When one is missing (a commit made after the
@@ -196,11 +166,11 @@ impl GraphTopo {
 
     /// The next commit in topological order: its id and its parents' ids, first parent first.
     ///
-    /// No committer time comes with it: the graph's date is the low 34 bits of git's, so a
+    /// The committer time comes only with a commit read as an object: the graph's date is the low 34 bits of git's, so a
     /// commit dated before 1697 or after 2514 (a negative, or a milliseconds-for-seconds
     /// mistake) aliases a date in range, and no value read from the graph alone can tell.
     /// A search by date reads the commit.
-    pub(super) fn next(&mut self) -> Result<Option<(gix::ObjectId, Vec<Oid>)>, GitError> {
+    pub(super) fn next(&mut self) -> Result<Option<Walked>, GitError> {
         let Some(position) = self.ready.pop() else {
             return Ok(None);
         };
@@ -224,18 +194,27 @@ impl GraphTopo {
             .map(|&parent| self.id(parent).map(Oid::from))
             .collect::<Result<_, _>>()?;
         self.parents = parents;
-        Ok(Some((id, parent_ids)))
+        let commit_time = self.above.time(position).and_then(plain_time);
+        Ok(Some(Walked {
+            id,
+            parents: parent_ids,
+            commit_time,
+        }))
     }
 
     /// Extends the in-degrees down to generation `cutoff`: every queued commit at or above
     /// it counts once in each parent's in-degree, and the parents join the frontier.
     fn compute_indegrees(&mut self, cutoff: u64) -> Result<(), GitError> {
-        while self
-            .frontier
-            .peek()
-            .is_some_and(|top| top.generation >= cutoff)
-        {
-            let Some(Frontier { position, .. }) = self.frontier.pop() else {
+        loop {
+            let position = if let Some(position) = self.unordered.pop() {
+                position
+            } else if let Some(top) = self
+                .frontier
+                .peek_mut()
+                .filter(|top| top.generation >= cutoff)
+            {
+                PeekMut::pop(top).position
+            } else {
                 break;
             };
             self.read_parents(position)?;
@@ -257,6 +236,10 @@ impl GraphTopo {
             return Ok(());
         }
         *queued = true;
+        if position >= self.in_graph {
+            self.unordered.push(position);
+            return Ok(());
+        }
         self.frontier.push(Frontier {
             generation: self.generation(position)?,
             commit_time: self.commit_time(position),
@@ -271,24 +254,16 @@ impl GraphTopo {
     fn read_parents(&mut self, position: u32) -> Result<(), GitError> {
         self.parents.clear();
         let Some(graph) = self.graph.as_ref().filter(|_| position < self.in_graph) else {
-            let index = position.checked_sub(self.in_graph).ok_or_else(outside)?;
-            let above = self.above.get(index as usize).ok_or_else(outside)?;
-            self.parents.extend_from_slice(&above.parents);
-            return Ok(());
+            return self
+                .above
+                .parents(position, &mut self.parents)
+                .ok_or_else(outside);
         };
         for parent in graph.commit_at(Position(position)).iter_parents() {
             let Position(parent) = parent.map_err(corrupt)?;
             self.parents.push(parent);
         }
         Ok(())
-    }
-
-    /// The commit read as an object at node `position` (at or above the graph's count).
-    fn above_commit(&self, position: u32) -> Result<&Above, GitError> {
-        position
-            .checked_sub(self.in_graph)
-            .and_then(|index| self.above.get(index as usize))
-            .ok_or_else(outside)
     }
 
     /// The in-degree of `position`. Positions are read from the graph itself, so one outside
@@ -316,23 +291,21 @@ impl GraphTopo {
     fn commit_time(&self, position: u32) -> u64 {
         match self.graph.as_ref().filter(|_| position < self.in_graph) {
             Some(graph) => graph.commit_at(Position(position)).committer_timestamp(),
-            None => self
-                .above_commit(position)
-                .map_or(0, |above| above.commit_time),
+            None => self.above.time(position).unwrap_or(0),
         }
     }
 
     fn id(&self, position: u32) -> Result<gix::ObjectId, GitError> {
         match self.graph.as_ref().filter(|_| position < self.in_graph) {
             Some(graph) => Ok(graph.id_at(Position(position)).to_owned()),
-            None => Ok(self.above_commit(position)?.id),
+            None => self.above.id(position).ok_or_else(outside),
         }
     }
 }
 
 /// Reads the commit `id` as an object: its parents into `parents` (first parent first) and
 /// its committer time as git keeps it (module docs).
-fn read_object(
+pub(super) fn read_object(
     objects: &super::WalkObjects,
     id: &gix::ObjectId,
     parents: &mut Vec<gix::ObjectId>,
