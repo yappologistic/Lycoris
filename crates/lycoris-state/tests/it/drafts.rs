@@ -354,6 +354,11 @@ fn two_instances_keep_each_others_drafts(cx: &mut TestAppContext) {
 
 /// A draft written while the computer's clock ran a day ahead, which has been set right since.
 fn draft_from_tomorrow(db: &DataDb, body: &str) {
+    stored_draft(db, body, Utc::now() + chrono::TimeDelta::days(1));
+}
+
+/// The draft of `comment(1)` in the database, saved at `at`.
+fn stored_draft(db: &DataDb, body: &str, at: DateTime<Utc>) {
     let key = DraftRowKey::Item(ItemDraftKey {
         account: AccountKey {
             host: "github.com".into(),
@@ -369,7 +374,7 @@ fn draft_from_tomorrow(db: &DataDb, body: &str) {
     db.write_drafts(&[DraftChange::Save {
         key: &key,
         record: &record,
-        updated_at: Utc::now() + chrono::TimeDelta::days(1),
+        updated_at: at,
     }])
     .unwrap();
 }
@@ -440,5 +445,33 @@ fn a_change_before_the_drafts_are_read_wins_after_the_clock_was_set_back(cx: &mu
 
         let reopened = store_in_new_app(&paths, cx);
         assert_eq!(get(&reopened, &key, cx), typed);
+    }
+}
+
+/// What another window saved after a change made in those first moments is newer, and stays.
+#[gpui::test]
+fn another_windows_later_draft_outlives_a_change_before_the_drafts_are_read(
+    cx: &mut TestAppContext,
+) {
+    for typed in [None, Some(Draft::text("typed before"))] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        let key = comment(1);
+        let store = cx.new(|cx| DraftStore::new(db.clone(), cx));
+        store.update(cx, |store, cx| match typed {
+            None => store.clear(&key, cx),
+            Some(draft) => store.set(key.clone(), draft, cx),
+        });
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        stored_draft(&db, "the other window's", Utc::now());
+        cx.run_until_parked();
+        cx.executor().advance_clock(DRAFT_SAVE_DELAY);
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(
+            get(&reopened, &key, cx),
+            Some(Draft::text("the other window's"))
+        );
     }
 }

@@ -494,6 +494,7 @@ impl DraftStore {
             tracing::warn!(%error, "could not read the saved drafts");
             Vec::new()
         });
+        let now = Utc::now();
         for row in rows {
             let Some(key) = draft_key(&row.key) else {
                 tracing::debug!(key = ?row.key, "skipping a draft of a kind this build does not know");
@@ -506,12 +507,13 @@ impl DraftStore {
                     continue;
                 }
             };
-            // Before the read, memory holds only what was typed since start: newer. A row that
-            // says otherwise was written before the clock was set back, and would win in the
-            // database over that change: the change is written again, as old as the row.
+            // Before the read, memory holds only what was typed since start. A row dated later
+            // than now was written before the clock was set back, and would win in the
+            // database over that change: the change is written again, as old as the row. A row
+            // that is only later than the change is another window's, and wins there.
             let typed = self.drafts.get_mut(&key).map(|kept| &mut kept.updated_at);
             if let Some(changed_at) = typed.or_else(|| self.cleared_before_load.get_mut(&key)) {
-                if *changed_at < row.updated_at {
+                if row.updated_at > now {
                     *changed_at = row.updated_at;
                     self.unsaved.insert(key, row.updated_at);
                 }
