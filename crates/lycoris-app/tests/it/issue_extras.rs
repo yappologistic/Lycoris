@@ -615,6 +615,63 @@ fn a_refused_lock_rolls_back_and_says_why(cx: &mut TestAppContext) {
     );
 }
 
+/// Issue #12, pinned or not as `isPinned` says.
+fn detail_12_pinned(pinned: bool) -> String {
+    edited(&detail_12(None, false), |data| {
+        data["repository"]["issue"]["isPinned"] = json!(pinned);
+    })
+}
+
+/// The answer to one of the two pin mutations about #12.
+fn pin_write(operation: &str, field: &str, pinned: bool) -> String {
+    let answer: Value = serde_json::from_str(&detail_12(None, false)).unwrap();
+    let id = &answer["response"]["body"]["data"]["repository"]["issue"]["id"];
+    graphql(
+        operation,
+        json!({ "id": id }),
+        json!({ field: { "issue": { "isPinned": pinned } } }),
+    )
+}
+
+#[gpui::test]
+fn an_issue_is_pinned_from_its_menu_and_unpinned_from_the_palette(cx: &mut TestAppContext) {
+    let (_app, transport, cx) = signed_in(
+        widgets(),
+        vec![
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+            detail_probe(12),
+            detail_12_pinned(false),
+            pin_write("PinIssue", "pinIssue", true),
+            detail_probe(12),
+            detail_12_pinned(true),
+            // The list's pinned section is read again.
+            probe(),
+            list_with_pinned(),
+            pin_write("UnpinIssue", "unpinIssue", false),
+            detail_probe(12),
+            detail_12_pinned(false),
+            probe(),
+            open_page(&[row(12, "The widget stops spinning")], true),
+        ],
+        cx,
+    );
+    open_12(cx);
+    click("issue-more", cx);
+    // Pin, Lock, Close as duplicate.
+    press("end up up enter", cx);
+    assert_eq!(operations(&transport, "PinIssue").len(), 1);
+    assert_eq!(operations(&transport, "IssueList").len(), 2);
+    assert!(!drawn("issue-detail-error", cx));
+
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("Unpin issue");
+    press("enter", cx);
+    assert_eq!(operations(&transport, "UnpinIssue").len(), 1);
+    assert_eq!(operations(&transport, "IssueList").len(), 3);
+    assert!(!drawn("issue-detail-error", cx));
+}
+
 // ---------------------------------------------------------------------------------------
 // Edit history
 

@@ -271,6 +271,7 @@ The current branch's pull request and its checks sit in the title bar.
 - Comment, close with a reason, reopen and lock.
 - Rename an issue in place: click its title or press `F2`.
 - Create a branch for an issue, linked on GitHub when you may.
+- Pin an issue above the list, or unpin it, from its `⋯` menu or the palette when you may write to the repository; GitHub keeps at most three pinned.
 - Issue types, pinned issues, sub-issues, dependencies and field values are shown.
   The arrow keys reach the pinned issues too.
 

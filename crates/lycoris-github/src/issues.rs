@@ -378,6 +378,12 @@ pub struct IssueDetail {
     /// Locked conversations take comments only from collaborators: `Some` with GitHub's
     /// reason when locked ([`LockReason::Unknown`] when it gave none).
     pub locked: Option<LockReason>,
+    /// Whether it is pinned above the repository's issue list; `None` when the server did not
+    /// say (the basic document leaves it out).
+    pub pinned: Option<bool>,
+    /// The viewer's notification subscription; `None` when they cannot change it (signed in
+    /// with a token GitHub does not let subscribe) or in an answer cached before it was read.
+    pub subscription: Option<Subscription>,
     /// Reactions on the description.
     pub reactions: Vec<Reaction>,
     /// The conversation, oldest first (up to [`MAX_ISSUE_TIMELINE_PAGES`] pages of 100).
@@ -755,6 +761,35 @@ impl Client {
                 source,
             })?;
         Ok((merged.detail()?, raw))
+    }
+}
+
+impl WriteRequest {
+    /// Pins the issue with node id `issue_id` above its repository's issue list (GraphQL
+    /// only). GitHub refuses a fourth pinned issue.
+    pub fn pin_issue(issue_id: &str) -> WriteRequest {
+        issue_mutation(
+            "PinIssue",
+            include_str!("graphql/pin_issue.graphql"),
+            issue_id,
+        )
+    }
+
+    /// Unpins the issue with node id `issue_id`.
+    pub fn unpin_issue(issue_id: &str) -> WriteRequest {
+        issue_mutation(
+            "UnpinIssue",
+            include_str!("graphql/unpin_issue.graphql"),
+            issue_id,
+        )
+    }
+}
+
+fn issue_mutation(operation: &str, document: &str, id: &str) -> WriteRequest {
+    WriteRequest::GraphQl {
+        operation: operation.to_owned(),
+        document: document.to_owned(),
+        variables: serde_json::json!({ "id": id }),
     }
 }
 
@@ -1257,6 +1292,12 @@ struct WireIssue {
     updated_at: DateTime<Utc>,
     last_edited_at: Option<DateTime<Utc>>,
     locked: bool,
+    #[serde(default)]
+    is_pinned: Option<bool>,
+    #[serde(default)]
+    viewer_can_subscribe: bool,
+    #[serde(default)]
+    viewer_subscription: Option<Subscription>,
     active_lock_reason: Option<LockReason>,
     labels: Option<WireNodes<Label>>,
     assignees: WireNodes<Actor>,
@@ -1373,6 +1414,10 @@ impl DetailData {
             locked: issue
                 .locked
                 .then(|| issue.active_lock_reason.unwrap_or(LockReason::Unknown)),
+            pinned: issue.is_pinned,
+            subscription: issue
+                .viewer_subscription
+                .filter(|_| issue.viewer_can_subscribe),
             reactions: reactions(issue.reaction_groups),
             timeline,
             timeline_total: issue.timeline_items.total_count,

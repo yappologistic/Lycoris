@@ -52,7 +52,7 @@ use lycoris_ui::{
 
 use super::actions::{
     Back, Close, CloseNotPlanned, Comment as CommentAction, CopyLink, CreateBranch, EditTitle,
-    OpenIssue, OpenOnGitHub, Reopen,
+    OpenIssue, OpenOnGitHub, Pin, Reopen, Unpin,
 };
 use super::branch::{BranchTarget, LinkTarget};
 use super::row::item_state;
@@ -80,6 +80,8 @@ pub(crate) enum DetailEvent {
         /// Its new state.
         state: IssueState,
     },
+    /// GitHub pinned or unpinned the issue: the list's pinned section is out of date.
+    PinsChanged,
 }
 
 /// One issue's view.
@@ -1114,6 +1116,9 @@ impl IssueDetailView {
                 .shown_summary(cx)
                 .is_some_and(|summary| summary.state.is_open()))
         .then(|| cx.entity().downgrade());
+        let pin = self
+            .can_pin(cx)
+            .map(|pinned| (pinned, cx.entity().downgrade()));
         // Lock and Unlock for write access; `Some(locked)` when offered.
         let lock = self
             .detail(cx)
@@ -1137,18 +1142,30 @@ impl IssueDetailView {
             } else {
                 menu
             };
+            let menu = if pin.is_some() || lock.is_some() {
+                menu.separator()
+            } else {
+                menu
+            };
+            let menu = match pin {
+                Some((pinned, view)) => {
+                    let label = if pinned { "Unpin issue" } else { "Pin issue" };
+                    menu.entry(MenuEntry::new(label, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.set_pinned(!pinned, cx));
+                    }))
+                }
+                None => menu,
+            };
             let menu = match lock {
                 Some((true, view)) => {
-                    menu.separator()
-                        .entry(MenuEntry::new(lock::UNLOCK_ENTRY, move |_, cx| {
-                            let _ = view.update(cx, |view, cx| view.set_locked(None, cx));
-                        }))
+                    menu.entry(MenuEntry::new(lock::UNLOCK_ENTRY, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.set_locked(None, cx));
+                    }))
                 }
                 Some((false, view)) => {
-                    menu.separator()
-                        .entry(MenuEntry::new(lock::LOCK_ENTRY, move |window, cx| {
-                            let _ = view.update(cx, |view, cx| view.open_lock_dialog(window, cx));
-                        }))
+                    menu.entry(MenuEntry::new(lock::LOCK_ENTRY, move |window, cx| {
+                        let _ = view.update(cx, |view, cx| view.open_lock_dialog(window, cx));
+                    }))
                 }
                 None => menu,
             };
@@ -1206,6 +1223,43 @@ impl IssueDetailView {
         // The outcome shows through the scope (`WriteFailed` rolls the edit back).
         if let Some(task) = self.send(label, request, move |detail| detail.locked = locked, cx) {
             task.detach();
+        }
+    }
+
+    /// Whether the issue is pinned, when the viewer may change that (write access, as GitHub
+    /// asks for); `None` also on a server that does not say.
+    fn can_pin(&self, cx: &App) -> Option<bool> {
+        self.detail(cx)
+            .filter(|detail| lock::can_lock(detail.viewer.permission))
+            .and_then(|detail| detail.pinned)
+    }
+
+    /// Pins the issue above the repository's issue list, or unpins it. A refusal (GitHub keeps
+    /// at most three pinned) shows under the title.
+    pub(crate) fn set_pinned(&mut self, pinned: bool, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.detail(cx).map(|detail| detail.id.clone()) else {
+            return;
+        };
+        let (label, request) = if pinned {
+            (
+                format!("Pin #{}", self.number),
+                WriteRequest::pin_issue(&id),
+            )
+        } else {
+            (
+                format!("Unpin #{}", self.number),
+                WriteRequest::unpin_issue(&id),
+            )
+        };
+        let edit = move |detail: &mut IssueDetail| detail.pinned = Some(pinned);
+        if let Some(task) = self.send(label, request, edit, cx) {
+            cx.spawn(async move |this, cx| {
+                if task.await.is_ok() {
+                    this.update(cx, |_, cx| cx.emit(DetailEvent::PinsChanged))
+                        .ok();
+                }
+            })
+            .detach();
         }
     }
 
@@ -1500,6 +1554,7 @@ impl Render for IssueDetailView {
         // Close and reopen are handled only while the viewer may make that change, so the
         // palette offers exactly what the composer's buttons offer.
         let can = |change: StateChange| self.composer_changes.contains(&change);
+        let pin = self.can_pin(cx);
         let (close, close_not_planned, reopen) = (
             can(StateChange::CloseCompleted),
             can(StateChange::CloseNotPlanned),
@@ -1523,6 +1578,12 @@ impl Render for IssueDetailView {
             .on_action(cx.listener(|this, _: &EditTitle, window, cx| {
                 this.edit_title(window, cx);
             }))
+            .when(pin == Some(false), |detail| {
+                detail.on_action(cx.listener(|this, _: &Pin, _, cx| this.set_pinned(true, cx)))
+            })
+            .when(pin == Some(true), |detail| {
+                detail.on_action(cx.listener(|this, _: &Unpin, _, cx| this.set_pinned(false, cx)))
+            })
             .when(close, |detail| {
                 detail.on_action(cx.listener(|this, _: &Close, _, cx| {
                     this.change_state(StateChange::CloseCompleted, cx);
