@@ -871,3 +871,25 @@ fn a_rows_menu_closes_when_its_thread_leaves_the_listing(cx: &mut TestAppContext
         "nothing was written"
     );
 }
+
+/// The next row moves up to where the first one was; it stays.
+#[gpui::test]
+fn a_double_click_on_done_takes_one_thread(cx: &mut TestAppContext) {
+    let first = thread("91", "Release", 12, "subscribed", true, 20);
+    let second = thread("92", "Release", 13, "subscribed", true, 10);
+    let exchanges = vec![
+        viewer(),
+        listing(None, "W/\"e1\"", &[first, second]),
+        thread_write("DELETE", "91", 204),
+        not_modified("W/\"e1\""),
+    ];
+    let (_shell, transport, cx) = open_inbox_app(&exchanges, cx);
+    sign_in(cx);
+    cx.simulate_keystrokes("ctrl-6");
+    cx.run_until_parked();
+
+    crate::support::double_click("inbox-row-0-done", cx);
+    assert_eq!(shown(cx), ["92"]);
+    advance(cx, 8);
+    assert_eq!(sent(&transport), ["DELETE /notifications/threads/91"]);
+}

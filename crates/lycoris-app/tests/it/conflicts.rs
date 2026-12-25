@@ -17,7 +17,7 @@ use lycoris_git::{ConflictKind, Resolution};
 use lycoris_testkit::TestRepo;
 
 use crate::operations::{banners, conflict_panel, refresh};
-use crate::support::TestApp;
+use crate::support::{TestApp, double_click, double_click_at};
 
 /// `feature` has two commits changing `a.txt`, `main` changed it too; the rebase of `feature`
 /// onto `main` has stopped at the first commit.
@@ -888,4 +888,24 @@ fn a_failing_merge_tool_leaves_the_conflict_and_says_what_it_reported(cx: &mut T
         toast.detail
     );
     assert!(toast.undo.is_none(), "nothing changed, nothing to undo");
+}
+
+/// The next conflicted file moves up to where the resolved one was; it stays as it is.
+#[gpui::test]
+fn a_double_click_on_a_side_resolves_one_file(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(MERGE_STOPPED_TWICE, cx);
+    cx.run_until_parked();
+    let actions = cx.debug_bounds("conflict-actions").unwrap();
+    let first_button = actions.origin + gpui::point(gpui::px(16.), gpui::px(12.));
+    double_click_at(first_button, cx);
+    assert_eq!(unmerged(&app), "b.txt\n");
+}
+
+/// The rebase stops again at the next commit, whose changes a second skip would drop too.
+#[gpui::test]
+fn a_double_click_on_skip_skips_one_commit(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(REBASE_STOPPED, cx);
+    cx.run_until_parked();
+    double_click("conflicts-skip", cx);
+    assert_eq!(unmerged(&app), "a.txt\n", "two commits were skipped");
 }

@@ -617,7 +617,7 @@ impl ConflictPanel {
                     .ghost()
                     .size(ButtonSize::Sm)
                     .disabled(!is_available(&model, Control::Skip, cx))
-                    .on_click({
+                    .on_first_click({
                         let model = model.clone();
                         move |_, window, cx| run_control(&model, Control::Skip, window, cx)
                     }),
@@ -629,7 +629,9 @@ impl ConflictPanel {
                 .primary()
                 .size(ButtonSize::Sm)
                 .disabled(!can_continue)
-                .on_click(move |_, window, cx| run_control(&model, Control::Continue, window, cx));
+                .on_first_click(move |_, window, cx| {
+                    run_control(&model, Control::Continue, window, cx);
+                });
             if can_continue {
                 button
             } else {
@@ -651,7 +653,9 @@ impl ConflictPanel {
                 let shortcut = self.shortcut(resolution, window, cx);
                 let button = Button::new(("conflict-choice", index), label.clone())
                     .size(ButtonSize::Sm)
-                    .on_click(cx.listener(move |panel, _, _, cx| panel.resolve(resolution, cx)));
+                    .on_first_click(
+                        cx.listener(move |panel, _, _, cx| panel.resolve(resolution, cx)),
+                    );
                 match shortcut {
                     Some(shortcut) => button.tooltip(label, Some(shortcut)),
                     None => button,
@@ -676,7 +680,7 @@ impl ConflictPanel {
             let mut mark = Button::new("conflict-mark-resolved", "Mark resolved")
                 .size(ButtonSize::Sm)
                 .disabled(markers)
-                .on_click(cx.listener(|panel, _, _, cx| {
+                .on_first_click(cx.listener(|panel, _, _, cx| {
                     panel.resolve(Resolution::MarkResolved, cx);
                 }));
             if markers {

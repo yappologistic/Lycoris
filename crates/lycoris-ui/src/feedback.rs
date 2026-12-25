@@ -214,7 +214,8 @@ const SECONDARY_IDS: [&str; BANNER_MAX_SECONDARY_ACTIONS] = ["action", "action-2
 /// you don't have.", "Offline. Showing data from 14:02."). Most banners offer one secondary
 /// button ("Pull"); an operation in progress offers its next step as the primary button and
 /// up to two alternatives ("Continue rebase", "Skip commit", "Abort rebase"). The
-/// primary button comes first. Tests find the banner by its id (the debug selector) and a
+/// primary button comes first. A double click counts once: the banner of the next step may be
+/// there for the second click. Tests find the banner by its id (the debug selector) and a
 /// button by the debug selector `banner-action:<label>`.
 #[derive(IntoElement)]
 pub struct Banner {
@@ -300,7 +301,7 @@ impl RenderOnce for Banner {
                 Button::new((id.clone(), "primary"), label.clone())
                     .primary()
                     .size(ButtonSize::Sm)
-                    .on_click(handler),
+                    .on_first_click(handler),
             )
         });
         let secondary =
@@ -312,7 +313,7 @@ impl RenderOnce for Banner {
                         &label,
                         Button::new((id.clone(), name), label.clone())
                             .size(ButtonSize::Sm)
-                            .on_click(handler),
+                            .on_first_click(handler),
                     )
                 });
         let selector = id.to_string();

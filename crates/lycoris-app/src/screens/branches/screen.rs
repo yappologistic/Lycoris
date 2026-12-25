@@ -899,7 +899,7 @@ impl BranchesScreen {
                         let (model, tag) = (model.clone(), tag.clone());
                         Button::new(id, label.to_owned())
                             .size(ButtonSize::Sm)
-                            .on_click(move |_, _, cx| f(&model, &tag, cx))
+                            .on_first_click(move |_, _, cx| f(&model, &tag, cx))
                     };
                 let has_remote = !snapshot.remotes.is_empty();
                 let buttons = vec![

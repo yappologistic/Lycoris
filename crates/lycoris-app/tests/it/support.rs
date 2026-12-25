@@ -313,3 +313,31 @@ pub(crate) fn reads_after_writes(transport: &ReplayTransport, path: &str) -> Vec
     }
     writes
 }
+
+/// Double-clicks at `position`, with the app idle again before the second click.
+pub(crate) fn double_click_at(position: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+    let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::none());
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            modifiers,
+            button,
+            click_count,
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// [`double_click_at`] the centre of what is drawn as `selector`.
+pub(crate) fn double_click(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds(selector);
+    let bounds = bounds.unwrap_or_else(|| panic!("`{selector}` is drawn"));
+    double_click_at(bounds.center(), cx);
+}
