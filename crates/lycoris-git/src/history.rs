@@ -559,9 +559,12 @@ impl Repository {
         let repo = self.gix();
         let tips: Vec<gix::ObjectId> = refs.tips(scope).into_iter().map(Into::into).collect();
         let objects = WalkObjects::new(&repo)?;
-        let commit_graph = repo
-            .commit_graph_if_enabled()
-            .map_err(|error| GitError::gix("cannot read the commit-graph", error))?;
+        // A file git cannot use as a commit-graph (cut short, garbled) is ignored, as git
+        // ignores it.
+        let commit_graph = repo.commit_graph_if_enabled().unwrap_or_else(|error| {
+            tracing::debug!(%error, "cannot read the commit-graph; walking without it");
+            None
+        });
         let order = match commit_graph {
             Some(graph) if GraphTopo::covers(&graph, &tips) => {
                 Order::Graph(Box::new(GraphTopo::new(Some(graph), &objects, &tips)?))
