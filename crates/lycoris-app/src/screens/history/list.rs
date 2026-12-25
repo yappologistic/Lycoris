@@ -41,14 +41,15 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bstr::{BStr, ByteSlice as _};
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    uniform_list,
+    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Subscription, Task, UniformListScrollHandle, Window, div,
+    prelude::FluentBuilder as _, uniform_list,
 };
 use lycoris_assets::IconName;
 use lycoris_git::{
@@ -351,6 +352,10 @@ pub(crate) struct CommitList {
     signature_tasks: Vec<Task<()>>,
     /// The rows drawn in the current frame, asked for once it is drawn.
     drawn: DrawnRows,
+    /// The times of the rows on the screen, in Unix seconds, and how each was last written.
+    times: Vec<(i64, SharedString)>,
+    /// Draws the list again when one of `times` reads differently ([`Self::follow_clock`]).
+    _clock: Task<()>,
     /// How the graph gutter was spaced in the last rows drawn, for the working-copy row.
     graph_spacing: GraphSpacing,
     /// The gutter's window of lanes when not every lane fits (`list/graph_scroll.rs`).
@@ -382,6 +387,8 @@ pub(crate) struct CommitList {
     show_task: Option<Task<()>>,
     /// The list's width, set by the screen's splitter.
     width: Pixels,
+    /// How many frames rendered the list ([`CommitList::times_drawn`]).
+    times_drawn: usize,
     /// The rows' author pictures, one URL per email ([`Avatars`]).
     avatars: Avatars,
     /// The loaded pages, for the search to judge from memory.
@@ -486,6 +493,8 @@ impl CommitList {
             signed: 0..0,
             signature_tasks: Vec::new(),
             drawn: DrawnRows::default(),
+            times: Vec::new(),
+            _clock: Self::follow_clock(cx),
             graph_spacing: GraphSpacing::default(),
             graph_scroll: graph_scroll::GraphScroll::default(),
             page_task: None,
@@ -499,6 +508,7 @@ impl CommitList {
             pending_menu: None,
             pending_steps: 0,
             show_task: None,
+            times_drawn: 0,
             width: crate::ui_state::pane_width(
                 LIST_SPLITTER,
                 metrics::HISTORY_LIST_WIDTH,
@@ -712,6 +722,57 @@ impl CommitList {
     /// The list's width.
     pub(crate) fn width(&self) -> Pixels {
         self.width
+    }
+
+    /// The list as an element that draws its last frame again until the list notifies: its rows
+    /// are half of what a History frame costs, and most frames (a commit's message, files and
+    /// signature arriving) are about the other pane. Everything the rows read reaches them:
+    /// the list watches the repository's model and the clock ([`Self::follow_clock`]), and
+    /// themes, settings and shortcuts redraw the whole window.
+    pub(crate) fn element(list: &Entity<Self>, cx: &App) -> gpui::AnyElement {
+        let frame = StyleRefinement::default()
+            .flex_none()
+            .w(list.read(cx).width)
+            .h_full();
+        list.clone().cached(frame).into_any_element()
+    }
+
+    /// Looks every half minute whether a time on the screen reads differently ("now", then
+    /// "1m") and draws the list again only then, so an idle window draws nothing.
+    fn follow_clock(cx: &Context<'_, Self>) -> Task<()> {
+        cx.spawn(async move |list, cx| {
+            loop {
+                cx.background_executor().timer(CLOCK_TICK).await;
+                let looked = list.update(cx, |list, cx| {
+                    let style = crate::clock::date_style(cx);
+                    let passed = list
+                        .times
+                        .iter()
+                        .any(|(time, written)| commit_time(*time, style) != written.as_ref());
+                    if passed {
+                        // Not again until they are drawn: the list may not be on the screen.
+                        list.times.clear();
+                        cx.notify();
+                    }
+                });
+                if looked.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// The times of the rows on the screen as they were last written.
+    pub(crate) fn times_written(&self) -> Vec<SharedString> {
+        self.times
+            .iter()
+            .map(|(_, written)| written.clone())
+            .collect()
+    }
+
+    /// How many times the list was rendered; a frame that reuses its drawing does not count.
+    pub(crate) fn times_drawn(&self) -> usize {
+        self.times_drawn
     }
 
     /// Sets the list's width (the screen's splitter keeps it within its range) and remembers
@@ -1976,7 +2037,7 @@ impl CommitList {
     }
 
     /// The banner offering to write a commit-graph while the active repository's model
-    /// makes the offer. Reading the model here redraws the list when the offer changes.
+    /// makes the offer. The list watches the model, so it is drawn again when the offer changes.
     fn render_commit_graph_offer(&self, cx: &App) -> Option<gpui::AnyElement> {
         let model = self.model(cx)?;
         if model.read(cx).commit_graph_offer() != CommitGraphOffer::Offered {
@@ -2013,6 +2074,8 @@ impl CommitList {
         let model = self.active.model(cx).cloned();
         let colors = cx.theme().colors;
         let focused = self.focus_handle.is_focused(window);
+        let dates = crate::clock::date_style(cx);
+        let mut times = Vec::with_capacity(range.len());
         let spacing = self.graph_spacing_for(range.clone());
         let show_graph = self.show_graph && !self.search.active();
         let head = self.facts.head;
@@ -2046,11 +2109,13 @@ impl CommitList {
             metrics::AVATAR_XS,
             window.scale_factor(),
         );
-        range
+        let rows = range
             .filter_map(|index| {
                 let row = self.shown_row(index)?;
                 let commit = &row.commit;
                 let picture = self.avatars.url(&commit.author.email);
+                let written = SharedString::from(commit_time(commit.author.time, dates));
+                times.push((commit.author.time, written.clone()));
                 let selection = match self.selection {
                     Some(selection) if selection.contains(index) && focused => {
                         RowSelection::Focused
@@ -2061,11 +2126,7 @@ impl CommitList {
                 let mut element = CommitRow::new(
                     ("commit", index),
                     commit.summary.to_str_lossy().into_owned(),
-                    crate::clock::column_time(
-                        commit.author.time,
-                        time::list_time(commit.author.time),
-                        crate::clock::date_style(cx),
-                    ),
+                    written,
                     (commit.author.time, commit.author.offset_seconds),
                 )
                 .author(
@@ -2130,7 +2191,10 @@ impl CommitList {
                 }
                 Some(element)
             })
-            .collect()
+            .collect();
+        // The rows of the frame's last call are the ones on the screen ([`DrawnRows`]).
+        self.times = times;
+        rows
     }
 
     /// The room the rows' ref chips have: [`row::CHIP_SHARE`] of a row's text width (the
@@ -2805,6 +2869,14 @@ fn remote_only_label(count: usize) -> String {
     format!("Show {grouped} remote-only {noun}")
 }
 
+/// How often the list looks whether a time it shows reads differently by now.
+const CLOCK_TICK: Duration = Duration::from_secs(30);
+
+/// The time column's text for a commit written at `time` (Unix seconds).
+fn commit_time(time: i64, style: crate::clock::DateStyle) -> String {
+    crate::clock::column_time(time, time::list_time(time), style)
+}
+
 /// The rows a frame draws, for the signature request made once it is drawn
 /// (`CommitList::schedule_signatures`): `uniform_list` renders its first row alone to measure
 /// the row height before it renders the visible rows, so the rows of the frame's last call
@@ -2909,6 +2981,7 @@ impl Focusable for CommitList {
 
 impl Render for CommitList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.times_drawn += 1;
         if self.selection.is_some()
             && self.reveal.is_none()
             && let Some(position) = self.pending_menu.take()

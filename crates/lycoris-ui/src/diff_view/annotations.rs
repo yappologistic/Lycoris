@@ -296,6 +296,13 @@ impl DiffView {
         &self.annotations.list
     }
 
+    /// Whether what the view draws depends only on the view itself: no annotation block and
+    /// no media, which are the caller's views and may read anything. Only then may a caller
+    /// keep the last frame's drawing until the view notifies (`Entity::cached`).
+    pub fn draws_only_itself(&self) -> bool {
+        self.media.is_none() && self.annotations.list.iter().all(|one| one.block.is_none())
+    }
+
     /// The ids of annotations whose line the diff does not show, in the order given.
     pub fn unplaced_annotations(&self) -> &[AnnotationId] {
         &self.annotations.unplaced

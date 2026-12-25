@@ -233,6 +233,8 @@ pub struct DiffView {
     frame: Option<paint::Frame>,
     /// The rows the last frame drew.
     drawn: Range<usize>,
+    /// How many frames rendered the view ([`DiffView::times_drawn`]).
+    times_drawn: usize,
 }
 
 impl std::fmt::Debug for DiffView {
@@ -313,6 +315,7 @@ impl DiffView {
             scroll_x: Pixels::ZERO,
             frame: None,
             drawn: 0..0,
+            times_drawn: 0,
         }
     }
 
@@ -673,6 +676,12 @@ impl DiffView {
     /// it.
     pub fn drawn_rows(&self) -> Range<usize> {
         self.drawn.clone()
+    }
+
+    /// How many times the view was rendered: a frame that reuses its last drawing does not
+    /// count. The performance tests check that a frame about something else leaves it alone.
+    pub fn times_drawn(&self) -> usize {
+        self.times_drawn
     }
 
     /// The number of rows in the list (lines, headers, notices and context).
@@ -1545,6 +1554,7 @@ impl Render for DiffView {
         self.frame = Some(frame);
         self.clamp_scroll_x();
         self.drawn = 0..0;
+        self.times_drawn += 1;
 
         let body = match (&self.media, &self.placeholder) {
             (Some(media), _) => {

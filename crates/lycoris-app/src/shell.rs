@@ -389,7 +389,8 @@ impl Shell {
             cx.observe_window_appearance(window, |_, window, cx| {
                 Theme::sync(window.appearance(), cx);
             }),
-            cx.observe_global::<Theme>(|_, cx| cx.notify()),
+            // Every view reads the theme, those that reuse their last drawing too.
+            cx.observe_global::<Theme>(|_, cx| cx.refresh_windows()),
             cx.observe_window_activation(window, |_, window, cx| {
                 if window.is_window_active() {
                     Self::window_activated(cx);
