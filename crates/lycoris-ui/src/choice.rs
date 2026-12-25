@@ -15,7 +15,7 @@ use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, Colors, metrics, motion, selected_segment_shadow};
 
 use crate::{
-    Interaction, StyledExt as _, Surface, Tooltip,
+    Interaction, StyledExt as _, Surface, Tooltip, TooltipExt as _,
     interaction::{component_focus, focus_ring, is_focus_visible},
 };
 
@@ -116,7 +116,7 @@ impl ControlRow {
             )
             .children(self.label)
             .when_some(self.tooltip, |row, tooltip| {
-                row.tooltip(tooltip.into_builder())
+                row.hint(tooltip, cx)
             })
             .when_some(
                 self.on_click.filter(|_| !self.disabled),

@@ -8,7 +8,8 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, Rgba, Styled as _, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
-use lycoris_ui::{Button, HoverFill as _};
+use lycoris_theme::motion;
+use lycoris_ui::{Button, HoverFill as _, Tooltip, TooltipExt as _};
 
 use crate::support::init;
 
@@ -210,4 +211,56 @@ fn a_filled_button_moves_from_its_fill_to_its_hover_fill(cx: &mut TestAppContext
         value >= low.min(high) - 1e-3 && value <= low.max(high) + 1e-3
     };
     assert!(between(rest.r, first.r, hover.r) && first != hover);
+}
+
+/// Two buttons with tooltips.
+fn hints((): (), _: &mut Window, cx: &mut Context<'_, Scene<()>>) -> gpui::AnyElement {
+    div()
+        .flex()
+        .children(["one", "two"].map(|name| {
+            div()
+                .id(name)
+                .debug_selector(|| name.into())
+                .size(px(30.))
+                .hint(Tooltip::new(name, None), cx)
+        }))
+        .into_any_element()
+}
+
+/// Whether a tooltip shows: the hosts of these tests paint nothing else.
+fn tooltip_shows(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| !window.painted_quads().is_empty())
+}
+
+#[gpui::test]
+fn after_the_first_tooltip_the_next_one_shows_at_once(cx: &mut TestAppContext) {
+    let (_, cx) = open((), hints, cx);
+    let (one, two) = (center("one", cx), center("two", cx));
+    let wait = |time: Duration, cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    };
+
+    // The first waits, then fades in.
+    point_at(one, cx);
+    wait(motion::TOOLTIP_DELAY.saturating_sub(FRAME), cx);
+    assert!(!tooltip_shows(cx));
+    wait(FRAME * 2, cx);
+    assert!(frame_after(FRAME, cx), "it fades in");
+    frames_until_settled(cx);
+    assert!(tooltip_shows(cx));
+
+    // The next is there with the pointer, whole.
+    point_at(two, cx);
+    wait(Duration::from_millis(1), cx);
+    assert!(tooltip_shows(cx));
+    assert!(!frame_after(FRAME, cx), "it does not fade");
+
+    // After a pause the wait is back.
+    point_at(AWAY, cx);
+    assert!(!tooltip_shows(cx));
+    wait(motion::TOOLTIP_WARM + FRAME, cx);
+    point_at(one, cx);
+    wait(FRAME * 4, cx);
+    assert!(!tooltip_shows(cx));
 }

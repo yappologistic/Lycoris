@@ -137,7 +137,7 @@ pub use tabs::Tabs;
 pub use text_area::{TextArea, TextAreaEvent};
 pub use text_input::{FieldStyle, TextInput, TextInputEvent};
 pub use text_selection::{TextPoint, TextSelection, TextSide};
-pub use tooltip::Tooltip;
+pub use tooltip::{Tooltip, TooltipExt};
 
 /// One-time setup of the component library: registers its key bindings.
 pub fn init(cx: &mut App) {

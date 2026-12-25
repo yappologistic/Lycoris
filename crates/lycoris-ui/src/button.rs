@@ -25,7 +25,7 @@ use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme as _, Colors, metrics};
 
 use crate::{
-    HoverFill as _, Icon, Interaction, Spinner, StyledExt as _, Surface, Tooltip,
+    HoverFill as _, Icon, Interaction, Spinner, StyledExt as _, Surface, Tooltip, TooltipExt as _,
     interaction::{component_focus, focus_ring, is_focus_visible, keep_focus_on_press},
 };
 
@@ -392,9 +392,7 @@ impl RenderOnce for Button {
             .when(ring, |button| {
                 button.child(focus_ring(metrics::RADIUS_MD, metrics::HAIRLINE, &colors))
             })
-            .when_some(self.tooltip, |button, tooltip| {
-                button.tooltip(tooltip.into_builder())
-            })
+            .when_some(self.tooltip, |button, tooltip| button.hint(tooltip, cx))
             .when_some(self.on_click.filter(|_| !inert), |button, handler| {
                 button.on_click(handler)
             })
@@ -592,9 +590,7 @@ impl RenderOnce for IconButton {
             .when(ring, |button| {
                 button.child(focus_ring(metrics::RADIUS_MD, Pixels::ZERO, &colors))
             })
-            .when_some(self.tooltip, |button, tooltip| {
-                button.tooltip(tooltip.into_builder())
-            })
+            .when_some(self.tooltip, |button, tooltip| button.hint(tooltip, cx))
             .when_some(
                 self.on_click.filter(|_| !self.disabled),
                 |button, handler| button.on_click(handler),
@@ -721,9 +717,7 @@ impl RenderOnce for ToolbarButton {
             .when(ring, |button| {
                 button.child(focus_ring(metrics::RADIUS_MD, Pixels::ZERO, &colors))
             })
-            .when_some(self.tooltip, |button, tooltip| {
-                button.tooltip(tooltip.into_builder())
-            })
+            .when_some(self.tooltip, |button, tooltip| button.hint(tooltip, cx))
             .when_some(self.on_click, |button, handler| button.on_click(handler))
     }
 }

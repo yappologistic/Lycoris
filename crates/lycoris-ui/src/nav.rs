@@ -9,7 +9,7 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_theme::{ActiveTheme, Colors, Typography, metrics};
 
-use crate::{HoverFill as _, Icon, StyledExt, Tooltip};
+use crate::{HoverFill as _, Icon, StyledExt, Tooltip, TooltipExt as _};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -138,7 +138,7 @@ impl RenderOnce for NavRow {
                     row.relative()
                         .justify_center()
                         .w(cx.theme().list_row_height())
-                        .tooltip(Tooltip::builder(self.label, None))
+                        .hint(Tooltip::new(self.label, None), cx)
                         .when(attention, |row| {
                             row.child(dot(colors.danger).absolute().top_1().right_1())
                         })
