@@ -29,7 +29,8 @@
 //! A draft disappears only when it is sent, discarded or emptied by the user. Two instances on
 //! one database never lose each other's drafts: each change names one row, the text typed last
 //! wins per key, and a delete leaves a row that was changed after it (see `lycoris-store`'s
-//! `drafts` module).
+//! `drafts` module). A clock set back does not change that order: a change is never recorded as
+//! older than the one it replaces.
 //!
 //! # Threading
 //!
@@ -318,9 +319,10 @@ impl DraftStore {
     /// Keeps `draft` for `key` in memory and schedules the write (module docs). An empty draft
     /// removes the key: the user deleted the text. Call it on every change; it does no I/O.
     pub fn set(&mut self, key: DraftKey, draft: Draft, cx: &mut Context<'_, Self>) {
+        let updated_at = self.stamp(&key);
         if draft.is_empty() {
             if self.drafts.remove(&key).is_some() {
-                self.changed(key, cx);
+                self.changed(key, updated_at, cx);
             }
             return;
         }
@@ -331,7 +333,6 @@ impl DraftStore {
         {
             return;
         }
-        let updated_at = Utc::now();
         self.drafts.insert(key.clone(), Kept { draft, updated_at });
         self.unsaved.insert(key, updated_at);
         self.last_change = Some(cx.background_executor().now());
@@ -340,11 +341,12 @@ impl DraftStore {
 
     /// Forgets the draft of `key` because it was sent or discarded, and writes that at once.
     pub fn clear(&mut self, key: &DraftKey, cx: &mut Context<'_, Self>) {
+        let cleared_at = self.stamp(key);
         self.drafts.remove(key);
         if !self.loaded {
             self.cleared_before_load.insert(key.clone());
         }
-        self.unsaved.insert(key.clone(), Utc::now());
+        self.unsaved.insert(key.clone(), cleared_at);
         self.save_now(cx);
     }
 
@@ -379,9 +381,18 @@ impl DraftStore {
         self.writes.load(Ordering::SeqCst)
     }
 
-    /// Records that `key` was removed by the user's typing and schedules the write.
-    fn changed(&mut self, key: DraftKey, cx: &mut Context<'_, Self>) {
-        self.unsaved.insert(key, Utc::now());
+    /// The time to record a change of `key` made now: the current time, but never before the
+    /// change it follows. The database keeps the newest change of a key, so with a clock that
+    /// was set back since the last one, what was typed after it would lose to what it replaced.
+    fn stamp(&self, key: &DraftKey) -> DateTime<Utc> {
+        let kept = self.drafts.get(key).map(|kept| kept.updated_at);
+        let known = kept.max(self.unsaved.get(key).copied());
+        known.map_or_else(Utc::now, |known| known.max(Utc::now()))
+    }
+
+    /// Records that `key` was removed by the user's typing at `at` and schedules the write.
+    fn changed(&mut self, key: DraftKey, at: DateTime<Utc>, cx: &mut Context<'_, Self>) {
+        self.unsaved.insert(key, at);
         self.last_change = Some(cx.background_executor().now());
         self.arm_save_timer(cx);
     }
