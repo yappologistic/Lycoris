@@ -33,7 +33,7 @@
 //! shows. Everything for one host goes with [`CacheDb::clear_host`] when its
 //! last account signs out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -331,6 +331,13 @@ pub struct SearchEntry {
     pub title: String,
     /// Body text.
     pub body: String,
+}
+
+impl SearchEntry {
+    /// The item the entry is about.
+    fn item(&self) -> (&str, &str, &str, u32) {
+        (&self.host, &self.kind, &self.repo, self.number)
+    }
 }
 
 /// An issue's list row (pull requests live in their own table).
@@ -692,7 +699,9 @@ impl CacheDb {
         self.upsert_pulls(std::slice::from_ref(pull))
     }
 
-    /// Inserts or updates many PR list rows in one transaction, keeping any stored details.
+    /// Inserts or updates many PR list rows in one transaction, keeping any stored details. A
+    /// row that is already stored as it is costs no write, as in every `upsert_*` of a list:
+    /// most rows of a list read again did not change.
     pub fn upsert_pulls(&self, pulls: &[CachedPull]) -> Result<(), StoreError> {
         if pulls.is_empty() {
             return Ok(());
@@ -709,7 +718,15 @@ impl CacheDb {
                      author = excluded.author, head_ref = excluded.head_ref,
                      head_oid = excluded.head_oid, updated_at = excluded.updated_at,
                      review_decision = excluded.review_decision,
-                     checks_state = excluded.checks_state, list_json = excluded.list_json",
+                     checks_state = excluded.checks_state, list_json = excluded.list_json
+                 WHERE (pulls.node_id, pulls.state, pulls.is_draft, pulls.title, pulls.author,
+                        pulls.head_ref, pulls.head_oid, pulls.updated_at,
+                        pulls.review_decision, pulls.checks_state, pulls.list_json)
+                    IS NOT (excluded.node_id, excluded.state, excluded.is_draft,
+                            excluded.title, excluded.author, excluded.head_ref,
+                            excluded.head_oid, excluded.updated_at,
+                            excluded.review_decision, excluded.checks_state,
+                            excluded.list_json)",
             )?;
             for pull in pulls {
                 upsert.execute(params![
@@ -802,20 +819,46 @@ impl CacheDb {
         self.index_search_batch(std::slice::from_ref(entry))
     }
 
-    /// Adds or replaces many items in the search index in one transaction.
+    /// Adds or replaces many items in the search index in one transaction. Items indexed as
+    /// they are already cost no write.
+    ///
+    /// An FTS5 table has no index on the columns that name an item, so finding one walks the
+    /// whole table: it is walked once for all `entries`, not once for each.
     pub fn index_search_batch(&self, entries: &[SearchEntry]) -> Result<(), StoreError> {
         if entries.is_empty() {
             return Ok(());
         }
         self.db.write(|tx| {
-            let mut delete = tx.prepare(
-                "DELETE FROM search_fts WHERE host = ?1 AND kind = ?2 AND repo = ?3 AND number = ?4",
-            )?;
+            let mut replaced = Vec::new();
+            let mut indexed = tx
+                .prepare("SELECT rowid, host, kind, repo, number, title, body FROM search_fts")?;
+            let mut rows = indexed.query([])?;
+            while let Some(row) = rows.next()? {
+                let text = |column| Ok::<_, rusqlite::Error>(row.get_ref(column)?.as_str()?);
+                let item = (text(1)?, text(2)?, text(3)?, row.get(4)?);
+                let Some(entry) = wanted.get(&item).copied() else {
+                    continue;
+                };
+                if entry.title == text(5)? && entry.body == text(6)? {
+                    wanted.remove(&entry.item());
+                } else {
+                    replaced.push(row.get::<_, i64>(0)?);
+                }
+            }
+            let mut delete = tx.prepare("DELETE FROM search_fts WHERE rowid = ?1")?;
+            for rowid in replaced {
+                delete.execute([rowid])?;
+            }
             let mut insert = tx.prepare(
                 "INSERT INTO search_fts (host, kind, repo, number, title, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for entry in entries {
-                delete.execute(params![entry.host, entry.kind, entry.repo, entry.number])?;
+                if !wanted
+                    .get(&entry.item())
+                    .is_some_and(|last| std::ptr::eq(*last, entry))
+                {
+                    continue;
+                }
                 insert.execute(params![
                     entry.host,
                     entry.kind,
@@ -842,6 +885,9 @@ impl CacheDb {
             let mut statement = conn.prepare(
                 "SELECT host, kind, repo, number, title, body FROM search_fts
                  WHERE search_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+        // The last entry given for an item is the one that stays.
+        let mut wanted: HashMap<(&str, &str, &str, u32), &SearchEntry> =
+            entries.iter().map(|entry| (entry.item(), entry)).collect();
             )?;
             statement
                 .query_map(params![expression, limit], |row| {
@@ -858,7 +904,7 @@ impl CacheDb {
         })
     }
 
-    /// Inserts or updates issues' list rows.
+    /// Inserts or updates issues' list rows; unchanged ones cost no write.
     pub fn upsert_issues(&self, issues: &[CachedIssue]) -> Result<(), StoreError> {
         self.db.write(|tx| {
             let mut upsert = tx.prepare(
@@ -869,7 +915,12 @@ impl CacheDb {
                      node_id = excluded.node_id, state = excluded.state,
                      state_reason = excluded.state_reason, title = excluded.title,
                      author = excluded.author, updated_at = excluded.updated_at,
-                     list_json = excluded.list_json",
+                     list_json = excluded.list_json
+                 WHERE (issues.node_id, issues.state, issues.state_reason, issues.title,
+                        issues.author, issues.updated_at, issues.list_json)
+                    IS NOT (excluded.node_id, excluded.state, excluded.state_reason,
+                            excluded.title, excluded.author, excluded.updated_at,
+                            excluded.list_json)",
             )?;
             for issue in issues {
                 upsert.execute(params![
@@ -932,13 +983,24 @@ impl CacheDb {
             .write(|tx| prune_list_rows(tx, "issues", repo, states, kept, since))
     }
 
-    /// Inserts or updates notification threads (keyed by host and thread id).
+    /// Inserts or updates notification threads (keyed by host and thread id); unchanged ones
+    /// cost no write.
     pub fn upsert_notifications(&self, threads: &[CachedNotification]) -> Result<(), StoreError> {
         self.db.write(|tx| {
             let mut upsert = tx.prepare(
-                "INSERT OR REPLACE INTO notifications
+                "INSERT INTO notifications AS old
                      (host, id, repo, subject_type, subject_url, reason, unread, updated_at, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT (host, id) DO UPDATE SET
+                     repo = excluded.repo, subject_type = excluded.subject_type,
+                     subject_url = excluded.subject_url, reason = excluded.reason,
+                     unread = excluded.unread, updated_at = excluded.updated_at,
+                     json = excluded.json
+                 WHERE (old.repo, old.subject_type, old.subject_url, old.reason, old.unread,
+                        old.updated_at, old.json)
+                    IS NOT (excluded.repo, excluded.subject_type, excluded.subject_url,
+                            excluded.reason, excluded.unread, excluded.updated_at,
+                            excluded.json)",
             )?;
             for thread in threads {
                 upsert.execute(params![
@@ -1101,14 +1163,24 @@ impl CacheDb {
         }))
     }
 
-    /// Inserts or updates workflow runs' list rows.
+    /// Inserts or updates workflow runs' list rows; unchanged ones cost no write.
     pub fn upsert_runs(&self, runs: &[CachedRun]) -> Result<(), StoreError> {
         self.db.write(|tx| {
             let mut upsert = tx.prepare(
-                "INSERT OR REPLACE INTO workflow_runs
+                "INSERT INTO workflow_runs AS old
                      (repo_id, id, workflow_id, head_branch, event, status, conclusion, actor,
                       updated_at, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT (repo_id, id) DO UPDATE SET
+                     workflow_id = excluded.workflow_id, head_branch = excluded.head_branch,
+                     event = excluded.event, status = excluded.status,
+                     conclusion = excluded.conclusion, actor = excluded.actor,
+                     updated_at = excluded.updated_at, json = excluded.json
+                 WHERE (old.workflow_id, old.head_branch, old.event, old.status,
+                        old.conclusion, old.actor, old.updated_at, old.json)
+                    IS NOT (excluded.workflow_id, excluded.head_branch, excluded.event,
+                            excluded.status, excluded.conclusion, excluded.actor,
+                            excluded.updated_at, excluded.json)",
             )?;
             for run in runs {
                 upsert.execute(params![
