@@ -30,7 +30,7 @@ actions!(
 
 /// Registers the quit and zoom handlers. They run when no view handles the action first.
 pub(crate) fn init(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| crate::background::request_quit(cx));
+    cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &ZoomIn, cx| settings::zoom(Zoom::In, cx));
     cx.on_action(|_: &ZoomOut, cx| settings::zoom(Zoom::Out, cx));
     cx.on_action(|_: &ResetZoom, cx| settings::zoom(Zoom::Reset, cx));

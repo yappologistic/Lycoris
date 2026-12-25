@@ -300,7 +300,6 @@ The current branch's pull request and its checks sit in the title bar.
 - "Watch…" changes a repository's watch setting.
 - The unread count shows on the app icon where the dock supports it.
 
-Quitting waits for a commit, a push, a rebase, a clone or an upload that is still running; when that takes more than a moment, a dialog says what it waits for and offers to quit now.
 Lycoris keeps running after the window closes, and starts at login, only when you turn that on (Settings → Notifications, "Background").
 
 ## Code and Releases

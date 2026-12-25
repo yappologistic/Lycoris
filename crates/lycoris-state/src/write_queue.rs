@@ -307,7 +307,7 @@ impl RepositoryModel {
         let task = self.services.tasks.update(cx, |tasks, cx| {
             let id = tasks.queued(repo, label.clone(), spec.kind, cancel, now, cx);
             if !spec.beside {
-                tasks.hold_quit(id);
+                tasks.mark_writing(id);
             }
             id
         });

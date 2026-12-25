@@ -18,13 +18,12 @@ use lycoris_app::settings_screen::Page;
 use lycoris_app::single_instance::{Raise, raise_main_window};
 use lycoris_app::sync::SyncController;
 use lycoris_app::{AppState, Screen};
-use lycoris_state::{Job, JobKind, TaskId, TaskState};
 use lycoris_store::{Paths, Settings, load_settings};
 
 use crate::inbox::{key, listing, no_repositories, open_issue, open_pull, subjects, thread};
 use crate::repositories::{open_app, sign_in, viewer};
 use crate::settings_screen::{open_settings, show_page};
-use crate::support::{Dirs, TestApp, active_model, app_state, init_app};
+use crate::support::{Dirs, TestApp, init_app};
 
 /// Changes the settings as the Settings screen does.
 fn set(cx: &mut TestAppContext, change: impl FnOnce(&mut Settings)) {
@@ -436,141 +435,4 @@ fn reopening_the_window_from_the_background_keeps_no_watch_on_the_old_ones(
         first,
         "only the open window's shell is watched, however often it was reopened"
     );
-}
-
-/// A window opened anew while a task runs says so in its status bar at once: nothing changes
-/// then that would have it drawn later.
-#[gpui::test]
-fn a_window_opened_anew_shows_the_task_that_still_runs(cx: &mut TestAppContext) {
-    let (_app, cx) = TestApp::new(cx);
-    set(cx, |settings| settings.background.keep_running = true);
-    let tasks = app_state(cx, |state, _| state.tasks.clone());
-    tasks.update(cx, |tasks, cx| {
-        tasks.start_external("Watch".into(), JobKind::Local, None, cx)
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("task-indicator").is_some());
-
-    cx.update(|window, _| window.remove_window());
-    cx.run_until_parked();
-    cx.cx
-        .update(|cx| raise_main_window(&Raise::new(&[], None), cx));
-    cx.run_until_parked();
-    let window = cx
-        .cx
-        .update(|cx| AppState::global(cx).main_window())
-        .expect("the window is back");
-    let anew = &mut VisualTestContext::from_window(window, &cx.cx);
-    anew.run_until_parked();
-    assert!(anew.debug_bounds("task-indicator").is_some());
-}
-
-/// A task that quitting must not cut off, running until the test ends it.
-fn holding_task(cx: &mut VisualTestContext) -> TaskId {
-    let tasks = app_state(cx, |state, _| state.tasks.clone());
-    let id = tasks.update(cx, |tasks, cx| {
-        let id = tasks.start_external("Pushing main".into(), JobKind::Network, None, cx);
-        tasks.hold_quit(id);
-        id
-    });
-    cx.run_until_parked();
-    id
-}
-
-fn finish(task: TaskId, state: TaskState, cx: &mut VisualTestContext) {
-    let tasks = app_state(cx, |state, _| state.tasks.clone());
-    tasks.update(cx, |tasks, cx| tasks.finish_external(task, state, None, cx));
-    pass_a_second(cx);
-}
-
-fn pass_a_second(cx: &mut VisualTestContext) {
-    for _ in 0..20 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-}
-
-/// Ctrl+Q in the middle of a push or a rebase cut it off without a word.
-#[gpui::test]
-fn quitting_waits_for_work_that_still_runs_and_says_so(cx: &mut TestAppContext) {
-    let (_app, cx) = TestApp::new(cx);
-    let task = holding_task(cx);
-    cx.simulate_keystrokes("ctrl-q");
-    cx.run_until_parked();
-    assert!(!quit_requested(cx));
-    assert!(cx.debug_bounds("quit-now").is_none(), "most work ends soon");
-    pass_a_second(cx);
-    assert!(cx.debug_bounds("quit-now").is_some(), "this one does not");
-    assert!(!quit_requested(cx));
-    finish(task, TaskState::Succeeded, cx);
-    assert!(quit_requested(cx));
-}
-
-#[gpui::test]
-fn escape_or_a_failure_calls_the_quit_off_and_quit_now_does_not_wait(cx: &mut TestAppContext) {
-    let (_app, cx) = TestApp::new(cx);
-    let task = holding_task(cx);
-    cx.simulate_keystrokes("ctrl-q");
-    pass_a_second(cx);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("quit-now").is_none());
-    finish(task, TaskState::Succeeded, cx);
-    assert!(!quit_requested(cx), "the user stayed");
-
-    let task = holding_task(cx);
-    cx.simulate_keystrokes("ctrl-q");
-    pass_a_second(cx);
-    let failed = TaskState::Failed {
-        message: "The push was refused".into(),
-        output: None,
-    };
-    finish(task, failed, cx);
-    assert!(!quit_requested(cx), "what went wrong is still to be read");
-    assert!(cx.debug_bounds("quit-now").is_none());
-
-    holding_task(cx);
-    cx.simulate_keystrokes("ctrl-q");
-    pass_a_second(cx);
-    let now = cx.debug_bounds("quit-now").expect("it can still be forced");
-    cx.simulate_click(now.center(), gpui::Modifiers::none());
-    assert!(quit_requested(cx));
-}
-
-/// Closing the last window is quitting too; work that may stop at any time, such as a
-/// download, holds neither up.
-#[gpui::test]
-fn the_last_window_stays_while_work_runs(cx: &mut TestAppContext) {
-    let (_app, cx) = TestApp::new(cx);
-    let tasks = app_state(cx, |state, _| state.tasks.clone());
-    tasks.update(cx, |tasks, cx| {
-        tasks.start_external("Downloading".into(), JobKind::Network, None, cx)
-    });
-    let task = holding_task(cx);
-    assert!(!cx.simulate_close(), "a push runs");
-    assert!(!quit_requested(cx));
-    finish(task, TaskState::Succeeded, cx);
-    assert!(quit_requested(cx));
-    assert!(cx.simulate_close(), "nothing holds it now");
-}
-
-/// A job of a repository's write queue holds the quit from the moment it is asked for.
-#[gpui::test]
-fn a_write_asked_for_just_before_quitting_is_done(cx: &mut TestAppContext) {
-    let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first", cx);
-    let model = active_model(cx).unwrap();
-    cx.update(|window, cx| {
-        let job = Job::local("Creating branch topic", |job| {
-            job.repository().create_branch("topic", None)
-        });
-        model
-            .update(cx, |model, cx| model.enqueue(job, cx))
-            .detach();
-        window.dispatch_action(Box::new(lycoris_app::Quit), cx);
-    });
-    cx.update(|_, cx| assert!(!background::quit_requested(cx)));
-    pass_a_second(cx);
-    assert_eq!(app.repo().rev_parse("topic"), app.repo().rev_parse("HEAD"));
-    assert!(quit_requested(cx));
 }

@@ -7,7 +7,8 @@
 //! "Move to trash…" goes further: after a confirmation it moves the folder itself to the
 //! freedesktop trash (`$XDG_DATA_HOME/Trash`, next to the app's data directory) and then
 //! removes it from the list. There is no Undo toast; the file manager's trash restores it.
-//! While a job that changes the repository runs, the folder stays and a notice says why.
+//! While Lycoris runs a job that changes the repository, the folder stays and a notice says
+//! why. Commands run in it by others, a terminal for one, are not seen.
 
 use gpui::{App, Window};
 use lycoris_state::NewNotice;
@@ -99,13 +100,13 @@ fn trash(id: RepoId, cx: &mut App) {
     let running = state
         .tasks
         .read(cx)
-        .holding_quit()
+        .writing()
         .find(|task| task.repo == id)
         .map(|task| task.label.clone());
     if let Some(running) = running {
         crate::notices::post(
             NewNotice::warning(format!("{name} was not moved to the trash")).detail(format!(
-                "Something is still running there: {running}. Try again once it is done."
+                "Lycoris is still working in it: {running}. Try again once that is done."
             )),
             cx,
         );

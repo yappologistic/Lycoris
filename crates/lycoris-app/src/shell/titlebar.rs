@@ -166,11 +166,7 @@ fn window_buttons(
             WindowButton::Close => Some(
                 IconButton::new(id, IconName::X)
                     .tooltip("Close", None)
-                    .on_click(|_, window, cx| {
-                        if crate::background::may_close_window(cx) {
-                            window.remove_window();
-                        }
-                    }),
+                    .on_click(|_, window, _| window.remove_window()),
             ),
         }
     });
