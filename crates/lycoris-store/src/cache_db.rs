@@ -43,7 +43,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use rusqlite::{OptionalExtension as _, Row, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use crate::sqlite::{Database, from_millis, to_millis};
 use crate::{Paths, StoreError};
@@ -791,11 +791,11 @@ impl CacheDb {
     ) -> Result<Vec<CachedPull>, StoreError> {
         let mut pulls = self.db.read(|conn| {
             // One state at a time, so each is a walk of `pulls_by_updated` that ends at `limit`.
-            let mut statement = conn.prepare(&format!(
+            let sql = format!(
                 "SELECT {PULL_COLUMNS} FROM pulls WHERE repo_id = ?1 AND state = ?2
                  ORDER BY updated_at DESC, number DESC LIMIT ?3"
-            ))?;
-            newest_of_states(&mut statement, repo, states, limit, cached_pull)
+            );
+            newest_of_states(conn, &sql, repo, states, limit, cached_pull)
         })?;
         pulls.sort_by_key(|pull| std::cmp::Reverse((pull.updated_at, pull.number)));
         pulls.truncate(limit);
@@ -1001,11 +1001,11 @@ impl CacheDb {
         limit: usize,
     ) -> Result<Vec<CachedIssue>, StoreError> {
         let mut issues = self.db.read(|conn| {
-            let mut statement = conn.prepare(&format!(
+            let sql = format!(
                 "SELECT {ISSUE_COLUMNS} FROM issues WHERE repo_id = ?1 AND state = ?2
                  ORDER BY updated_at DESC, number DESC LIMIT ?3"
-            ))?;
-            newest_of_states(&mut statement, repo, states, limit, cached_issue)
+            );
+            newest_of_states(conn, &sql, repo, states, limit, cached_issue)
         })?;
         issues.sort_by_key(|issue| std::cmp::Reverse((issue.updated_at, issue.number)));
         issues.truncate(limit);
@@ -1670,16 +1670,20 @@ const PULL_COLUMNS: &str = "repo_id, number, node_id, state, is_draft, title, au
 const ISSUE_COLUMNS: &str = "repo_id, number, node_id, state, state_reason, title, author, \
                              updated_at, list_json";
 
-/// The rows `statement` (repository, state, limit) finds for each of `states`, one state after
-/// the other.
+/// The rows `sql` (repository, state, limit) finds for each of `states`, one state after the
+/// other. All see the database as it was at the first read: a row whose state changes
+/// meanwhile is found once.
 fn newest_of_states<T>(
-    statement: &mut rusqlite::Statement<'_>,
+    conn: &Connection,
+    sql: &str,
     repo: CachedRepoId,
     states: &[&str],
     limit: usize,
     read: fn(&Row<'_>) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<Vec<T>> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let snapshot = conn.unchecked_transaction()?;
+    let mut statement = snapshot.prepare(sql)?;
     let mut found = Vec::new();
     for state in states {
         for row in statement.query_map(params![repo.0, state, limit], read)? {
@@ -1789,4 +1793,73 @@ fn decompress(url: &str, compressed: &[u8]) -> Result<Vec<u8>, StoreError> {
             source,
         })?;
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    thread_local! {
+        /// The same cache through another connection, until it closed a pull request.
+        static OTHER: RefCell<Option<CacheDb>> = const { RefCell::new(None) };
+    }
+
+    /// The row's number; the first row read has pull request 1 closed before the next read.
+    fn number_then_close(row: &Row<'_>) -> rusqlite::Result<u32> {
+        if let Some(other) = OTHER.take() {
+            let closed = other
+                .db
+                .write(|tx| tx.execute("UPDATE pulls SET state = 'closed' WHERE number = 1", []));
+            assert_eq!(closed.unwrap(), 1);
+        }
+        row.get(0)
+    }
+
+    /// A list of several states reads one after the other; a pull request that changes its
+    /// state in between is neither listed twice nor left out.
+    #[test]
+    fn a_pull_request_closed_while_a_list_is_read_is_listed_once() {
+        for states in [["open", "closed"], ["closed", "open"]] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = Paths::under(root.path());
+            let cache = CacheDb::open(&paths).unwrap();
+            let at = DateTime::UNIX_EPOCH;
+            let repo = CachedRepo {
+                host: "github.com".to_owned(),
+                owner: "octo".to_owned(),
+                name: "a".to_owned(),
+                node_id: None,
+                json: "{}".to_owned(),
+                synced_at: at,
+            };
+            let repo = cache.upsert_repo(&repo).unwrap();
+            let pulls = [(1, "open"), (2, "closed")].map(|(number, state)| CachedPull {
+                repo,
+                number,
+                node_id: None,
+                state: state.to_owned(),
+                is_draft: false,
+                title: String::new(),
+                author: None,
+                head_ref: None,
+                head_oid: None,
+                updated_at: at,
+                review_decision: None,
+                checks_state: None,
+                list_json: String::new(),
+            });
+            cache.upsert_pulls(&pulls).unwrap();
+            OTHER.set(Some(CacheDb::open(&paths).unwrap()));
+
+            let sql = "SELECT number FROM pulls WHERE repo_id = ?1 AND state = ?2 LIMIT ?3";
+            let mut listed = cache
+                .db
+                .read(|conn| newest_of_states(conn, sql, repo, &states, 10, number_then_close))
+                .unwrap();
+            listed.sort_unstable();
+            assert_eq!(listed, [1, 2], "{states:?}");
+        }
+    }
 }
