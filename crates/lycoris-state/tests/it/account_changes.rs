@@ -17,10 +17,10 @@ use lycoris_github::{
     Secret, Transport, TransportError,
 };
 use lycoris_state::{
-    AccountStatus, BranchRulesCache, BranchTarget, Capabilities, Collaborators, FetchContext,
-    GitHubContext, GitHubScope, GitHubWrites, OpenPullsState, RepoList, RepoListState,
-    RepositoryBinding, ScopeAnswer, ScopeProblem, ScopeSync, Session, SyncService, SyncStatus,
-    WindowActivity,
+    AccountStatus, BranchRulesCache, BranchTarget, Capabilities, Collaborators, CommitPulls,
+    FetchContext, GitHubContext, GitHubScope, GitHubWrites, OpenPullsState, RepoList,
+    RepoListState, RepositoryBinding, ScopeAnswer, ScopeProblem, ScopeSync, Session, SyncService,
+    SyncStatus, WindowActivity,
 };
 use lycoris_store::{AccountKey, CacheDb, CachedDetail, DataDb, MemoryStore, StoreError};
 use parking_lot::Mutex;
@@ -802,4 +802,83 @@ fn what_is_shown_of_a_repository_goes_with_its_account(cx: &mut TestAppContext) 
     sync.update(cx, |sync, cx| sync.set_target(None, cx));
     follow_feature(&sync, cx);
     assert_eq!(numbers(&sync, cx).0, None);
+}
+
+/// The pull requests that contain [`HEAD`], as `token` sees them.
+fn commit_pulls(token: &str, status: u16, pulls: &[u64]) -> Value {
+    let pulls: Vec<Value> = pulls
+        .iter()
+        .map(|number| json!({ "number": number, "title": "Spin", "state": "open" }))
+        .collect();
+    json!({
+        "request": {
+            "method": "GET",
+            "url": format!(
+                "https://api.github.com/repos/octo/widgets/commits/{HEAD}/pulls?per_page=10"
+            ),
+            "headers": { "authorization": format!("Bearer {token}") }
+        },
+        "response": { "status": status, "body": pulls }
+    })
+}
+
+/// Shows the commit's page and returns the pull requests it names.
+fn commit_page(pulls: &Entity<CommitPulls>, cx: &mut TestAppContext) -> Option<Vec<u64>> {
+    let remote = RemoteRepo {
+        host: "github.com".to_owned(),
+        owner: "octo".to_owned(),
+        name: "widgets".to_owned(),
+    };
+    let oid = HEAD.parse().unwrap();
+    pulls.update(cx, |pulls, cx| pulls.load(&remote, oid, cx));
+    cx.run_until_parked();
+    let known = pulls.read_with(cx, |pulls, _| pulls.known(&remote, oid))?;
+    Some(known.iter().map(|pull| pull.number).collect())
+}
+
+/// A repository the first account cannot see answers "not found", which reads as "no pull
+/// requests" and used to stand for the rest of the run, whatever account was chosen then.
+#[gpui::test]
+fn a_commits_pull_requests_are_asked_for_again_as_another_account(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat"), (SECOND, "hubot")],
+        [
+            commit_pulls(FIRST, 404, &[]),
+            commit_pulls(SECOND, 200, &[7]),
+        ],
+    );
+    let session = fixture.session.clone();
+    let pulls = cx.new(|cx| CommitPulls::new(session, cx));
+    assert_eq!(commit_page(&pulls, cx), Some(vec![]));
+
+    fixture.bind("hubot", cx);
+
+    assert_eq!(commit_page(&pulls, cx), Some(vec![7]));
+    fixture.assert_finished();
+}
+
+/// A commit looked at before its branch was pushed has no pull request yet.
+#[gpui::test]
+fn a_commit_without_pull_requests_is_asked_for_again_after_a_while(cx: &mut TestAppContext) {
+    let fixture = fixture(
+        cx,
+        &[(FIRST, "octocat")],
+        [
+            commit_pulls(FIRST, 200, &[]),
+            commit_pulls(FIRST, 200, &[7]),
+        ],
+    );
+    let session = fixture.session.clone();
+    let pulls = cx.new(|cx| CommitPulls::new(session, cx));
+    assert_eq!(commit_page(&pulls, cx), Some(vec![]));
+    assert_eq!(commit_page(&pulls, cx), Some(vec![]), "not asked again yet");
+    assert_eq!(fixture.gate.replay.unused().len(), 1);
+
+    cx.executor()
+        .advance_clock(std::time::Duration::from_mins(5));
+
+    assert_eq!(commit_page(&pulls, cx), Some(vec![7]));
+    assert_eq!(commit_page(&pulls, cx), Some(vec![7]), "found: it stands");
+    fixture.assert_finished();
 }

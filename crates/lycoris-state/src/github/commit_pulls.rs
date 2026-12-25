@@ -6,8 +6,10 @@
 //!    `Merge pull request #123 from …` names its pull request, and nothing is asked.
 //! 2. Memory: the answers for the last [`COMMIT_PULLS_CAPACITY`] commits, least recently
 //!    used dropped first. A commit's pull requests can change (a branch gets its pull
-//!    request later), so an answer lasts for the run, not on disk.
-//! 3. GitHub: one REST read per commit per run ([`lycoris_github::Client::commit_pulls`]),
+//!    request later), so an answer lasts for the run, not on disk, and "none" only for
+//!    a few minutes. Everything is forgotten when another account answers from now on: a
+//!    repository the old one could not see reads as "none".
+//! 3. GitHub: one REST read per commit (then only as above) ([`lycoris_github::Client::commit_pulls`]),
 //!    started by [`CommitPulls::load`]. A failed request (offline, rate limit) is not kept,
 //!    so showing the commit again asks again.
 //!
@@ -21,16 +23,22 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Context, Entity, Task};
+use gpui::{AppContext as _, Context, Entity, Subscription, Task};
 use lycoris_git::{Oid, RemoteRepo};
 use lycoris_github::{CommitPull, RepoRef};
+use lycoris_store::AccountKey;
 
 use super::hovercards::Recent;
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 
 /// How many commits' answers are remembered.
 pub const COMMIT_PULLS_CAPACITY: usize = 256;
+
+/// How long "no pull requests" stands before showing the commit again asks again: it may have
+/// been pushed, and its branch got its pull request, meanwhile.
+const NONE_FOR: Duration = Duration::from_mins(5);
 
 /// A commit's address: host, repository (lower case), commit.
 type Key = (String, RepoRef, Oid);
@@ -49,8 +57,12 @@ fn key(repo: &RemoteRepo, oid: Oid) -> Key {
 /// What is known this run about which pull requests contain which commits.
 pub struct CommitPulls {
     session: Entity<Session>,
-    known: Recent<Key, Arc<[CommitPull]>>,
+    /// The answers and when they came.
+    known: Recent<Key, (Arc<[CommitPull]>, Instant)>,
     loading: HashMap<Key, Task<()>>,
+    /// The accounts the answers were read with.
+    accounts: Vec<AccountKey>,
+    _session: Subscription,
 }
 
 impl std::fmt::Debug for CommitPulls {
@@ -63,8 +75,19 @@ impl std::fmt::Debug for CommitPulls {
 
 impl CommitPulls {
     /// Nothing known yet; reads go through `session`'s accounts.
-    pub fn new(session: Entity<Session>) -> CommitPulls {
+    pub fn new(session: Entity<Session>, cx: &mut Context<'_, Self>) -> CommitPulls {
+        let subscription = cx.subscribe(&session, |this, session, event, cx| {
+            let accounts = account_keys(session.read(cx));
+            if accounts != this.accounts || matches!(event, SessionEvent::BindingsChanged(_)) {
+                this.accounts = accounts;
+                this.known = Recent::new(COMMIT_PULLS_CAPACITY);
+                this.loading.clear();
+                cx.notify();
+            }
+        });
         CommitPulls {
+            accounts: account_keys(session.read(cx)),
+            _session: subscription,
             session,
             known: Recent::new(COMMIT_PULLS_CAPACITY),
             loading: HashMap::new(),
@@ -75,7 +98,8 @@ impl CommitPulls {
     /// `None` when GitHub was never asked (or has not answered yet), an empty list when it
     /// said there are none.
     pub fn known(&self, repo: &RemoteRepo, oid: Oid) -> Option<Arc<[CommitPull]>> {
-        self.known.peek(&key(repo, oid)).cloned()
+        let (pulls, _) = self.known.peek(&key(repo, oid))?;
+        Some(pulls.clone())
     }
 
     /// Whether a read for commit `oid` of `repo` is in flight.
@@ -88,9 +112,12 @@ impl CommitPulls {
     /// when the read ends; [`CommitPulls::known`] then has the answer unless it failed.
     pub fn load(&mut self, repo: &RemoteRepo, oid: Oid, cx: &mut Context<'_, Self>) {
         let key = key(repo, oid);
-        if self.known.peek(&key).is_some() {
-            self.known.touch(&key);
-            return;
+        if let Some((pulls, read_at)) = self.known.peek(&key) {
+            let age = cx.background_executor().now() - *read_at;
+            if !pulls.is_empty() || age < NONE_FOR {
+                self.known.touch(&key);
+                return;
+            }
         }
         if self.loading.contains_key(&key) {
             return;
@@ -107,7 +134,10 @@ impl CommitPulls {
             this.update(cx, |this, cx| {
                 this.loading.remove(&done);
                 match answer {
-                    Ok(pulls) => this.known.insert(done, pulls.into()),
+                    Ok(pulls) => {
+                        let read_at = cx.background_executor().now();
+                        this.known.insert(done, (pulls.into(), read_at));
+                    }
                     Err(error) => tracing::debug!(%error, "commit pull requests not read"),
                 }
                 cx.notify();
@@ -116,4 +146,12 @@ impl CommitPulls {
         });
         self.loading.insert(key, task);
     }
+}
+
+fn account_keys(session: &Session) -> Vec<AccountKey> {
+    let accounts = session.accounts();
+    accounts
+        .into_iter()
+        .map(|account| account.key.clone())
+        .collect()
 }
