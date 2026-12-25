@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use bstr::{BString, ByteSlice as _};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 use lycoris_assets::IconName;
 use lycoris_git::{BranchKind, WorktreeBranch};
@@ -79,8 +79,12 @@ pub struct NewWorktreeDialog {
     path: Entity<TextInput>,
     /// The user typed in the folder field: it no longer follows the branch.
     path_edited: bool,
-    /// Index of the highlighted branch among [`NewWorktreeDialog::options`].
-    highlighted: usize,
+    /// The name of the highlighted branch among [`NewWorktreeDialog::options`]; `None` (or a
+    /// branch no longer listed) is the first. Not a position: a branch made in a terminal
+    /// moves the rows.
+    highlighted: Option<SharedString>,
+    /// Keeps the highlighted branch in view.
+    scroll: ScrollHandle,
     /// What stopped the last attempt, shown above the buttons.
     error: Option<SharedString>,
     /// The running job; the button shows progress while it is set.
@@ -122,7 +126,8 @@ impl NewWorktreeDialog {
         let subscriptions = [
             cx.subscribe(&branch, |this, _, event: &TextInputEvent, cx| {
                 if *event == TextInputEvent::Changed {
-                    this.highlighted = 0;
+                    this.highlighted = None;
+                    this.scroll.scroll_to_item(0);
                     this.branch_changed(cx);
                 }
             }),
@@ -143,7 +148,8 @@ impl NewWorktreeDialog {
             start,
             path,
             path_edited: false,
-            highlighted: 0,
+            highlighted: None,
+            scroll: ScrollHandle::new(),
             error: None,
             adding: None,
             _subscriptions: subscriptions,
@@ -268,6 +274,8 @@ impl NewWorktreeDialog {
         } else {
             (current + count - 1) % count
         };
+        self.highlighted = options.into_iter().nth(next).map(|option| option.name);
+        self.scroll.scroll_to_item(next);
         self.branch_changed(cx);
     }
 
@@ -414,6 +422,7 @@ impl Render for NewWorktreeDialog {
                     .debug_selector(|| "worktree-branches".into())
                     .max_h(metrics::TEMPLATE_LIST_HEIGHT)
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .children(options.into_iter().enumerate().map(|(index, option)| {

@@ -369,6 +369,58 @@ fn a_branch_checked_out_elsewhere_is_refused_without_asking_git(cx: &mut TestApp
     assert_eq!(active_path(cx), expected);
 }
 
+/// The branch list of "New worktree" follows the highlight from the keyboard.
+#[gpui::test]
+fn the_branch_list_of_a_new_worktree_scrolls_to_the_highlighted_branch(cx: &mut TestAppContext) {
+    let branches = (1..=20)
+        .map(|n| format!("\nbranch b-{n:02}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let (app, cx) = TestApp::with_repo(&format!("write a.txt one\ncommit first{branches}"), cx);
+    cx.simulate_keystrokes("ctrl-shift-w");
+    let new = dialog::<NewWorktreeDialog>(&app, cx);
+    new.update(cx, |new, cx| new.set_mode(BranchMode::Existing, cx));
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("worktree-branches")
+            .expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("worktree-branch-20", cx));
+    // Up from the first row goes to the last.
+    cx.simulate_keystrokes("up");
+    assert!(in_view("worktree-branch-20", cx));
+    cx.simulate_keystrokes("down");
+    assert!(in_view("worktree-branch-0", cx));
+}
+
+/// The worktree switcher's list follows the highlight from the keyboard.
+#[gpui::test]
+fn the_worktree_switcher_scrolls_to_the_highlighted_worktree(cx: &mut TestAppContext) {
+    let worktrees = (1..=12)
+        .map(|n| format!("\nbranch b-{n:02}\ngit worktree add ../wt-{n:02} b-{n:02}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let (app, cx) = TestApp::with_repo(&format!("write a.txt one\ncommit first{worktrees}"), cx);
+    cx.simulate_keystrokes("ctrl-alt-w");
+    let switcher = dialog::<WorktreeSwitcher>(&app, cx);
+    assert_eq!(switcher.read_with(cx, WorktreeSwitcher::rows).len(), 13);
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let list = cx
+            .debug_bounds("worktree-switcher-list")
+            .expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("worktree-row-12", cx));
+    // Up from the first row goes to the last.
+    cx.simulate_keystrokes("up");
+    assert!(in_view("worktree-row-12", cx));
+}
+
 #[gpui::test]
 fn a_dirty_worktree_is_removed_only_after_force_and_its_changes_are_stashed(
     cx: &mut TestAppContext,

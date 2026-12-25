@@ -267,3 +267,20 @@ fn in_a_narrow_row_only_a_set_filter_gives_up_width(cx: &mut TestAppContext) {
         "the set one shrinks: {narrow:?} from {natural:?}"
     );
 }
+
+#[gpui::test]
+fn the_list_scrolls_to_the_highlighted_choice(cx: &mut TestAppContext) {
+    let choices = (1..=30).map(|n| format!("branch-{n}").into()).collect();
+    let (host, cx) = setup(cx, |filter| filter, choices);
+    open(&host, cx);
+    let rows = cx
+        .debug_bounds("filter-menu-choices")
+        .expect("the choices are drawn");
+    for _ in 0..30 {
+        cx.simulate_keystrokes("down");
+    }
+    let last = cx
+        .debug_bounds("filter-branch-choice-30")
+        .expect("the last choice is laid out");
+    assert!(last.top() >= rows.top() && last.bottom() <= rows.bottom());
+}

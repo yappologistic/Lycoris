@@ -1574,3 +1574,46 @@ fn a_push_that_fails_after_the_repository_was_created_says_it_exists(cx: &mut Te
             .contains(&NoticeAction::Open("https://github.com/ada/hello".into()))
     );
 }
+
+/// The GitHub tab's list follows the selection from the keyboard.
+#[gpui::test]
+fn the_clone_dialog_scrolls_to_the_selected_repository(cx: &mut TestAppContext) {
+    let repos: Vec<String> = (0..30)
+        .map(|n| {
+            format!(
+                r#"{{ "name": "repo-{n}", "owner": {{ "login": "ada" }}, "description": null,
+                     "private": false, "fork": false, "pushed_at": "2026-11-30T10:00:00Z",
+                     "clone_url": "https://github.com/ada/repo-{n}.git",
+                     "ssh_url": "git@github.com:ada/repo-{n}.git" }}"#
+            )
+        })
+        .collect();
+    let listing = format!(
+        r#"{{ "request": {{ "method": "GET",
+                 "url": "https://api.github.com/user/repos?per_page=100&sort=pushed" }},
+              "response": {{ "status": 200, "body": [{}] }} }}"#,
+        repos.join(",")
+    );
+    let (app, _transport, cx) = open_app(None, &[viewer(), listing], None, cx);
+    sign_in(cx);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-o");
+    cx.run_until_parked();
+    let clone = dialog::<CloneDialog>(&app, cx).expect("Ctrl+Shift+O opens the clone dialog");
+    assert_eq!(
+        clone.read_with(cx, |clone, _| clone.source()),
+        CloneSource::GitHub
+    );
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let list = cx.debug_bounds("clone-repos").expect("the list is drawn");
+        let row = cx.debug_bounds(row).expect("the row is laid out");
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(!in_view("clone-repo-29", cx));
+    for _ in 0..30 {
+        cx.simulate_keystrokes("down");
+    }
+    assert!(in_view("clone-repo-29", cx));
+}
