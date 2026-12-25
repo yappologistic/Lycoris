@@ -944,7 +944,7 @@ impl Repository {
             revisions.push_str(&tip.to_string());
             revisions.push('\n');
         }
-        let reader = CommitReader::new(self, refs);
+        let reader = CommitReader::new(self, refs)?;
         let mut command = self
             .blob_read()
             // `-S` compares the raw contents, as the content search shows them: no `textconv`
@@ -988,8 +988,7 @@ impl Repository {
                         if !query.matches(&id, &commit, &reader, dates, needs, &mut scratch) {
                             return Ok(None);
                         }
-                        let parents = commit.parents().map(Oid::from).collect();
-                        reader.summary(oid, parents, &commit).map(Some)
+                        reader.summary_of(oid, &commit).map(Some)
                     });
                     match read {
                         Ok(Some(commit)) => matches.push(commit),
@@ -1059,7 +1058,7 @@ impl Repository {
             });
         }
         // Filter with in-process terms first so we decorate only final matches.
-        let bare_reader = CommitReader::new(self, LogRefs::head_only(Some(head_oid)));
+        let bare_reader = CommitReader::new(self, LogRefs::head_only(Some(head_oid)))?;
         let needs = query.needs();
         let prefilter = query.ascii_prefilter();
         let mut scratch = Scratch::default();
@@ -1086,8 +1085,7 @@ impl Repository {
             if !query.matches(&id, &commit, &bare_reader, dates, needs, &mut scratch) {
                 continue;
             }
-            let parents = commit.parents().map(Oid::from).collect();
-            matched.push(bare_reader.summary(oid, parents, &commit)?);
+            matched.push(bare_reader.summary_of(oid, &commit)?);
             matched_set.insert(oid);
         }
         if !matched_set.is_empty() {
@@ -1149,7 +1147,7 @@ impl Repository {
         let Some((matched_ids, _)) = self.walk_path_bloom_ids(query, &tips, interrupt)? else {
             return Ok(None);
         };
-        let reader = CommitReader::new(self, refs.clone());
+        let reader = CommitReader::new(self, refs.clone())?;
         let needs = query.needs();
         let prefilter = query.ascii_prefilter();
         let mut scratch = Scratch::default();
@@ -1176,8 +1174,7 @@ impl Repository {
             if !query.matches(&id, &commit, &reader, dates, needs, &mut scratch) {
                 continue;
             }
-            let parents = commit.parents().map(Oid::from).collect();
-            matches.push(reader.summary(oid, parents, &commit)?);
+            matches.push(reader.summary_of(oid, &commit)?);
             if matches.len() >= FIRST_BATCH {
                 let batch = SearchBatch {
                     matches: &matches,

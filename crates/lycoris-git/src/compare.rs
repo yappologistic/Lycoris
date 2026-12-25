@@ -159,7 +159,7 @@ impl Repository {
         if oids.is_empty() {
             return Ok(Vec::new());
         }
-        let reader = CommitReader::new(self, refs.clone());
+        let reader = CommitReader::new(self, refs.clone())?;
         summaries(oids, &reader)
     }
 
@@ -173,7 +173,7 @@ impl Repository {
         interrupt: &Interrupt,
     ) -> Result<Comparison, GitError> {
         let ids = self.compare_ids(base, other, interrupt)?;
-        let reader = CommitReader::new(self, refs);
+        let reader = CommitReader::new(self, refs)?;
         let ahead = ComparedSide {
             commits: summaries(&ids.ahead.oids, &reader)?,
             more: ids.ahead.more,
@@ -258,7 +258,7 @@ fn summaries(commits: &[Oid], reader: &CommitReader) -> Result<Vec<CommitSummary
         run.iter()
             .map(|&oid| {
                 let commit = reader.read(&gix::ObjectId::from(oid), &mut buffer)?;
-                reader.summary(oid, commit.parents().map(Oid::from).collect(), &commit)
+                reader.summary_of(oid, &commit)
             })
             .collect::<Result<Vec<CommitSummary>, GitError>>()
     };
