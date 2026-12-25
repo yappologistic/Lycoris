@@ -300,6 +300,30 @@ async fn a_failed_job_reports_its_typed_error_once_and_can_be_retried(cx: &mut T
     assert_eq!(actions, [NoticeAction::Retry(tasks[0].id)]);
 }
 
+/// A toast draws only its notice's title: "Switching branch failed" left out why.
+#[gpui::test]
+async fn a_refused_job_says_why_in_the_title(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    let fixture = RepoServices::new(repo.home(), cx);
+    let model = fixture.open(repo.path(), cx);
+
+    let job = Job::local("Switching branch", |_| {
+        Err::<(), _>(GitError::Refused {
+            reason: "Finish the merge first.".to_owned(),
+        })
+    });
+    let outcome = model.update(cx, |model, cx| model.enqueue(job, cx));
+    assert!(outcome.await.is_err());
+    cx.run_until_parked();
+
+    assert_eq!(fixture.notice_titles(cx), ["Finish the merge first."]);
+    let state = &fixture.tasks(cx)[0].state;
+    assert!(
+        matches!(state, TaskState::Failed { message, output: None } if message == "Finish the merge first."),
+        "{state:?}"
+    );
+}
+
 #[gpui::test]
 async fn a_quiet_job_fails_without_a_notice(cx: &mut TestAppContext) {
     let repo = TestRepo::script("write a.txt one\ncommit first");

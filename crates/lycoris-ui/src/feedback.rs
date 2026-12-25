@@ -57,8 +57,12 @@ impl Tone {
     }
 }
 
+/// The lines a toast's message takes at most: room for a refusal of some 300 characters that says
+/// what to do.
+const TOAST_MAX_LINES: usize = 6;
+
 /// A short past-tense message ("Discarded changes to 3 files") on a level-1 surface, with at
-/// most one ghost action ("Undo").
+/// most one ghost action ("Undo"). A message wider than the toast goes on in the next line.
 ///
 /// It slides in when first rendered. The owner shows one at a time, anchors it 16 px above
 /// the status bar at the sheet's left edge, and removes it after `motion::TOAST_DISMISS`
@@ -136,9 +140,10 @@ impl RenderOnce for Toast {
             .flex_none()
             .items_center()
             .gap_2()
-            .h(metrics::TOAST_HEIGHT)
+            .min_h(metrics::TOAST_HEIGHT)
             .max_w(metrics::TOAST_MAX_WIDTH)
             .px_3()
+            .py_2()
             .rounded(metrics::RADIUS_LG)
             // A raised fill and shadow lift it; no outline.
             .bg(colors.bg_raised)
@@ -154,8 +159,8 @@ impl RenderOnce for Toast {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .whitespace_nowrap()
                     .text_ellipsis()
+                    .line_clamp(TOAST_MAX_LINES)
                     .child(self.message),
             )
             .when_some(self.action, |toast, (label, handler)| {
