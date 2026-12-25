@@ -1324,3 +1324,26 @@ fn the_branches_lists_menu_opens_a_published_branch_on_github_and_copies_a_tag_n
     keys(cx, "c o enter");
     assert_eq!(clipboard(cx).as_deref(), Some("v0.9.0"));
 }
+
+/// The next tag is selected in place of the deleted one; it stays.
+#[gpui::test]
+fn a_double_click_on_delete_takes_one_tag(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(
+        "write a.txt one\ncommit first\ntag v1.0\ntag v1.1\ntag v1.2",
+        cx,
+    );
+    app.shell.update_in(cx, |shell, window, cx| {
+        shell.navigate(Screen::Branches, window, cx);
+    });
+    cx.run_until_parked();
+    // Tags are folded until the filter names one (the field in the list's header).
+    let screen = cx.debug_bounds("branches").expect("the screen is drawn");
+    cx.simulate_click(
+        gpui::point(screen.left() + gpui::px(80.), screen.top() + gpui::px(18.)),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_input("v1.");
+    cx.run_until_parked();
+    crate::support::double_click("tag-delete", cx);
+    assert_eq!(app.repo().git(&["tag", "-l"]).lines().count(), 2);
+}

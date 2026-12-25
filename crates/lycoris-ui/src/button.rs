@@ -300,6 +300,21 @@ impl Button {
         self.on_click = Some(Box::new(handler));
         self
     }
+
+    /// Runs `handler` as [`Button::on_click`] does, but not for the second click of a double
+    /// click. For a button that acts on the selected item: the first click may have taken that
+    /// item away, and the second would act on the one that took its place.
+    #[must_use]
+    pub fn on_first_click(
+        self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click(move |event, window, cx| {
+            if event.click_count() < 2 {
+                handler(event, window, cx);
+            }
+        })
+    }
 }
 
 impl fmt::Debug for Button {

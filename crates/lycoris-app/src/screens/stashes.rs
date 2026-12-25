@@ -985,17 +985,17 @@ impl StashesScreen {
                 Button::new("stash-drop", "Drop")
                     .ghost()
                     .tooltip("Drop the stash; you can undo this", None)
-                    .on_click(cx.listener(|this, _, _, cx| this.drop_selected(cx))),
+                    .on_first_click(cx.listener(|this, _, _, cx| this.drop_selected(cx))),
             )
             .child(
                 Button::new("stash-pop", "Pop")
                     .tooltip("Apply and drop the stash", None)
-                    .on_click(cx.listener(|this, _, _, cx| this.apply(StashUse::Pop, cx))),
+                    .on_first_click(cx.listener(|this, _, _, cx| this.apply(StashUse::Pop, cx))),
             )
             .child(
                 Button::new("stash-apply", "Apply stash")
                     .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.apply(StashUse::Apply, cx))),
+                    .on_first_click(cx.listener(|this, _, _, cx| this.apply(StashUse::Apply, cx))),
             );
         let meta = entry.branch.clone().map_or_else(
             || "Detached HEAD".to_owned(),

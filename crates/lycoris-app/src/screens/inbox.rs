@@ -1349,7 +1349,11 @@ impl InboxScreen {
         };
         let on = |key: &ThreadKey, act: fn(&mut Self, &mut Context<'_, Self>)| {
             let key = key.clone();
-            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+            cx.listener(move |this: &mut Self, event: &ClickEvent, _, cx| {
+                // The second click of a double click may meet the row that moved up.
+                if event.click_count() > 1 {
+                    return;
+                }
                 // A row's button acts on that row, whatever is selected.
                 this.cursor = Some(key.clone());
                 this.selected.clear();
