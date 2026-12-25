@@ -341,9 +341,25 @@ impl SyncController {
     /// Fetches every remote of the active repository. A `background` fetch is quiet and is
     /// skipped while another operation runs there.
     pub fn fetch(&mut self, background: bool, cx: &mut Context<'_, Self>) {
-        let Some(target) = self.target(cx) else {
-            return;
-        };
+        if let Some(target) = self.target(cx) {
+            self.fetch_target(&target, background, cx);
+        }
+    }
+
+    /// Fetches every remote of `model`, which need not be the active repository: a fetch that
+    /// follows other work ("Sync fork") stays in its repository when the user switched away.
+    pub(crate) fn fetch_repository(
+        &mut self,
+        model: &Entity<RepositoryModel>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(target) = target_of(model.clone(), cx) {
+            self.fetch_target(&target, false, cx);
+        }
+    }
+
+    /// Fetches every remote of `target` (see [`Self::fetch`]).
+    fn fetch_target(&mut self, target: &Target, background: bool, cx: &mut Context<'_, Self>) {
         let busy = if background {
             self.is_running(target.repo, |_| true)
         } else {
@@ -390,7 +406,7 @@ impl SyncController {
             job = job.quiet();
         }
         self.start(
-            &target,
+            target,
             op,
             &label,
             job,
