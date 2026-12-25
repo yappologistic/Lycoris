@@ -414,3 +414,31 @@ fn a_draft_sent_or_emptied_after_the_clock_was_set_back_does_not_return(cx: &mut
         assert_eq!(get(&reopened, &key, cx), None, "sent: {sent}");
     }
 }
+
+/// The same in the first moments, before the stored drafts were read.
+#[gpui::test]
+fn a_change_before_the_drafts_are_read_wins_after_the_clock_was_set_back(cx: &mut TestAppContext) {
+    for typed in [None, Some(Draft::text("typed since"))] {
+        let (_root, paths) = temp_paths();
+        let db = open_db(&paths);
+        draft_from_tomorrow(&db, "stored");
+        let key = comment(1);
+        let store = cx.new(|cx| DraftStore::new(db.clone(), cx));
+        store.update(cx, |store, cx| {
+            assert!(!store.is_loaded());
+            match typed.clone() {
+                None => store.clear(&key, cx),
+                Some(draft) => {
+                    store.set(key.clone(), draft, cx);
+                    store.save_now(cx);
+                }
+            }
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(DRAFT_SAVE_DELAY);
+        cx.run_until_parked();
+
+        let reopened = store_in_new_app(&paths, cx);
+        assert_eq!(get(&reopened, &key, cx), typed);
+    }
+}

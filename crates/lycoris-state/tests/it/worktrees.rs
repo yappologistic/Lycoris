@@ -203,6 +203,44 @@ async fn a_parked_worktree_is_read_for_uncommitted_changes(cx: &mut TestAppConte
     );
 }
 
+/// A worktree just being opened publishes its branch before its changes were read: until then
+/// its snapshot lists none, which is not "clean".
+#[gpui::test]
+async fn a_worktree_still_being_opened_is_not_taken_for_clean(cx: &mut TestAppContext) {
+    let (repo, dir) = fixture();
+    let topic = link(&repo, &dir, "topic");
+    std::fs::write(topic.join("scratch.txt"), "untracked").unwrap();
+    let fixture = RepoServices::new(repo.home(), cx);
+    let workspace = workspace(&fixture, cx);
+    let lists = cx.new(|cx| WorktreeLists::new(workspace.clone(), cx));
+    let id = add(&workspace, repo.path(), cx).await;
+    workspace
+        .update(cx, |workspace, cx| workspace.add(topic.clone(), cx))
+        .detach();
+    let opened = |cx: &mut TestAppContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let model = workspace.repository_at(&topic, cx)?.read(cx);
+            model.is_warm().then(|| model.snapshot().cloned())?
+        })
+    };
+    // One task at a time, up to the first snapshot.
+    let first = loop {
+        if let Some(snapshot) = opened(cx) {
+            break snapshot;
+        }
+        assert!(cx.executor().tick(), "the worktree never opened");
+    };
+    assert!(first.status_pending);
+
+    lists.update(cx, |lists, cx| lists.refresh_dirty(id, cx));
+    cx.run_until_parked();
+
+    assert_eq!(
+        lists.read_with(cx, |lists, _| lists.is_dirty(&topic)),
+        Some(true)
+    );
+}
+
 /// What was read about a removed worktree goes with it: one made again in the same folder
 /// starts unknown.
 #[gpui::test]

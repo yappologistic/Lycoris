@@ -22,7 +22,8 @@
 //!
 //! [`DraftStore::new`] reads every stored draft in the background at start, before the main
 //! window shows a composer; [`DraftStoreEvent::Loaded`] tells a composer created earlier to
-//! look again. A draft typed or cleared before the read lands is kept as typed or cleared.
+//! look again. A draft typed or cleared before the read lands is kept as typed or cleared,
+//! also over a stored one that a clock set back makes look newer.
 //!
 //! # Never lost silently
 //!
@@ -36,7 +37,7 @@
 //!
 //! A GPUI entity; every method runs on the UI thread and returns at once.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -222,8 +223,9 @@ pub struct DraftStore {
     drafts: HashMap<DraftKey, Kept>,
     /// Keys changed since the last write, with when: saved if in `drafts`, else deleted.
     unsaved: HashMap<DraftKey, DateTime<Utc>>,
-    /// Keys cleared before the stored drafts were read, which the read must not bring back.
-    cleared_before_load: HashSet<DraftKey>,
+    /// Keys cleared before the stored drafts were read, with when: the read must not bring
+    /// them back.
+    cleared_before_load: HashMap<DraftKey, DateTime<Utc>>,
     loaded: bool,
     /// The last change on the executor's clock; the save timer waits for this to be old enough.
     last_change: Option<Instant>,
@@ -293,7 +295,7 @@ impl DraftStore {
         DraftStore {
             drafts: HashMap::new(),
             unsaved: HashMap::new(),
-            cleared_before_load: HashSet::new(),
+            cleared_before_load: HashMap::new(),
             loaded: false,
             last_change: None,
             save_timer: None,
@@ -344,7 +346,7 @@ impl DraftStore {
         let cleared_at = self.stamp(key);
         self.drafts.remove(key);
         if !self.loaded {
-            self.cleared_before_load.insert(key.clone());
+            self.cleared_before_load.insert(key.clone(), cleared_at);
         }
         self.unsaved.insert(key.clone(), cleared_at);
         self.save_now(cx);
@@ -504,8 +506,15 @@ impl DraftStore {
                     continue;
                 }
             };
-            // Before the read, memory holds only what was typed since start: newer.
-            if self.drafts.contains_key(&key) || self.cleared_before_load.contains(&key) {
+            // Before the read, memory holds only what was typed since start: newer. A row that
+            // says otherwise was written before the clock was set back, and would win in the
+            // database over that change: the change is written again, as old as the row.
+            let typed = self.drafts.get_mut(&key).map(|kept| &mut kept.updated_at);
+            if let Some(changed_at) = typed.or_else(|| self.cleared_before_load.get_mut(&key)) {
+                if *changed_at < row.updated_at {
+                    *changed_at = row.updated_at;
+                    self.unsaved.insert(key, row.updated_at);
+                }
                 continue;
             }
             self.drafts.insert(
@@ -518,6 +527,9 @@ impl DraftStore {
         }
         self.cleared_before_load.clear();
         self.loaded = true;
+        if !self.unsaved.is_empty() {
+            self.arm_save_timer(cx);
+        }
         cx.emit(DraftStoreEvent::Loaded);
         cx.notify();
     }
