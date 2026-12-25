@@ -186,6 +186,7 @@ fn a_settled_timeline_with_a_footer_draws_no_frame_of_its_own(cx: &mut TestAppCo
 pub(crate) fn t3code_7152() -> (Comment, Vec<TimelineItem>) {
     let text = crate::bench_t3code_github::fixture_text("pull-7152").expect("the #7152 recording");
     let replay = std::sync::Arc::new(lycoris_github::ReplayTransport::from_json(&text).unwrap());
+    replay.allow_unused("only the conversation of the recorded screens is read");
     let client = lycoris_github::Client::new(
         lycoris_github::Host::new("github.com").unwrap(),
         lycoris_github::Secret::new("t".to_owned()),
