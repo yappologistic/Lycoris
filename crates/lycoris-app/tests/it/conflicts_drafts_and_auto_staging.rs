@@ -620,6 +620,38 @@ fn commit_and_push_pushes_the_repository_that_committed(cx: &mut TestAppContext)
     );
 }
 
+/// Two pushes asked for one right after the other in two repositories both go: the second
+/// does not replace the first while git still reads where that one goes.
+#[gpui::test]
+fn pushes_started_in_two_repositories_at_once_both_go(cx: &mut TestAppContext) {
+    let script = "write a.txt one\ncommit first";
+    let (origin_a, clone_a) = remote_and_clone(script);
+    let (origin_b, clone_b) = remote_and_clone(script);
+    for clone in [&clone_a, &clone_b] {
+        clone.run("write a.txt two\ncommit local");
+    }
+    let (app, cx) = TestApp::with(clone_a, cx);
+    let a = active_id(cx);
+    cx.update(|_, cx| lycoris_app::repositories::add_folder(clone_b.path().to_owned(), cx));
+    cx.run_until_parked();
+    let b = active_id(cx);
+    activate(a, cx);
+    cx.run_until_parked();
+
+    let push = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let push = cx.build_action("sync::Push", None).unwrap();
+            window.dispatch_action(push, cx);
+        });
+    };
+    push(cx);
+    activate(b, cx);
+    push(cx);
+    cx.run_until_parked();
+    assert_eq!(origin_b.rev_parse("main"), clone_b.rev_parse("HEAD"));
+    assert_eq!(origin_a.rev_parse("main"), app.repo().rev_parse("HEAD"));
+}
+
 #[gpui::test]
 fn a_commit_a_hook_rejects_after_a_switch_reports_in_its_own_repository(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo("write a.txt one\ncommit first\nwrite a.txt two", cx);
