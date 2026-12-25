@@ -113,6 +113,30 @@ const PREFETCH: usize = 200;
 /// never reads a whole long history looking for it.
 const RESTORE_SEARCH_ROWS: usize = 2 * PAGE;
 
+/// What a reload keeps in place on the screen.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    /// How far the list was scrolled when it was last looked at: anything else is the user
+    /// scrolling since. `None` once another commit was selected, which scrolls too.
+    scrolled: Option<Pixels>,
+    /// The commit whose row was at the top, its row, and how far the list was scrolled;
+    /// `None` when the list was at its top.
+    top: Option<(Oid, usize, Pixels)>,
+    /// Whether the cursor's row was on the screen. One the user scrolled away from stays away.
+    cursor_shown: bool,
+}
+
+/// A selection a reload looks for further down than its first page.
+#[derive(Clone, Copy, Debug)]
+struct Restoring {
+    /// The rows selected before.
+    before: Selection,
+    /// How many rows are read looking for its commits.
+    until: usize,
+    /// Whether it comes into view: not when the user had scrolled away from it.
+    into_view: bool,
+}
+
 /// What changed in the list, for the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CommitListEvent {
@@ -345,7 +369,9 @@ pub(crate) struct CommitList {
     /// the number of loaded rows at which the search for its commits stops
     /// ([`RESTORE_SEARCH_ROWS`]); those rows are then selected again. `None` for any other
     /// reveal, which reads to the end of the history.
-    restoring: Option<(Selection, usize)>,
+    restoring: Option<Restoring>,
+    /// What a reload keeps in place on the screen, until its rows are read again.
+    place: Option<Place>,
     /// Where to open the context menu once the list has rows and the reveal is done.
     pending_menu: Option<Point<Pixels>>,
     /// ↑/↓ pressed while the rows they would reach were still loading (down positive),
@@ -469,6 +495,7 @@ impl CommitList {
             pending: None,
             reveal: None,
             restoring: None,
+            place: None,
             pending_menu: None,
             pending_steps: 0,
             show_task: None,
@@ -808,8 +835,9 @@ impl CommitList {
         if let (Some(anchor), Some(cursor)) =
             (self.shown_position(anchor), self.shown_position(cursor))
         {
-            self.reveal = None;
-            self.select(Selection::single(anchor).extend_to(cursor), cx);
+            let selection = Selection::single(anchor).extend_to(cursor);
+            let restoring = self.restoring.take();
+            self.select_rows(selection, restoring, cx);
             return true;
         }
         let exhausted = if self.search.active() {
@@ -821,13 +849,13 @@ impl CommitList {
         let given_up = !self.search.active()
             && self
                 .restoring
-                .is_some_and(|(_, until)| self.log.len() >= until);
+                .is_some_and(|restoring| self.log.len() >= restoring.until);
         if exhausted || given_up {
             self.reveal = None;
-            if let Some((before, _)) = self.restoring.take() {
+            if let Some(restoring) = self.restoring.take() {
                 // Its commit is not in the walk any more: the rows selected before the
                 // reload are selected again, as far as the list has them.
-                self.select(before, cx);
+                self.select_rows(restoring.before, Some(restoring), cx);
             }
         }
         false
@@ -985,18 +1013,11 @@ impl CommitList {
 
     /// Reads the history again from the first page; what is shown stays until it arrives.
     fn reload(&mut self, snapshot: &RepoSnapshot, cx: &mut Context<'_, Self>) {
-        self.restore = self.selection.and_then(|selection| {
-            let (top, bottom) = (*selection.rows().start(), *selection.rows().end());
-            let anchor = if selection.cursor() == top {
-                bottom
-            } else {
-                top
-            };
-            Some((
-                self.shown_row(anchor)?.commit.oid,
-                self.shown_row(selection.cursor())?.commit.oid,
-            ))
-        });
+        self.follow_scrolling(cx);
+        if self.load == Load::Ready {
+            self.place = self.place(cx);
+        }
+        self.restore = self.selected_run();
         if snapshot.head.oid().is_none() && matches!(self.scope, Scope::Current) {
             // An unborn branch has no history to walk.
             self.generation += 1;
@@ -1064,6 +1085,7 @@ impl CommitList {
         cx: &mut Context<'_, Self>,
     ) {
         let first = context.is_some();
+        self.follow_scrolling(cx);
         if let Some(context) = context {
             self.preview = None;
             self.log = HistoryLog::new(context);
@@ -1080,6 +1102,7 @@ impl CommitList {
         if first {
             self.restore_selection(cx);
         }
+        self.keep_place(cx);
         self.apply_pending_steps(cx);
         self.try_reveal(cx);
         self.remember_loaded(cx);
@@ -1127,7 +1150,11 @@ impl CommitList {
                         let before = self.selection.unwrap_or_else(|| Selection::single(0));
                         let until = before.rows().end().saturating_add(RESTORE_SEARCH_ROWS);
                         self.reveal = Some(restore);
-                        self.restoring = Some((before, until));
+                        self.restoring = Some(Restoring {
+                            before,
+                            until,
+                            into_view: self.place.as_ref().is_none_or(|place| place.cursor_shown),
+                        });
                         None
                     }
                     _ => found
@@ -1139,15 +1166,92 @@ impl CommitList {
         self.restore = None;
         self.selection = selection;
         if let Some(selection) = selection {
-            self.scroll
-                .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
-            // A refresh that keeps the same commit selected keeps the gutter's sideways
-            // scroll too; another commit brings its lane into view.
-            if self.cursor_row().map(|row| row.commit.oid) != selected_before {
+            // A refresh that keeps the same commit selected keeps what is on the screen, and
+            // the gutter's sideways scroll; another commit comes into view with its lane.
+            let same = self.cursor_row().map(|row| row.commit.oid) == selected_before;
+            if !same {
+                self.place = None;
                 self.reveal_cursor_lane();
+            }
+            if self.place.as_ref().is_none_or(|place| place.cursor_shown) {
+                self.scroll
+                    .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
             }
         }
         cx.emit(CommitListEvent::SelectionChanged);
+    }
+
+    /// Takes what is on the screen now as the place to keep when the user scrolled while the
+    /// rows were read again.
+    fn follow_scrolling(&mut self, cx: &App) {
+        let Some(place) = &mut self.place else {
+            return;
+        };
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let scrolled = -handle.offset().y;
+        match place.scrolled {
+            Some(before) if scrolled == before => {}
+            // Moved up by the end of a list that has fewer rows so far.
+            Some(before) if scrolled < before && scrolled >= handle.max_offset().y => {
+                place.scrolled = Some(scrolled);
+            }
+            _ => self.place = self.place(cx),
+        }
+    }
+
+    /// What is on the screen now; `None` while no rows are.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "a row index, never negative and far below f32's exact integer range"
+    )]
+    fn place(&self, cx: &App) -> Option<Place> {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (scrolled, height) = (-handle.offset().y, handle.bounds().size.height);
+        if self.shown_len() == 0 || height <= Pixels::ZERO {
+            return None;
+        }
+        let row_height = cx.theme().commit_row_height();
+        let row = (scrolled / row_height).floor().max(0.0) as usize;
+        let cursor_shown = self.selection.is_some_and(|selection| {
+            let top = row_height * selection.cursor() as f32;
+            top + row_height > scrolled && top < scrolled + height
+        });
+        Some(Place {
+            scrolled: Some(scrolled),
+            // At its top the list stays there, and shows what was added above.
+            top: (row > 0)
+                .then(|| self.shown_row(row).map(|shown| shown.commit.oid))
+                .flatten()
+                .map(|oid| (oid, row, scrolled)),
+            cursor_shown,
+        })
+    }
+
+    /// Scrolls so that the commit that was at the top of the screen before a reload is there
+    /// again, whatever was added above it. A commit further down than what is read is waited
+    /// for as far as a selection is ([`RESTORE_SEARCH_ROWS`]).
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "row indices stay far below f32's exact integer range in practice"
+    )]
+    fn keep_place(&mut self, cx: &App) {
+        let Some((oid, row, scrolled)) = self.place.as_ref().and_then(|place| place.top) else {
+            self.place = None;
+            return;
+        };
+        if let Some(now) = self.shown_position(oid) {
+            let moved = cx.theme().commit_row_height() * (now as f32 - row as f32);
+            let handle = self.scroll.0.borrow().base_handle.clone();
+            handle.set_offset(gpui::point(handle.offset().x, -(scrolled + moved)));
+            self.place = None;
+        } else if self.search.active()
+            || !self.log.has_more()
+            || self.log.len() >= row.saturating_add(RESTORE_SEARCH_ROWS)
+        {
+            self.place = None;
+        }
     }
 
     /// Reads the next page when the shown rows near the end of what is loaded, or always
@@ -1158,7 +1262,7 @@ impl CommitList {
             return;
         }
         let near_end = self.wanted + PREFETCH >= self.shown_len();
-        if near_end || self.reveal.is_some() {
+        if near_end || self.reveal.is_some() || self.place.is_some() {
             self.load_more(cx);
         }
     }
@@ -1537,14 +1641,33 @@ impl CommitList {
 
     // ---- Selection ----
 
+    /// Selects the rows the user asked for and brings them into view.
     fn select(&mut self, selection: Selection, cx: &mut Context<'_, Self>) {
+        self.select_rows(selection, None, cx);
+    }
+
+    /// Selects rows: the user's choice, or (`restored`) the ones a reload brings back, which
+    /// come into view only when they were there before.
+    fn select_rows(
+        &mut self,
+        selection: Selection,
+        restored: Option<Restoring>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(selection) = selection.clamp(self.shown_len()) else {
             return;
         };
-        self.pending_steps = 0;
+        // ↑/↓ typed while a reload looked for its rows go on from them.
+        let steps = std::mem::take(&mut self.pending_steps);
         // A selection made now replaces one still waiting for its rows to load.
         self.reveal = None;
         self.restoring = None;
+        // Made while the rows are read again, the user's choice moves the place to keep.
+        if restored.is_none()
+            && let Some(place) = &mut self.place
+        {
+            place.scrolled = None;
+        }
         self.preview = None;
         // Its commit's lane comes into view even when the gutter was scrolled away from it.
         self.reveal_cursor_lane();
@@ -1556,18 +1679,30 @@ impl CommitList {
         }
         self.pending = None;
         self.selection = Some(selection);
-        self.scroll
-            .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
+        if self.restore.is_some() {
+            self.restore = self.selected_run();
+        }
+        if restored.is_none_or(|restored| restored.into_view) {
+            self.scroll
+                .scroll_to_item(selection.cursor(), ScrollStrategy::Nearest);
+        }
         self.wanted = self.wanted.max(selection.cursor());
         self.load_more_if_needed(cx);
         cx.emit(CommitListEvent::SelectionChanged);
         cx.notify();
+        if restored.is_some() {
+            self.pending_steps = steps;
+            self.apply_pending_steps(cx);
+        }
     }
 
     fn step(&mut self, down: bool, extend: bool, cx: &mut Context<'_, Self>) {
         let Some(selection) = self.selection else {
-            if self.load == Load::Loading {
-                // The first page is on its way: it selects the first row, then these apply.
+            let looked_for =
+                self.load == Load::Ready && self.restoring.is_some() && !self.search.active();
+            if self.load == Load::Loading || looked_for {
+                // The first page is on its way, or the rows selected before a reload are
+                // looked for: once they are selected, these apply.
                 self.pending_steps += if down { 1 } else { -1 };
                 return;
             }

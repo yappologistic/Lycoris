@@ -1933,6 +1933,65 @@ fn the_commits_tab_draws_only_the_commits_in_view(cx: &mut TestAppContext) {
     assert_eq!(transport.unmatched(), Vec::<String>::new());
 }
 
+/// A new answer about the commits (a check finished, a commit was pushed) leaves the list where
+/// it was scrolled to.
+#[gpui::test]
+fn the_commits_tab_keeps_its_place_when_a_check_finishes(cx: &mut TestAppContext) {
+    let answer = |count: usize, state: &'static str| {
+        fixture(COMMITS, move |exchange| {
+            let commits =
+                &mut exchange["response"]["body"]["data"]["repository"]["pullRequest"]["commits"];
+            let first = commits["nodes"][0].clone();
+            let nodes: Vec<Value> = (0..count)
+                .map(|index| {
+                    let mut node = first.clone();
+                    node["commit"]["oid"] = json!(format!("{index:040x}"));
+                    node["commit"]["messageHeadline"] = json!(format!("Commit {index}"));
+                    node["commit"]["statusCheckRollup"] = json!({ "state": state });
+                    node
+                })
+                .collect();
+            commits["totalCount"] = json!(count);
+            commits["nodes"] = Value::Array(nodes);
+        })
+    };
+    let mut rest = vec![probe_pull_tagged()];
+    rest.extend(fixture(CONVERSATION, |_| {}));
+    rest.extend(review_thread_pages());
+    rest.extend(answer(100, "PENDING"));
+    rest.extend(answer(101, "SUCCESS"));
+    // F5 also asks for the pull request and its threads again.
+    rest.push(probe_pull_unchanged());
+    rest.extend(review_thread_pages());
+    let (_app, transport, cx) = signed_in(rest, cx);
+    open(cx);
+    press("alt-2", cx);
+    let list = cx.debug_bounds("pull-commits").expect("the list is drawn");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1500.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| -> Vec<(usize, gpui::Pixels)> {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        (0..101)
+            .filter_map(|index| {
+                let name = Box::leak(format!("pull-commit-{index}").into_boxed_str());
+                Some((index, cx.debug_bounds(name)?.top()))
+            })
+            .collect()
+    };
+    let before = shown(cx);
+    assert!(before[0].0 > 0, "scrolled down: {before:?}");
+
+    press("f5", cx);
+    cx.run_until_parked();
+    assert_eq!(graphql_count(&transport, "PullCommits"), 2);
+    assert_eq!(shown(cx), before, "the list jumped");
+}
+
 // ---------------------------------------------------------------------------------------
 // Review snippets (owner: "no syntax highlighting in pull requests")
 
