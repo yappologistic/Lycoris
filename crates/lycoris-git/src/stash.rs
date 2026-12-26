@@ -8,6 +8,7 @@
 //! when the entry is gone.
 
 use std::collections::HashSet;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -97,15 +98,18 @@ impl ScratchIndex {
     pub(crate) fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
         let scratch = ScratchIndex::empty(git_dir);
         let index = git_dir.join("index");
-        // The time first: were the index replaced in between, the copy is too old, which only
-        // makes git compare more.
-        let copied = std::fs::metadata(&index)
-            .and_then(|metadata| metadata.modified())
-            .and_then(|modified| {
-                std::fs::copy(&index, &scratch.path)?;
-                let copy = std::fs::File::options().write(true).open(&scratch.path)?;
-                copy.set_modified(modified)
-            });
+        // Its own mode: the index may be read-only, as git replaces it and never writes to it.
+        let copied = std::fs::File::open(&index).and_then(|mut index| {
+            let modified = index.metadata()?.modified()?;
+            let mut copy = std::fs::File::options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&scratch.path)?;
+            std::io::copy(&mut index, &mut copy)?;
+            copy.set_modified(modified)
+        });
         match copied {
             Ok(()) => Ok(scratch),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(scratch),
