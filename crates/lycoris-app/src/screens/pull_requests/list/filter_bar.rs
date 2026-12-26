@@ -52,7 +52,7 @@ use lycoris_store::SavedView;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::label_color;
 use lycoris_ui::{
-    HoverFill as _, Icon, PopoverAnchor, PopoverPlacement, PopoverSurface, StyledExt as _,
+    HoverFill as _, Icon, LazyRow, PopoverAnchor, PopoverPlacement, PopoverSurface, StyledExt as _,
     TextInput, TextInputEvent, Tooltip, text_actions,
 };
 
@@ -1124,10 +1124,114 @@ impl FilterBar {
     }
 
     /// The test selector of `menu`'s button; its field is `<id>-field`, its entries
-    /// `<id>-item-<position>` (with `-checked` or `-excluded` for the mark of one that is
-    /// part of the filter) and a view's remove button `<id>-remove-<position>`.
+    /// `<id>-item-<position>` (once drawn also `<id>-row-<position>`, and with `-checked` or
+    /// `-excluded` for the mark of one that is part of the filter) and a view's remove button
+    /// `<id>-remove-<position>`.
     fn button_id(&self, menu: MenuId) -> String {
         format!("{}-filter-{}", self.kind.prefix(), menu.slug())
+    }
+
+    /// The row of `item`, at `position` in the open `menu`.
+    fn item_row(
+        menu: MenuId,
+        id: &str,
+        position: usize,
+        item: Item,
+        highlighted: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let colors = theme.colors;
+        let typography = theme.typography.clone();
+        let selector = format!("{id}-item-{position}");
+        // Tests read an entry's mark as `<entry>-checked` or `<entry>-excluded`.
+        let (mark, mark_selector) = match item.mark {
+            Mark::Off => (None, None),
+            Mark::Checked => (Some(IconName::Check), Some(format!("{selector}-checked"))),
+            Mark::Excluded => (Some(IconName::Minus), Some(format!("{selector}-excluded"))),
+        };
+        // An entry without a colour among labels keeps the dot's room, so the names
+        // line up.
+        let swatch = (menu == MenuId::Label).then(|| {
+            let dot = div().flex_none().size(metrics::LABEL_DOT).rounded_full();
+            match item.swatch.as_deref() {
+                Some(hex) => dot.bg(label_color(hex).unwrap_or(colors.icon_default)),
+                None => dot,
+            }
+        });
+        let remove = item.view.map(|index| {
+            let name = item.label.to_string();
+            let selector = format!("{id}-remove-{position}");
+            div()
+                .id(("remove-view", position))
+                .debug_selector(move || selector)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(metrics::CONTROL_HEIGHT_SM)
+                .rounded(metrics::RADIUS_SM)
+                .hover(move |style| style.bg(colors.hover_raised))
+                .tooltip(Tooltip::builder("Remove this view", None))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.remove_view(index, &name, cx);
+                    }),
+                )
+                .child(
+                    Icon::new(IconName::X)
+                        .size(metrics::ICON_XS)
+                        .color(colors.icon_default),
+                )
+        });
+        div()
+            .id(position)
+            .debug_selector(|| format!("{id}-row-{position}"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(metrics::ROW_HEIGHT)
+            .px_2()
+            .rounded(metrics::RADIUS_SM)
+            .type_style(typography.md())
+            .text_color(colors.text_primary)
+            .when(highlighted, |row| row.bg(colors.accent_subtle_raised))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.highlighted != Some(position) {
+                    this.highlighted = Some(position);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                    this.choose(position, event.modifiers.alt, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .size(metrics::ICON_MD)
+                    .when_some(mark_selector, |mark, selector| {
+                        mark.debug_selector(move || selector)
+                    })
+                    .children(mark.map(|icon| Icon::new(icon).color(colors.icon_strong))),
+            )
+            .children(swatch)
+            .child(div().flex_none().max_w_full().truncate().child(item.label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .type_style(typography.sm())
+                    .text_color(colors.text_tertiary)
+                    .children(item.detail),
+            )
+            .children(remove)
     }
 
     fn render_popover(&self, menu: MenuId, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
@@ -1158,97 +1262,19 @@ impl FilterBar {
                 }
             }
             let selector = format!("{id}-item-{position}");
-            // Tests read an entry's mark as `<entry>-checked` or `<entry>-excluded`.
-            let (mark, mark_selector) = match item.mark {
-                Mark::Off => (None, None),
-                Mark::Checked => (Some(IconName::Check), Some(format!("{selector}-checked"))),
-                Mark::Excluded => (Some(IconName::Minus), Some(format!("{selector}-excluded"))),
-            };
-            // An entry without a colour among labels keeps the dot's room, so the names
-            // line up.
-            let swatch = (menu == MenuId::Label).then(|| {
-                let dot = div().flex_none().size(metrics::LABEL_DOT).rounded_full();
-                match item.swatch.as_deref() {
-                    Some(hex) => dot.bg(label_color(hex).unwrap_or(colors.icon_default)),
-                    None => dot,
-                }
-            });
-            let remove = item.view.map(|index| {
-                let name = item.label.to_string();
-                let selector = format!("{id}-remove-{position}");
-                div()
-                    .id(("remove-view", position))
-                    .debug_selector(move || selector)
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(metrics::CONTROL_HEIGHT_SM)
-                    .rounded(metrics::RADIUS_SM)
-                    .hover(move |style| style.bg(colors.hover_raised))
-                    .tooltip(Tooltip::builder("Remove this view", None))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove_view(index, &name, cx);
-                        }),
-                    )
-                    .child(
-                        Icon::new(IconName::X)
-                            .size(metrics::ICON_XS)
-                            .color(colors.icon_default),
-                    )
+            let filter = cx.entity();
+            let id = id.clone();
+            let row = LazyRow::new(metrics::ROW_HEIGHT, move |_, cx| {
+                Some(filter.update(cx, |_, cx| {
+                    let highlighted = position == highlighted;
+                    Self::item_row(menu, &id, position, item, highlighted, cx)
+                }))
             });
             rows.push(
                 div()
-                    .id(position)
                     .debug_selector(move || selector)
-                    .flex()
                     .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .h(metrics::ROW_HEIGHT)
-                    .px_2()
-                    .rounded(metrics::RADIUS_SM)
-                    .type_style(typography.md())
-                    .text_color(colors.text_primary)
-                    .when(highlighted == position, |row| {
-                        row.bg(colors.accent_subtle_raised)
-                    })
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.highlighted != Some(position) {
-                            this.highlighted = Some(position);
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                            this.choose(position, event.modifiers.alt, window, cx);
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(metrics::ICON_MD)
-                            .when_some(mark_selector, |mark, selector| {
-                                mark.debug_selector(move || selector)
-                            })
-                            .children(mark.map(|icon| Icon::new(icon).color(colors.icon_strong))),
-                    )
-                    .children(swatch)
-                    .child(div().flex_none().max_w_full().truncate().child(item.label))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .type_style(typography.sm())
-                            .text_color(colors.text_tertiary)
-                            .children(item.detail),
-                    )
-                    .children(remove)
+                    .child(row)
                     .into_any_element(),
             );
         }

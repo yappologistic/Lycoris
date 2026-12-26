@@ -347,9 +347,13 @@ fn a_menu_scrolls_to_the_highlighted_label(cx: &mut TestAppContext) {
         entry.top() >= list.top() && entry.bottom() <= list.bottom()
     };
     assert!(!in_view("pull-filter-label-item-40", cx));
+    assert!(cx.debug_bounds("pull-filter-label-row-1").is_some());
+    let drawn = cx.debug_bounds("pull-filter-label-row-40");
+    assert!(drawn.is_none(), "an entry out of view is not drawn");
     for _ in 0..40 {
         press("down", cx);
     }
     assert!(in_view("pull-filter-label-item-40", cx));
+    assert!(cx.debug_bounds("pull-filter-label-row-40").is_some());
     assert_eq!(unmatched(&transport), Vec::<String>::new());
 }

@@ -6,6 +6,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use lycoris_app::stashes::{BranchFromStashDialog, PopSelected, StashesScreen};
 use lycoris_app::{Screen, Shell};
 use lycoris_state::{NoticeAction, Severity};
+use lycoris_testkit::TestRepo;
 
 use crate::operations::last_toast;
 use crate::support::{TestApp, active_model, double_click};
@@ -495,4 +496,19 @@ fn a_double_click_on_pop_that_git_refuses_leaves_the_button_working(cx: &mut Tes
     cx.simulate_click(button, gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(stash_list(&app), ["On main: half-done parser"]);
+}
+
+/// A stash of a whole reformatted tree: the files below the view are not built.
+#[gpui::test]
+fn only_the_files_in_view_of_a_large_stash_are_drawn(cx: &mut TestAppContext) {
+    let repo = TestRepo::script("write a.txt one\ncommit first");
+    for file in 0..120 {
+        repo.write(&format!("src/f{file:03}.txt"), "new");
+    }
+    repo.git(&["add", "."]);
+    repo.git(&["stash", "push"]);
+    let (app, cx) = TestApp::with(repo, cx);
+    show_stashes(&app, cx);
+    assert!(cx.debug_bounds("stash-file-0").is_some());
+    assert!(cx.debug_bounds("stash-file-110").is_none());
 }

@@ -13,6 +13,9 @@ mod forms;
 #[cfg(test)]
 mod filter_menu;
 mod image_cache;
+// Holds helpers outside `#[test]` functions, test code for the same reason as `screens`.
+#[cfg(test)]
+mod lazy_row;
 mod list;
 // Has helpers outside `#[test]` functions, test code for the same reason as `screens`.
 #[cfg(test)]

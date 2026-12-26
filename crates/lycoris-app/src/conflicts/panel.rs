@@ -21,8 +21,8 @@ use lycoris_state::{Job, NewNotice, RefreshScope, RepositoryModel};
 use lycoris_store::RepoId;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
-    Button, ButtonSize, Counter, FileChange, IconButton, IconButtonSize, ListRow, Menu, MenuEntry,
-    RowSelection, ScrollbarOverlay, StatusLetter, StyledExt as _, Surface, menu_actions,
+    Button, ButtonSize, Counter, FileChange, IconButton, IconButtonSize, LazyRow, ListRow, Menu,
+    MenuEntry, RowSelection, ScrollbarOverlay, StatusLetter, StyledExt as _, Surface, menu_actions,
     popover_at,
 };
 
@@ -706,13 +706,8 @@ impl ConflictPanel {
     }
 
     /// The row of the file at `index`; the selected one carries "Open in editor".
-    fn row(
-        &self,
-        index: usize,
-        file: &ConflictedFile,
-        focused: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> ListRow {
+    fn row(&self, index: usize, focused: bool, cx: &mut Context<'_, Self>) -> Option<ListRow> {
+        let file = self.files.get(index)?;
         let note = if has_content(file.kind) && file.markers == Some(false) {
             "No conflict markers left".to_owned()
         } else {
@@ -725,6 +720,7 @@ impl ConflictPanel {
             (true, false) => RowSelection::Unfocused,
         };
         let row = ListRow::new(("conflict-row", index))
+            .debug_selector(|| format!("conflict-row-{index}"))
             .leading(StatusLetter::new(FileChange::Unmerged))
             .label(SharedString::from(file.path.to_str_lossy().into_owned()))
             .secondary(note)
@@ -734,13 +730,15 @@ impl ConflictPanel {
                 panel.focus_handle.focus(window, cx);
             }));
         if !selected {
-            return row;
+            return Some(row);
         }
-        row.trailing(
-            IconButton::new("conflict-open-editor", IconName::ExternalLink)
-                .size(IconButtonSize::Sm)
-                .tooltip("Open in editor", None)
-                .on_click(cx.listener(|panel, _, _, cx| panel.open_in_editor(cx))),
+        Some(
+            row.trailing(
+                IconButton::new("conflict-open-editor", IconName::ExternalLink)
+                    .size(IconButtonSize::Sm)
+                    .tooltip("Open in editor", None)
+                    .on_click(cx.listener(|panel, _, _, cx| panel.open_in_editor(cx))),
+            ),
         )
     }
 }
@@ -766,14 +764,20 @@ impl Render for ConflictPanel {
         } else {
             colors.sel_panel
         };
-        let files = self.files.clone();
-        let mut rows = Vec::with_capacity(files.len());
-        for (index, file) in files.iter().enumerate() {
-            let row = self.row(index, file, focused, cx);
+        let row_height = theme.list_row_height();
+        let mut rows = Vec::with_capacity(self.files.len());
+        for index in 0..self.files.len() {
             if index != self.selected {
+                let panel = cx.entity();
+                let row = LazyRow::new(row_height, move |_, cx| {
+                    panel.update(cx, |panel, cx| panel.row(index, focused, cx))
+                });
                 rows.push(row.into_any_element());
                 continue;
             }
+            let Some(row) = self.row(index, focused, cx) else {
+                continue;
+            };
             let actions = self.actions(window, cx);
             rows.push(
                 div()
@@ -925,10 +929,6 @@ impl Render for ConflictPanel {
     }
 }
 
-/// The merge tool set in Settings (`[merge] tool`), if any.
-fn merge_tool(cx: &App) -> Option<String> {
-    let tool = AppState::global(cx)
-        .settings
 /// Whether each of `paths` still has conflict markers, asking git once for all of them; without
 /// an entry for a file that could not be read.
 fn read_markers(
@@ -954,6 +954,10 @@ fn read_markers(
     }
 }
 
+/// The merge tool set in Settings (`[merge] tool`), if any.
+fn merge_tool(cx: &App) -> Option<String> {
+    let tool = AppState::global(cx)
+        .settings
         .read(cx)
         .settings()
         .merge

@@ -48,9 +48,9 @@ use lycoris_git::{ChangedFile, DiffRequest, DiffTarget, Oid, StashUse};
 use lycoris_state::{RefreshScope, RepositoryModel};
 use lycoris_theme::{ActiveTheme as _, Typography, metrics};
 use lycoris_ui::{
-    Button, Counter, EmptyState, FileChange, HoverFill as _, KeyHint, ListRow, Menu, MenuEntry,
-    Placeholder, RowSelection, ScrollbarOverlay, Spinner, Splitter, StatusLetter, StyledExt as _,
-    menu_actions, popover_at,
+    Button, Counter, EmptyState, FileChange, HoverFill as _, KeyHint, LazyRow, ListRow, Menu,
+    MenuEntry, Placeholder, RowSelection, ScrollbarOverlay, Spinner, Splitter, StatusLetter,
+    StyledExt as _, menu_actions, popover_at,
 };
 
 pub use actions::CompareWithWorkingTree;
@@ -940,6 +940,27 @@ impl StashesScreen {
             )
     }
 
+    /// The row of `file`, at `position` in the selected stash.
+    fn file_row(&self, position: usize, file: &StashFile, cx: &mut Context<'_, Self>) -> ListRow {
+        let path = file.path.to_str_lossy();
+        let (directory, name) = lycoris_ui::PathLabel::split(&path);
+        let selected = self.selected_file.as_ref() == Some(&file.path);
+        let target = file.path.clone();
+        ListRow::new(("stash-file", position))
+            .debug_selector(|| format!("stash-file-{position}"))
+            .label(name.to_owned())
+            .secondary(directory.trim_end_matches('/').to_owned())
+            .trailing(StatusLetter::new(file.change))
+            .selection(if selected {
+                RowSelection::Unfocused
+            } else {
+                RowSelection::None
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_file(target.clone(), cx);
+            }))
+    }
+
     fn render_detail(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors;
@@ -949,27 +970,14 @@ impl StashesScreen {
         };
         let files = self.listed_files(entry.oid).cloned();
         let file_rows = match &files {
-            Some(Files::Loaded(files)) => files
-                .iter()
-                .enumerate()
-                .map(|(position, file)| {
-                    let path = file.path.to_str_lossy();
-                    let (directory, name) = lycoris_ui::PathLabel::split(&path);
-                    let selected = self.selected_file.as_ref() == Some(&file.path);
-                    let target = file.path.clone();
-                    ListRow::new(("stash-file", position))
-                        .label(name.to_owned())
-                        .secondary(directory.trim_end_matches('/').to_owned())
-                        .trailing(StatusLetter::new(file.change))
-                        .selection(if selected {
-                            RowSelection::Unfocused
-                        } else {
-                            RowSelection::None
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select_file(target.clone(), cx);
-                        }))
-                        .into_any_element()
+            Some(Files::Loaded(files)) => (0..files.len())
+                .map(|position| {
+                    let (screen, files) = (cx.entity(), files.clone());
+                    LazyRow::new(theme.list_row_height(), move |_, cx| {
+                        let file = files.get(position)?;
+                        Some(screen.update(cx, |this, cx| this.file_row(position, file, cx)))
+                    })
+                    .into_any_element()
                 })
                 .collect(),
             Some(Files::Failed(error)) => vec![

@@ -38,10 +38,10 @@ use gpui::{
 };
 use lycoris_git::{Oid, TodoError, TodoItem, TodoList, Verb};
 use lycoris_state::RepositoryModel;
-use lycoris_theme::{ActiveTheme as _, Colors};
+use lycoris_theme::{ActiveTheme as _, Colors, Theme};
 use lycoris_ui::{
-    Button, Dialog, DialogWidth, KeyHint, ListRow, RowSelection, Segmented, StyledExt as _,
-    Surface, TextArea, TextAreaEvent, dialog as dialog_actions, menu_actions,
+    Button, Dialog, DialogWidth, KeyHint, LazyRow, ListRow, RowSelection, Segmented,
+    StyledExt as _, Surface, TextArea, TextAreaEvent, dialog as dialog_actions, menu_actions,
 };
 
 use super::actions::{Cancel, Drop, Edit, Fixup, MoveDown, MoveUp, Pick, Reword, Squash, Start};
@@ -453,6 +453,29 @@ impl RebaseEditor {
         list_focused: bool,
         colors: &Colors,
         cx: &mut Context<'_, Self>,
+    /// The commit at `index`, to be dragged elsewhere.
+    fn drag_row(
+        &self,
+        index: usize,
+        list_focused: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let item = self.plan.items.get(index)?;
+        let colors = cx.theme().colors;
+        let dragged = DraggedRows {
+            source: cx.entity_id(),
+            rows: index..index + 1,
+            generation: self.version,
+            label: item.summary.to_str_lossy().into_owned().into(),
+        };
+        let row = div()
+            .id(("rebase-drag-row", index))
+            .debug_selector(move || format!("rebase-row-{index}"))
+            .on_drag(dragged, DraggedRows::ghost)
+            .child(self.row(index, item, list_focused, &colors, cx));
+        Some(row)
+    }
+
     ) -> ListRow {
         let theme = cx.theme();
         let code = theme.typography.code_sm();
@@ -672,6 +695,37 @@ impl Focusable for RebaseEditor {
 }
 
 impl Render for RebaseEditor {
+/// The row of the preview for `commit`, the commit at `index` once the plan is carried out.
+fn result_row(index: usize, commit: ResultCommit, theme: &Theme) -> ListRow {
+    let notes = [
+        (commit.melded > 0).then(|| {
+            if commit.melded == 1 {
+                "+1 commit".to_owned()
+            } else {
+                format!("+{} commits", commit.melded)
+            }
+        }),
+        commit.stops.then(|| "stops to amend".to_owned()),
+    ];
+    let notes: Vec<String> = notes.into_iter().flatten().collect();
+    let row = ListRow::new(("rebase-result", index))
+        .surface(Surface::Raised)
+        .icon(lycoris_assets::IconName::GitCommit)
+        .label(commit.summary);
+    if notes.is_empty() {
+        return row;
+    }
+    // Trailing, so a long subject truncates instead of the note: the note is what the preview
+    // is for.
+    row.trailing(
+        div()
+            .debug_selector(move || format!("rebase-result-note-{index}"))
+            .type_style(theme.typography.sm())
+            .text_color(theme.colors.text_tertiary)
+            .child(notes.join(", ")),
+    )
+}
+
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors;
@@ -682,25 +736,14 @@ impl Render for RebaseEditor {
             self.end_drag();
         }
         let dragging = self.drag_from.is_some();
-        let source = cx.entity_id();
         let indicator = self.render_drop_indicator(cx);
-        let mut rows: Vec<_> = self
-            .plan
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let dragged = DraggedRows {
-                    source,
-                    rows: index..index + 1,
-                    generation: self.version,
-                    label: item.summary.to_str_lossy().into_owned().into(),
-                };
-                div()
-                    .id(("rebase-drag-row", index))
-                    .debug_selector(move || format!("rebase-row-{index}"))
-                    .on_drag(dragged, DraggedRows::ghost)
-                    .child(self.row(index, item, list_focused, &colors, cx))
+        let row_height = theme.list_row_height();
+        let mut rows: Vec<_> = (0..self.plan.items.len())
+            .map(|index| {
+                let editor = cx.entity();
+                LazyRow::new(row_height, move |_, cx| {
+                    editor.update(cx, |editor, cx| editor.drag_row(index, list_focused, cx))
+                })
             })
             .collect();
         let newest_first = self.newest_first;
@@ -733,34 +776,9 @@ impl Render for RebaseEditor {
             .into_iter()
             .enumerate()
             .map(|(index, commit)| {
-                let notes = [
-                    (commit.melded > 0).then(|| {
-                        if commit.melded == 1 {
-                            "+1 commit".to_owned()
-                        } else {
-                            format!("+{} commits", commit.melded)
-                        }
-                    }),
-                    commit.stops.then(|| "stops to amend".to_owned()),
-                ];
-                let notes: Vec<String> = notes.into_iter().flatten().collect();
-                let row = ListRow::new(("rebase-result", index))
-                    .surface(Surface::Raised)
-                    .icon(lycoris_assets::IconName::GitCommit)
-                    .label(commit.summary);
-                if notes.is_empty() {
-                    row
-                } else {
-                    // Trailing, so a long subject truncates instead of the note: the note is what
-                    // the preview is for.
-                    row.trailing(
-                        div()
-                            .debug_selector(move || format!("rebase-result-note-{index}"))
-                            .type_style(typography.sm())
-                            .text_color(colors.text_tertiary)
-                            .child(notes.join(", ")),
-                    )
-                }
+                LazyRow::new(row_height, move |_, cx| {
+                    Some(result_row(index, commit, cx.theme()))
+                })
             })
             .collect();
         if newest_first {

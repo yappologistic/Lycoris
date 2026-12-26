@@ -16,15 +16,15 @@ use bstr::{BString, ByteSlice as _};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
 use lycoris_assets::IconName;
 use lycoris_git::{BranchKind, WorktreeBranch};
 use lycoris_state::{RepositoryModel, WorktreeLists};
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
-    Button, Dialog, DialogWidth, ListRow, RowSelection, Segmented, StyledExt as _, Surface,
-    TextInput, TextInputEvent, menu_actions,
+    Button, Dialog, DialogWidth, LazyRow, ListRow, RowSelection, Segmented, StyledExt as _,
+    Surface, TextInput, TextInputEvent, menu_actions,
 };
 
 use crate::Shell;
@@ -362,6 +362,44 @@ impl NewWorktreeDialog {
     }
 }
 
+/// The row of an existing branch, at `index` in the list. Choosing it asks `dialog`; one checked
+/// out elsewhere says where and cannot be chosen.
+fn branch_row(
+    index: usize,
+    option: BranchOption,
+    selected: bool,
+    dialog: WeakEntity<NewWorktreeDialog>,
+) -> ListRow {
+    let taken = option.checked_out_in.is_some();
+    let name = option.name.clone();
+    let row = ListRow::new(("worktree-branch", index))
+        .debug_selector(|| format!("worktree-branch-row-{index}"))
+        .surface(Surface::Raised)
+        .icon(IconName::GitBranch)
+        .label(option.name)
+        .code_label()
+        .selection(if selected {
+            RowSelection::Focused
+        } else {
+            RowSelection::None
+        })
+        .disabled(taken)
+        .on_click(move |_, _, cx| {
+            let chosen = dialog.update(cx, |this, cx| {
+                this.highlighted = Some(name.clone());
+                this.branch_changed(cx);
+            });
+            // A dialog that is gone has nothing to choose for.
+            chosen.ok();
+        });
+    match option.checked_out_in {
+        Some(folder) => row
+            .secondary(format!("Checked out in {folder}"))
+            .secondary_middle(),
+        None => row,
+    }
+}
+
 impl Focusable for NewWorktreeDialog {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.branch.focus_handle(cx)
@@ -420,6 +458,7 @@ impl Render for NewWorktreeDialog {
                 .child(self.start.clone())
                 .into_any_element(),
             BranchMode::Existing => {
+                let row_height = theme.list_row_height();
                 let options = self.options(cx);
                 let highlighted = self.position(&options);
                 let empty = options.is_empty().then(|| {
@@ -438,30 +477,14 @@ impl Render for NewWorktreeDialog {
                     .flex()
                     .flex_col()
                     .children(options.into_iter().enumerate().map(|(index, option)| {
-                        let taken = option.checked_out_in.is_some();
-                        let name = option.name.clone();
-                        let mut row = ListRow::new(("worktree-branch", index))
+                        let selected = Some(index) == highlighted;
+                        let dialog = cx.weak_entity();
+                        div()
                             .debug_selector(move || format!("worktree-branch-{index}"))
-                            .surface(Surface::Raised)
-                            .icon(IconName::GitBranch)
-                            .label(option.name)
-                            .code_label()
-                            .selection(if Some(index) == highlighted {
-                                RowSelection::Focused
-                            } else {
-                                RowSelection::None
-                            })
-                            .disabled(taken)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.highlighted = Some(name.clone());
-                                this.branch_changed(cx);
-                            }));
-                        if let Some(folder) = option.checked_out_in {
-                            row = row
-                                .secondary(format!("Checked out in {folder}"))
-                                .secondary_middle();
-                        }
-                        row
+                            .flex_none()
+                            .child(LazyRow::new(row_height, move |_, _| {
+                                Some(branch_row(index, option, selected, dialog))
+                            }))
                     }))
                     .children(empty)
                     .into_any_element()

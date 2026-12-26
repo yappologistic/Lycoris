@@ -26,7 +26,7 @@ use lycoris_github::{
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::github::label_color;
 use lycoris_ui::{
-    Avatar, AvatarSize, Icon, ListRow, StyledExt as _, Surface, TextInput, TextInputEvent,
+    Avatar, AvatarSize, Icon, LazyRow, ListRow, StyledExt as _, Surface, TextInput, TextInputEvent,
     text_actions,
 };
 
@@ -120,6 +120,7 @@ pub(super) fn frame<V: 'static>(
     let theme = cx.theme();
     let colors = theme.colors;
     let typography = theme.typography.clone();
+    let row_height = theme.list_row_height();
     let count = choices.len();
     let highlighted = highlight.index;
     div()
@@ -146,29 +147,22 @@ pub(super) fn frame<V: 'static>(
                 .flex()
                 .flex_col()
                 .children(choices.into_iter().enumerate().map(|(index, choice)| {
-                    let on_pick = on_pick.clone();
                     let selector = choice.id.to_string();
-                    let mut row = ListRow::new(choice.id)
-                        .surface(Surface::Raised)
-                        .cursor(Some(index) == highlighted)
-                        .label(choice.label)
-                        .trailing(div().when(choice.checked, |cell| {
-                            cell.child(
-                                Icon::new(IconName::Check)
-                                    .size(metrics::ICON_SM)
-                                    .color(colors.accent_text),
-                            )
+                    let cursor = Some(index) == highlighted;
+                    let on_pick = on_pick.clone();
+                    let view = cx.entity();
+                    let row = LazyRow::new(row_height, move |_, cx| {
+                        let row = choice_row(choice, cursor, cx);
+                        Some(view.update(cx, |_, cx| {
+                            row.on_click(cx.listener(move |this, _, window, cx| {
+                                on_pick(this, index, window, cx);
+                            }))
                         }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            on_pick(this, index, window, cx);
-                        }));
-                    if let Some(leading) = choice.leading {
-                        row = row.leading(leading);
-                    }
-                    if let Some(secondary) = choice.secondary {
-                        row = row.secondary(secondary);
-                    }
-                    div().debug_selector(move || selector).child(row)
+                    });
+                    div()
+                        .debug_selector(move || selector)
+                        .flex_none()
+                        .child(row)
                 }))
                 .when(count == 0, |rows| {
                     rows.when_some(empty, |rows, empty| {
@@ -183,6 +177,30 @@ pub(super) fn frame<V: 'static>(
                     })
                 }),
         )
+}
+
+/// The row of `choice`, with the keyboard's highlight when `cursor`.
+fn choice_row(choice: Choice, cursor: bool, cx: &App) -> ListRow {
+    let accent = cx.theme().colors.accent_text;
+    let mut row = ListRow::new(choice.id.clone())
+        .debug_selector(|| format!("{}-row", choice.id))
+        .surface(Surface::Raised)
+        .cursor(cursor)
+        .label(choice.label)
+        .trailing(div().when(choice.checked, |cell| {
+            cell.child(
+                Icon::new(IconName::Check)
+                    .size(metrics::ICON_SM)
+                    .color(accent),
+            )
+        }));
+    if let Some(leading) = choice.leading {
+        row = row.leading(leading);
+    }
+    if let Some(secondary) = choice.secondary {
+        row = row.secondary(secondary);
+    }
+    row
 }
 
 /// Moves `highlight` for ↑/↓ within `count` rows; true when the key was one of them.

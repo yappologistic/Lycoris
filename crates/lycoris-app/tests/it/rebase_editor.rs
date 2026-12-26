@@ -499,3 +499,20 @@ fn newest_first_turns_the_lists_over_and_the_keys_follow_the_screen(cx: &mut Tes
     let again = open_above(&app, "HEAD~3", cx);
     assert!(again.read_with(cx, |editor, _| editor.newest_first()));
 }
+
+/// Sixty commits above the root commit.
+fn long_branch() -> String {
+    let commits: Vec<String> = (0..=60)
+        .map(|commit| format!("write a.txt {commit}\ncommit c{commit}"))
+        .collect();
+    commits.join("\n")
+}
+
+/// A long branch: the commits below the view keep their place without being built.
+#[gpui::test]
+fn only_the_commits_in_view_are_drawn(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&long_branch(), cx);
+    open_above(&app, "HEAD~60", cx);
+    assert!(cx.debug_bounds("rebase-row-1").is_some());
+    assert!(cx.debug_bounds("rebase-row-59").is_none());
+}

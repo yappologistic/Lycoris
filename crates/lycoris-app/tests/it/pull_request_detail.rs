@@ -924,6 +924,9 @@ fn the_label_picker_scrolls_to_the_highlighted_label(cx: &mut TestAppContext) {
         !in_view("label-area-40", cx),
         "the last label needs a scroll"
     );
+    assert!(cx.debug_bounds("label-area-01-row").is_some());
+    let drawn = cx.debug_bounds("label-area-40-row");
+    assert!(drawn.is_none(), "a label out of view is not drawn");
     cx.simulate_keystrokes("up");
     assert!(
         in_view("label-area-40", cx),

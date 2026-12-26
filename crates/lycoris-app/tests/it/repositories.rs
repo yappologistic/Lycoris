@@ -1706,6 +1706,9 @@ fn the_clone_dialog_scrolls_to_the_selected_repository(cx: &mut TestAppContext) 
         row.top() >= list.top() && row.bottom() <= list.bottom()
     };
     assert!(!in_view("clone-repo-29", cx));
+    assert!(cx.debug_bounds("clone-repo-row-0").is_some());
+    let drawn = cx.debug_bounds("clone-repo-row-29");
+    assert!(drawn.is_none(), "a repository out of view is not drawn");
     for _ in 0..30 {
         cx.simulate_keystrokes("down");
     }

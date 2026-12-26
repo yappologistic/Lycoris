@@ -495,6 +495,20 @@ fn the_panel_asks_git_once_which_files_still_have_markers(cx: &mut TestAppContex
     check(cx);
 }
 
+/// Rows below the view keep their place without being built.
+#[gpui::test]
+fn only_the_conflicts_in_view_are_drawn(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::with_repo(&many_conflicts(80), cx);
+    assert!(cx.debug_bounds("conflict-row-1").is_some());
+    assert!(cx.debug_bounds("conflict-row-70").is_none());
+    for _ in 0..70 {
+        cx.simulate_keystrokes("down");
+    }
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("conflict-row-1").is_none());
+    assert!(cx.debug_bounds("conflict-row-69").is_some());
+}
+
 #[gpui::test]
 fn many_conflicts_scroll_inside_the_panel_and_keep_the_composer_on_screen(cx: &mut TestAppContext) {
     const FILES: usize = 40;
