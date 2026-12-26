@@ -276,6 +276,50 @@ fn a_folder_in_a_staged_files_place_gives_way_when_only_unstaged_changes_go() {
     assert_eq!(repo.git(&["ls-files", "--stage"]), index);
 }
 
+/// A new file or link where the folder of a deleted file was is recorded and gives way, or
+/// the discard is refused; it is never deleted unseen. The link leads to a folder with a file
+/// where the lost file's folder was, which is not in the way.
+#[test]
+fn a_file_in_the_place_of_a_folder_is_not_lost() {
+    for link in [false, true] {
+        let repo = TestRepo::script(
+            "write d/e/f.txt one\nwrite b.txt one\nwrite other/e one\ncommit first",
+        );
+        let place = repo.path().join("d");
+        std::fs::remove_dir_all(&place).unwrap();
+        if link {
+            std::os::unix::fs::symlink("other", &place).unwrap();
+        } else {
+            std::fs::write(&place, "mine\n").unwrap();
+        }
+        std::fs::write(repo.path().join("b.txt"), "edited\n").unwrap();
+        let there = || {
+            let found = std::fs::symlink_metadata(&place).unwrap();
+            assert_eq!((found.is_symlink(), found.is_file()), (link, !link));
+        };
+        let engine = open(&repo);
+        for discard in [Discard::Paths, Discard::Unstaged] {
+            let only_deleted = discard(vec!["b.txt".into(), "d/e/f.txt".into()]);
+            let error = engine.discard(&only_deleted).unwrap_err();
+            assert!(error.to_string().contains("Move d away first"), "{error}");
+            there();
+            assert_eq!(repo.read("b.txt"), b"edited\n");
+
+            let both = discard(vec!["d".into(), "d/e/f.txt".into()]);
+            let scope = CaptureScope::discard(&both);
+            let mut record = engine.capture(OpKind::Discard, &scope).unwrap();
+            engine.discard(&both).unwrap();
+            engine.finish_capture(&mut record).unwrap();
+            assert_eq!(repo.read("d/e/f.txt"), b"one\n");
+            assert_eq!(repo.read("other/e"), b"one\n");
+            engine
+                .run_undo(&engine.plan_undo(&record).unwrap())
+                .unwrap();
+            there();
+        }
+    }
+}
+
 /// A merge stopped on `f.txt`, hand-edited by the user.
 fn merge_stopped_on_a_hand_edit() -> TestRepo {
     let repo = TestRepo::script(

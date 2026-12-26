@@ -11,7 +11,8 @@
 //! back. A directory holding anything else (an ignored file, a nested repository, a file the
 //! discard does not cover) is never emptied: the whole discard is refused
 //! ([`GitError::Refused`]) before anything is touched, because `git restore` would delete those
-//! files with no way back.
+//! files with no way back. The same goes for a file or link that took the place of a folder
+//! (`d` where `d/f` was): it is among the paths discarded, or the discard is refused.
 
 use std::collections::HashSet;
 use std::os::unix::ffi::OsStrExt as _;
@@ -141,6 +142,7 @@ impl Repository {
                     }
                 }
                 self.refuse_kept_files(&in_the_way, &delete)?;
+                self.refuse_lost_files(&to_index, &paths)?;
                 for path in &delete {
                     self.remove_file(path.as_ref())?;
                 }
@@ -214,6 +216,7 @@ impl Repository {
             }
         }
         self.refuse_kept_files(&in_the_way, &delete)?;
+        self.refuse_lost_files(&restore, paths)?;
         // One list for both, so that few files go git's own way beside many.
         let plain = !states.iter().any(holds_submodule)
             && !restored
@@ -275,6 +278,35 @@ impl Repository {
                          {kept} in it would be lost. Move the folder away first."
                     ),
                 });
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses, before anything is touched, when a file or link took the place of a folder of
+    /// one of `restore` and is not among the paths discarded, `recorded` (module docs).
+    fn refuse_lost_files(&self, restore: &[BString], recorded: &[BString]) -> Result<(), GitError> {
+        let recorded: HashSet<&BStr> = recorded.iter().map(|path| path.as_bstr()).collect();
+        let mut folders: HashSet<&BStr> = HashSet::new();
+        for path in restore {
+            for end in path.find_iter(b"/") {
+                let folder = path.get(..end).unwrap_or_default().as_bstr();
+                // It goes, and with a link everything that seems to be below it.
+                if recorded.contains(folder) {
+                    break;
+                }
+                if !folders.insert(folder) {
+                    continue;
+                }
+                let found = std::fs::symlink_metadata(self.worktree_path(folder));
+                if found.is_ok_and(|found| !found.is_dir()) {
+                    return Err(GitError::Refused {
+                        reason: format!(
+                            "Can't discard the changes to {path}: {folder} took the place of \
+                             its folder and would be lost. Move {folder} away first."
+                        ),
+                    });
+                }
             }
         }
         Ok(())
