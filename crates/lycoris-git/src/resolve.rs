@@ -8,6 +8,7 @@
 //! [`Repository::conflict_sides`] names each side so the UI never shows the words ours/theirs.
 
 mod text;
+mod version;
 
 use std::path::Component;
 
