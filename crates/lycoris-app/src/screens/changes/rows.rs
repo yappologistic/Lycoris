@@ -190,9 +190,36 @@ pub(crate) struct ChangeList {
     pub(crate) hidden_staged: usize,
     /// Conflicted paths, which the conflicts panel lists.
     pub(crate) conflicts: usize,
+    /// Whether a shown row of the simple list is not fully staged.
+    pub(crate) unstaged_shown: bool,
+    /// The indices among `rows` of the file rows, in display order.
+    files_at: Vec<usize>,
+    /// The same indices in the order of the rows' keys, to look a key up.
+    by_key: Vec<usize>,
 }
 
 impl ChangeList {
+    /// A list of `rows` with nothing counted yet. Everything a key press or a frame asks is
+    /// prepared here, off the UI thread: neither then walks the rows.
+    fn new(rows: Vec<Row>) -> Self {
+        let files_at: Vec<usize> = (0..rows.len())
+            .filter(|&index| rows.get(index).and_then(Row::file).is_some())
+            .collect();
+        let mut by_key = files_at.clone();
+        by_key.sort_by_key(|&index| rows.get(index).and_then(Row::file).map(|file| &file.key));
+        let unstaged_shown = rows
+            .iter()
+            .filter_map(Row::file)
+            .any(|row| row.key.section == Section::All && row.check != CheckState::Checked);
+        ChangeList {
+            rows,
+            unstaged_shown,
+            files_at,
+            by_key,
+            ..ChangeList::default()
+        }
+    }
+
     /// The file rows in display order.
     pub(crate) fn file_rows(&self) -> impl Iterator<Item = &FileRow> {
         let rows = self.rows.iter().filter_map(Row::file);
@@ -227,16 +254,58 @@ impl ChangeList {
             .copied()
     }
 
+    /// The file row at `index` of [`ChangeList::rows`].
+    fn file_at(&self, index: usize) -> Option<&FileRow> {
+        #[cfg(test)]
+        tests::WALKED.set(tests::WALKED.get() + 1);
+        self.rows.get(index).and_then(Row::file)
+    }
+
     /// The file row with `key`.
     pub(crate) fn find(&self, key: &RowKey) -> Option<&FileRow> {
-        self.file_rows().find(|row| &row.key == key)
+        self.position(key).and_then(|index| self.file_at(index))
     }
 
     /// The index of the file row with `key` among [`ChangeList::rows`].
     pub(crate) fn position(&self, key: &RowKey) -> Option<usize> {
-        self.rows
-            .iter()
-            .position(|row| row.file().is_some_and(|file| &file.key == key))
+        let found = self
+            .by_key
+            .binary_search_by_key(&Some(key), |&index| self.file_at(index).map(|row| &row.key));
+        found.ok().and_then(|at| self.by_key.get(at).copied())
+    }
+
+    /// Which file row `key` is, counted among the file rows.
+    fn file_number(&self, key: &RowKey) -> Option<usize> {
+        self.files_at.binary_search(&self.position(key)?).ok()
+    }
+
+    /// The first file row's key, or the last one's.
+    pub(crate) fn edge(&self, last: bool) -> Option<&RowKey> {
+        let index = if last {
+            self.files_at.last()
+        } else {
+            self.files_at.first()
+        };
+        self.file_at(*index?).map(|row| &row.key)
+    }
+
+    /// The key of the file row after `key`, or before it; `None` past either end.
+    pub(crate) fn neighbour(&self, key: &RowKey, forward: bool) -> Option<&RowKey> {
+        let from = self.file_number(key)?;
+        let to = if forward {
+            from + 1
+        } else {
+            from.checked_sub(1)?
+        };
+        self.file_at(*self.files_at.get(to)?).map(|row| &row.key)
+    }
+
+    /// The keys of the file rows from `from` to `to`, both included, whichever comes first.
+    pub(crate) fn between(&self, from: &RowKey, to: &RowKey) -> Option<Vec<RowKey>> {
+        let (from, to) = (self.file_number(from)?, self.file_number(to)?);
+        let between = self.files_at.get(from.min(to)..=from.max(to))?;
+        let rows = between.iter().filter_map(|&index| self.file_at(index));
+        Some(rows.map(|row| row.key.clone()).collect())
     }
 }
 
@@ -290,11 +359,11 @@ pub(crate) fn build(
         }
     }
     ChangeList {
-        rows,
         files,
         staged: staged_units,
         hidden_staged: staged_units.saturating_sub(visible_staged),
         conflicts,
+        ..ChangeList::new(rows)
     }
 }
 
@@ -566,7 +635,7 @@ mod tests {
     use super::*;
 
     thread_local! {
-        /// How many file rows this test's thread has walked over.
+        /// How many file rows this test's thread has looked at.
         pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
@@ -638,6 +707,98 @@ mod tests {
         assert_eq!(WALKED.get(), 500, "rows walked for 600 selected files");
         assert_eq!(selection.len(), 500, "files that left the list are dropped");
         assert!(selection.iter().all(|key| now.find(key).is_some()));
+    }
+
+    /// The next number of a fixed sequence, below `below`.
+    fn next(seed: &mut u64, below: usize) -> usize {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(*seed >> 33).unwrap() % below
+    }
+
+    /// A list of up to 60 files in a few folders, in any state, presented in any way.
+    fn any_list(seed: &mut u64) -> ChangeList {
+        let changes = [None, Some(Change::Modified), Some(Change::Added)];
+        let mut entries = BTreeMap::new();
+        for _ in 0..next(seed, 60) {
+            let depth = next(seed, 4);
+            let folders: String = (0..depth)
+                .map(|_| ["a/", "b/", "new/"][next(seed, 3)])
+                .collect();
+            let path = format!("{folders}f{}", next(seed, 40));
+            let untracked = next(seed, 4) == 0;
+            let entry = if untracked {
+                entry(&path, None, Some(Change::Untracked))
+            } else {
+                entry(&path, changes[next(seed, 3)], changes[next(seed, 3)])
+            };
+            entries.insert(path, entry);
+        }
+        let options = ListOptions {
+            mode: [StagingMode::Simple, StagingMode::Split][next(seed, 2)],
+            tree: next(seed, 2) == 0,
+            text: ["", "", "a", "f1"][next(seed, 4)].to_owned(),
+            status: [None, None, Some(StatusFilter::Staged)][next(seed, 3)],
+        };
+        let entries = entries.into_values().collect();
+        build(
+            &status(entries),
+            &["new/".into(), "a/new/".into()],
+            &options,
+        )
+    }
+
+    #[test]
+    fn looking_up_and_stepping_agree_with_a_walk_over_the_rows() {
+        let mut seed = 7;
+        for _ in 0..400 {
+            let list = any_list(&mut seed);
+            let files: Vec<(usize, &FileRow)> = list
+                .rows
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| Some((index, row.file()?)))
+                .collect();
+            assert_eq!(list.edge(false), files.first().map(|(_, row)| &row.key));
+            assert_eq!(list.edge(true), files.last().map(|(_, row)| &row.key));
+            for (number, (index, row)) in files.iter().enumerate() {
+                assert_eq!(list.position(&row.key), Some(*index));
+                assert_eq!(list.find(&row.key), Some(*row));
+                let key = |number: usize| files.get(number).map(|(_, row)| &row.key);
+                assert_eq!(list.neighbour(&row.key, true), key(number + 1));
+                let before = number.checked_sub(1).and_then(key);
+                assert_eq!(list.neighbour(&row.key, false), before);
+                let other = next(&mut seed, files.len());
+                let range = files[number.min(other)..=number.max(other)].iter();
+                let between: Vec<RowKey> = range.map(|(_, row)| row.key.clone()).collect();
+                assert_eq!(list.between(&row.key, key(other).unwrap()), Some(between));
+            }
+            for section in [Section::All, Section::Staged, Section::Unstaged] {
+                let gone = RowKey {
+                    section,
+                    path: "gone".into(),
+                };
+                assert_eq!(list.find(&gone), None);
+                assert_eq!(list.neighbour(&gone, true), None);
+            }
+            let unstaged = files.iter().any(|(_, row)| {
+                row.key.section == Section::All && row.check != CheckState::Checked
+            });
+            assert_eq!(list.unstaged_shown, unstaged);
+        }
+    }
+
+    #[test]
+    fn a_step_in_a_long_list_looks_at_a_few_rows() {
+        let list = modified(4_000);
+        let key = list.edge(true).unwrap().clone();
+        WALKED.set(0);
+        let before = list.neighbour(&key, false).unwrap();
+        assert_eq!(before.path, "3998");
+        assert!(list.find(before).is_some());
+        let looked = WALKED.get();
+        assert!(looked < 40, "{looked} rows looked at of 4,000");
     }
 
     #[test]
