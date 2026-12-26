@@ -243,9 +243,16 @@ impl RebaseEditor {
         self.validation().is_ok() && self.loading.is_none()
     }
 
-    /// Selects row `index` (clamped to the list).
+    /// Selects row `index` (clamped to the list) and scrolls the list to it.
     pub fn select(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        self.selected = index.min(self.plan.items.len().saturating_sub(1));
+        let last = self.plan.items.len().saturating_sub(1);
+        self.selected = index.min(last);
+        let row = if self.newest_first {
+            last - self.selected
+        } else {
+            self.selected
+        };
+        self.scroll.scroll_to_item(row);
         self.sync_message(cx);
         cx.notify();
     }
@@ -446,13 +453,6 @@ impl RebaseEditor {
         }
     }
 
-    fn row(
-        &self,
-        index: usize,
-        item: &TodoItem,
-        list_focused: bool,
-        colors: &Colors,
-        cx: &mut Context<'_, Self>,
     /// The commit at `index`, to be dragged elsewhere.
     fn drag_row(
         &self,
@@ -476,6 +476,13 @@ impl RebaseEditor {
         Some(row)
     }
 
+    fn row(
+        &self,
+        index: usize,
+        item: &TodoItem,
+        list_focused: bool,
+        colors: &Colors,
+        cx: &mut Context<'_, Self>,
     ) -> ListRow {
         let theme = cx.theme();
         let code = theme.typography.code_sm();
@@ -688,13 +695,6 @@ impl RebaseEditor {
     }
 }
 
-impl Focusable for RebaseEditor {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.list_focus.clone()
-    }
-}
-
-impl Render for RebaseEditor {
 /// The row of the preview for `commit`, the commit at `index` once the plan is carried out.
 fn result_row(index: usize, commit: ResultCommit, theme: &Theme) -> ListRow {
     let notes = [
@@ -726,6 +726,13 @@ fn result_row(index: usize, commit: ResultCommit, theme: &Theme) -> ListRow {
     )
 }
 
+impl Focusable for RebaseEditor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.list_focus.clone()
+    }
+}
+
+impl Render for RebaseEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colors = theme.colors;

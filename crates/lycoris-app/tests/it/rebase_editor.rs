@@ -516,3 +516,32 @@ fn only_the_commits_in_view_are_drawn(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("rebase-row-1").is_some());
     assert!(cx.debug_bounds("rebase-row-59").is_none());
 }
+
+/// The list follows the selection from the keyboard, in either order.
+#[gpui::test]
+fn the_selected_commit_stays_in_view(cx: &mut TestAppContext) {
+    let (app, cx) = TestApp::with_repo(&long_branch(), cx);
+    let editor = open_above(&app, "HEAD~60", cx);
+    let in_view = |row: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let list = cx.debug_bounds("rebase-list").expect("the list is drawn");
+        cx.debug_bounds(row)
+            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
+    };
+    for newest_first in [false, true] {
+        editor.update(cx, |editor, cx| editor.set_newest_first(newest_first, cx));
+        cx.simulate_keystrokes("home");
+        let (top, bottom) = if newest_first {
+            ("rebase-row-59", "rebase-row-0")
+        } else {
+            ("rebase-row-0", "rebase-row-59")
+        };
+        assert!(in_view(top, cx) && !in_view(bottom, cx));
+        for _ in 0..59 {
+            cx.simulate_keystrokes("down");
+        }
+        assert!(in_view(bottom, cx) && !in_view(top, cx));
+        cx.simulate_keystrokes("home");
+        assert!(in_view(top, cx));
+    }
+}
