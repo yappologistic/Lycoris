@@ -266,12 +266,15 @@ impl ChangeList {
         self.position(key).and_then(|index| self.file_at(index))
     }
 
-    /// The index of the file row with `key` among [`ChangeList::rows`].
+    /// The index of the file row with `key` among [`ChangeList::rows`]: the first one, as a
+    /// deleted file and a new folder of its name have the same key.
     pub(crate) fn position(&self, key: &RowKey) -> Option<usize> {
-        let found = self
+        let key_at = |index: usize| self.file_at(index).map(|row| &row.key);
+        let first = self
             .by_key
-            .binary_search_by_key(&Some(key), |&index| self.file_at(index).map(|row| &row.key));
-        found.ok().and_then(|at| self.by_key.get(at).copied())
+            .partition_point(|&index| key_at(index) < Some(key));
+        let index = *self.by_key.get(first)?;
+        (key_at(index) == Some(key)).then_some(index)
     }
 
     /// Which file row `key` is, counted among the file rows.
@@ -796,6 +799,30 @@ mod tests {
                 row.key.section == Section::All && row.check != CheckState::Checked
             });
             assert_eq!(list.unstaged_shown, unstaged);
+        }
+    }
+
+    #[test]
+    fn a_deleted_file_is_found_before_the_new_folder_that_took_its_name() {
+        for others in 0..12 {
+            let mut entries = vec![
+                entry("out", None, Some(Change::Deleted)),
+                entry("out/1", None, Some(Change::Untracked)),
+                entry("out/2", None, Some(Change::Untracked)),
+            ];
+            for other in 0..others {
+                let path = format!("{}{other}", ["a", "z"][other % 2]);
+                entries.push(entry(&path, None, Some(Change::Modified)));
+            }
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+            let list = build(&status(entries), &["out/".into()], &simple());
+            let named: Vec<&FileRow> = list
+                .file_rows()
+                .filter(|row| row.key.path == "out")
+                .collect();
+            assert_eq!(named.len(), 2);
+            assert_eq!(named[0].change, FileChange::Deleted);
+            assert_eq!(list.find(&named[0].key), Some(named[0]), "{others} others");
         }
     }
 
