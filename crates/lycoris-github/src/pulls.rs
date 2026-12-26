@@ -536,7 +536,7 @@ impl Client {
         });
         let raw: serde_json::Value = self.graphql_query(&OPEN_PULLS, variables).await?;
         let data: OpenPullsData =
-            serde_json::from_value(raw.clone()).map_err(|source| ApiError::Decode {
+            OpenPullsData::deserialize(&raw).map_err(|source| ApiError::Decode {
                 route: OPEN_PULLS.route,
                 source,
             })?;

@@ -124,7 +124,7 @@ pub use search::{
 };
 
 use crate::session::{Session, SessionEvent};
-use crate::sync::api_root;
+use crate::sync::{api_root, off_ui_thread};
 
 /// The GitHub repository a local repository belongs to, read from its remotes: `origin`
 /// when it names a hosted repository, else the first remote (by name) that does. The
@@ -325,7 +325,9 @@ impl RepoList {
             let mut cursor = Some(PageCursor::first());
             for _ in 0..MAX_REPO_PAGES {
                 let Some(page) = cursor.take() else { break };
-                match client.my_repos(page).await {
+                let client = client.clone();
+                let asking = async move { client.my_repos(page).await };
+                match off_ui_thread(asking, cx).await {
                     Ok(page) => {
                         cursor = page.next;
                         let items = page.items;

@@ -205,6 +205,15 @@ struct Fixture {
 /// A session signed in to github.com over `transport` (whose first exchange must be the
 /// profile check) and an empty cache.
 fn signed_in(cx: &mut TestAppContext, transport: Arc<dyn Transport>) -> Fixture {
+    signed_in_after(cx, transport, Duration::ZERO)
+}
+
+/// [`signed_in`] over a transport that takes `delay` to answer.
+fn signed_in_after(
+    cx: &mut TestAppContext,
+    transport: Arc<dyn Transport>,
+    delay: Duration,
+) -> Fixture {
     let (root, paths) = temp_paths();
     let cache = Arc::new(CacheDb::open(&paths).unwrap());
     let (notices, session) = session(
@@ -220,6 +229,8 @@ fn signed_in(cx: &mut TestAppContext, transport: Arc<dyn Transport>) -> Fixture 
             cx,
         )
     });
+    cx.run_until_parked();
+    cx.executor().advance_clock(delay);
     cx.run_until_parked();
     cx.foreground_executor().block_test(task).unwrap();
     Fixture {
@@ -1527,4 +1538,75 @@ fn a_repository_bound_to_another_account_is_polled_with_its_token(cx: &mut TestA
         .collect();
     assert_eq!(tokens, [format!("Bearer {BOUND}")]);
     assert_scenario_done(&transport);
+}
+
+/// Answers over the replay transport a moment after each request, as a network does, noting
+/// which answers are awaited on the UI thread: a body is decoded where its request is awaited.
+struct Watched {
+    replay: Arc<ReplayTransport>,
+    executor: gpui::BackgroundExecutor,
+    on_ui_thread: Arc<parking_lot::Mutex<Vec<String>>>,
+}
+
+impl Transport for Watched {
+    fn send(&self, request: Request) -> BoxFuture<'static, Result<Response, TransportError>> {
+        let executor = self.executor.clone();
+        let on_ui_thread = self.on_ui_thread.clone();
+        let path = request.url().path().to_owned();
+        let answer = self.replay.send(request);
+        async move {
+            executor.timer(Duration::from_millis(50)).await;
+            let answer = answer.await;
+            if executor.is_main_thread() {
+                on_ui_thread.lock().push(path);
+            }
+            answer
+        }
+        .boxed()
+    }
+}
+
+/// A commit's checks, a branch's pull request, the open pull requests and the user's
+/// repositories come in answers of up to megabytes, some every few seconds. None of them is
+/// awaited, and so decoded, on the UI thread.
+#[gpui::test]
+fn large_answers_are_never_decoded_on_the_ui_thread(cx: &mut TestAppContext) {
+    let transport = replay(exchanges(vec![
+        cached_pulls(),
+        vec![open_pulls(&[7, 8])],
+        repo_pages(),
+    ]));
+    let on_ui_thread = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let watched = Watched {
+        replay: transport.clone(),
+        executor: cx.executor(),
+        on_ui_thread: on_ui_thread.clone(),
+    };
+    let fixture = signed_in_after(cx, Arc::new(watched), Duration::from_millis(50));
+    // The profile, a small answer, is read by the sign-in itself.
+    on_ui_thread.lock().clear();
+
+    let sync = sync_service(cx, &fixture);
+    sync.update(cx, |sync, cx| {
+        sync.set_target(Some(target("feature")), cx);
+        let repository = ("github.com".to_owned(), RepoRef::new("octocat", "hello"));
+        sync.set_repository(Some(repository), cx);
+        sync.refresh_open_pulls(cx);
+    });
+    let (session, cache) = (fixture.session.clone(), fixture.cache.clone());
+    let list = cx.new(|cx| RepoList::new("github.com".to_owned(), session, cache, cx));
+    list.update(cx, RepoList::refresh);
+    cx.run_until_parked();
+    // One request after another: at most four in a row.
+    for _ in 0..4 {
+        advance(cx, 1);
+    }
+
+    sync.read_with(cx, |sync, _| {
+        assert!(sync.branch().checks.is_some());
+        assert_eq!(sync.open_pulls().pulls.len(), 2);
+    });
+    assert_eq!(list.read_with(cx, |list, _| list.repos().len()), 3);
+    assert_scenario_done(&transport);
+    assert_eq!(*on_ui_thread.lock(), Vec::<String>::new());
 }
