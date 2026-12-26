@@ -5,7 +5,8 @@
 //! and writes the whole file. For a clean-up of hundreds of merged branches that adds up to
 //! minutes, so from [`MANY`] branches on the file is edited once, here. Only a file whose
 //! branch sections all look as git writes them is edited; its other lines stay as they are, and
-//! the result is byte for byte what the commands leave. Any other file is left to git.
+//! the result is byte for byte what the commands leave. (Except for a branch with a `]` in its
+//! name: git cannot remove the section of one, this does.) Any other file is left to git.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
