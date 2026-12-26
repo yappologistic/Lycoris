@@ -322,10 +322,18 @@ impl Repository {
     }
 
     fn check_out_list_in(&self, env: &GitEnv, paths: &[BString]) -> Result<(), GitError> {
-        // In the order of the index, as git does: a `.gitattributes` goes before the files
-        // beside and below it, which are written as it says.
+        // Each `.gitattributes` first, from the top folder down: the files beside and below it
+        // are written as it says. The others in the order of the index, as git does.
         let mut paths = paths.to_vec();
-        paths.sort_unstable();
+        paths.sort_by_cached_key(|path| {
+            let attributes = path.rsplit_str("/").next() == Some(b".gitattributes");
+            let depth = path.find_iter("/").count();
+            (
+                !attributes,
+                if attributes { depth } else { 0 },
+                path.clone(),
+            )
+        });
         self.git()
             .env(env)
             .args(["checkout-index", "--force", "-z", "--stdin"])

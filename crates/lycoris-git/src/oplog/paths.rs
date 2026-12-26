@@ -277,17 +277,12 @@ impl Repository {
                         || state.index.iter().any(|entry| entry.mode == MODE_GITLINK) => {}
                 WorktreeState::MatchesIndex | WorktreeState::LeftOut => {
                     self.make_room(path.as_bstr(), &restored)?;
-                    from_index.extend_from_slice(path);
-                    from_index.push(0);
+                    from_index.push(path.clone());
                 }
             }
         }
         if !from_index.is_empty() {
-            self.git()
-                .args(["checkout-index", "--force", "-z", "--stdin"])
-                .stdin(from_index)
-                .run(&Interrupt::new())?
-                .ensure_success()?;
+            self.check_out_list(&from_index)?;
         }
         Ok(())
     }

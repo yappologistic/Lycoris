@@ -191,6 +191,34 @@ fn undoing_the_first_commit_leaves_the_branch_unborn_with_files_staged() {
     open(&repo).head().unwrap();
 }
 
+/// The files come back as the `.gitattributes` that comes back with them says, in whatever
+/// order they were chosen.
+#[test]
+fn undoing_a_discard_applies_the_attributes_it_brings_back() {
+    let repo = TestRepo::script("write .gitattributes #\nwrite a.txt one\ncommit first");
+    repo.write(".gitattributes", "*.txt text eol=crlf\n");
+    // `+` sorts before `.`.
+    for name in ["a.txt", "+a.txt", "dir/a.md"] {
+        repo.write(name, "two\r\n");
+    }
+    repo.write("dir/.gitattributes", "*.md text eol=crlf\n");
+    repo.git(&["add", "--all"]);
+    let paths = [
+        "dir/a.md",
+        "a.txt",
+        "+a.txt",
+        "dir/.gitattributes",
+        ".gitattributes",
+    ]
+    .map(BString::from)
+    .to_vec();
+    let what = Discard::Paths(paths);
+    let scope = CaptureScope::discard(&what);
+    round_trip(&repo, OpKind::Discard, &scope, |engine| {
+        engine.discard(&what).unwrap();
+    });
+}
+
 #[test]
 fn a_commit_on_a_detached_head_is_undone() {
     let repo = TestRepo::script(
