@@ -164,6 +164,7 @@ impl RebaseEditor {
                 version: 0,
                 _message_events: subscription,
             };
+            editor.scroll_to_selected();
             editor.sync_message(cx);
             editor
         });
@@ -198,6 +199,7 @@ impl RebaseEditor {
     /// plan and the selected commit stay as they are.
     pub fn set_newest_first(&mut self, newest_first: bool, cx: &mut Context<'_, Self>) {
         self.newest_first = newest_first;
+        self.scroll_to_selected();
         cx.set_global(NewestFirst(newest_first));
         cx.notify();
     }
@@ -245,16 +247,21 @@ impl RebaseEditor {
 
     /// Selects row `index` (clamped to the list) and scrolls the list to it.
     pub fn select(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        self.selected = index.min(self.plan.items.len().saturating_sub(1));
+        self.scroll_to_selected();
+        self.sync_message(cx);
+        cx.notify();
+    }
+
+    /// Scrolls the list to the selected row, wherever the order puts it.
+    fn scroll_to_selected(&self) {
         let last = self.plan.items.len().saturating_sub(1);
-        self.selected = index.min(last);
         let row = if self.newest_first {
-            last - self.selected
+            last.saturating_sub(self.selected)
         } else {
             self.selected
         };
         self.scroll.scroll_to_item(row);
-        self.sync_message(cx);
-        cx.notify();
     }
 
     /// Gives the selected row `verb` and selects the next row. A reword's message is dropped,

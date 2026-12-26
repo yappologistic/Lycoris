@@ -517,7 +517,8 @@ fn only_the_commits_in_view_are_drawn(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("rebase-row-59").is_none());
 }
 
-/// The list follows the selection from the keyboard, in either order.
+/// The list follows the selection from the keyboard, in either order, and shows it when the
+/// order changes or the editor opens.
 #[gpui::test]
 fn the_selected_commit_stays_in_view(cx: &mut TestAppContext) {
     let (app, cx) = TestApp::with_repo(&long_branch(), cx);
@@ -530,6 +531,7 @@ fn the_selected_commit_stays_in_view(cx: &mut TestAppContext) {
     };
     for newest_first in [false, true] {
         editor.update(cx, |editor, cx| editor.set_newest_first(newest_first, cx));
+        assert!(in_view("rebase-row-0", cx), "newest first: {newest_first}");
         cx.simulate_keystrokes("home");
         let (top, bottom) = if newest_first {
             ("rebase-row-59", "rebase-row-0")
@@ -544,4 +546,11 @@ fn the_selected_commit_stays_in_view(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("home");
         assert!(in_view(top, cx));
     }
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let again = open_above(&app, "HEAD~60", cx);
+    assert!(again.read_with(cx, |editor, _| editor.newest_first()
+        && editor.selected() == 0));
+    assert!(in_view("rebase-row-0", cx), "opened newest first");
 }
