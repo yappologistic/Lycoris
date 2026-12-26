@@ -276,6 +276,30 @@ fn a_folder_in_a_staged_files_place_gives_way_when_only_unstaged_changes_go() {
     assert_eq!(repo.git(&["ls-files", "--stage"]), index);
 }
 
+/// A file added with `add -N` holds nothing staged to bring back: with a folder in its place
+/// it goes like any other new file, and undo brings the folder back.
+#[test]
+fn a_folder_in_the_place_of_a_file_only_marked_to_be_added_leaves_nothing_behind() {
+    let repo = TestRepo::script("write b.txt one\ncommit first\nwrite a new");
+    repo.git(&["add", "-N", "a"]);
+    std::fs::remove_file(repo.path().join("a")).unwrap();
+    std::fs::create_dir(repo.path().join("a")).unwrap();
+    std::fs::write(repo.path().join("a/child"), "keep\n").unwrap();
+    let engine = open(&repo);
+    let what = Discard::Unstaged(vec!["a".into(), "a/child".into()]);
+    let mut record = engine
+        .capture(OpKind::Discard, &CaptureScope::discard(&what))
+        .unwrap();
+    engine.discard(&what).unwrap();
+    engine.finish_capture(&mut record).unwrap();
+    assert!(!repo.path().join("a").exists());
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+    engine
+        .run_undo(&engine.plan_undo(&record).unwrap())
+        .unwrap();
+    assert_eq!(repo.read("a/child"), b"keep\n");
+}
+
 /// A new file or link where the folder of a deleted file was is recorded and gives way, or
 /// the discard is refused; it is never deleted unseen. The link leads to a folder with a file
 /// where the lost file's folder was, which is not in the way.
