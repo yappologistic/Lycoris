@@ -1132,6 +1132,21 @@ impl<S: GitHubScope> ScopeSync<S> {
         edit: impl Fn(&mut S::Value) + 'static,
         cx: &mut Context<'_, Self>,
     ) -> Task<Result<Bytes, WriteError>> {
+        let result = self.queue(write, edit, cx);
+        self.show_queued(cx);
+        result
+    }
+
+    /// [`ScopeSync::write`] without showing the edit yet: a caller with many writes queues them
+    /// all and then calls [`ScopeSync::show_queued`] once, in the same update. Showing copies
+    /// the value and applies every pending edit, so doing it per write costs the square of the
+    /// writes, times the length of the list.
+    pub(crate) fn queue(
+        &mut self,
+        write: NewWrite,
+        edit: impl Fn(&mut S::Value) + 'static,
+        cx: &mut Context<'_, Self>,
+    ) -> Task<Result<Bytes, WriteError>> {
         let write = if write.scopes.contains(&self.sync_key) {
             write
         } else {
@@ -1146,9 +1161,13 @@ impl<S: GitHubScope> ScopeSync<S> {
             apply: Box::new(edit),
             confirmed: false,
         });
+        submitted.result
+    }
+
+    /// Shows the edits of the writes queued since the value was last rebuilt.
+    pub(crate) fn show_queued(&mut self, cx: &mut Context<'_, Self>) {
         self.recompute();
         Self::changed(cx);
-        submitted.result
     }
 
     /// Whether polling should run now.

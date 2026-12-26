@@ -1030,3 +1030,116 @@ fn mark_all_read_sends_the_time_of_the_listing_the_user_saw_exactly(cx: &mut Tes
         .collect();
     assert_eq!(stray, Vec::<String>::new());
 }
+
+/// Writes on many threads at once show what the same writes one by one show, send the same
+/// requests in the same order, and roll back the same ones when GitHub refuses. However many
+/// threads there are, the listing is rebuilt once.
+#[gpui::test]
+fn writes_on_many_threads_at_once_equal_the_same_writes_one_by_one(cx: &mut TestAppContext) {
+    // A fixed generator (xorshift): the same listings, picks and refusals on every run.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |limit: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % limit
+    };
+    for round in 0..12 {
+        let done = round % 2 == 0;
+        let listed: Vec<Value> = (0..12)
+            .map(|id| {
+                let at = format!("2026-12-04T15:{:02}:00Z", below(6));
+                let unread = below(3) > 0;
+                thread(&id.to_string(), "Release", id, "subscribed", unread, &at)
+            })
+            .collect();
+        // Any order; 12 to 14 are not listed.
+        let mut picked: Vec<ThreadKey> = Vec::new();
+        for _ in 0..8 {
+            let key = key(&below(15).to_string());
+            if !picked.contains(&key) {
+                picked.push(key);
+            }
+        }
+        let refused: Vec<bool> = (0..15).map(|_| below(3) == 0).collect();
+        let method = if done { "DELETE" } else { "PATCH" };
+
+        let run = |bulk: bool, cx: &mut TestAppContext| {
+            let mut exchanges = vec![listing(None, "W/\"e1\"", &listed)];
+            for key in &picked {
+                let id = key.id.as_str();
+                let refused = refused.get(id.parse::<usize>().unwrap()) == Some(&true);
+                let accepted = if done { 204 } else { 205 };
+                let status = if refused { 403 } else { accepted };
+                exchanges.push(thread_write(method, id, status));
+            }
+            let fixture = fixture(cx, viewer(Some("notifications, repo")), exchanges);
+            fixture
+                .transport
+                .allow_unused("writes on threads not listed");
+            fixture.transport.allow_unmatched("listings after a write");
+            let inbox = fixture.inbox.clone();
+            inbox.update(cx, |inbox, cx| inbox.set_saved(&picked, true, cx));
+            cx.run_until_parked();
+            let events = record_events::<_, InboxEvent>(&inbox, cx);
+            inbox.update(cx, |inbox, cx| {
+                let batches: Vec<&[ThreadKey]> = if bulk {
+                    vec![&picked]
+                } else {
+                    picked.chunks(1).collect()
+                };
+                for keys in batches {
+                    if done {
+                        inbox.mark_done(keys, cx);
+                    } else {
+                        inbox.mark_read(keys, cx);
+                    }
+                }
+            });
+            let threads = |cx: &mut TestAppContext| {
+                inbox.read_with(cx, |inbox, _| {
+                    let row = |thread: &lycoris_state::InboxThread| {
+                        (thread.thread.clone(), thread.saved_at.is_some())
+                    };
+                    inbox.threads().iter().map(row).collect::<Vec<_>>()
+                })
+            };
+            let rebuilt = events
+                .lock()
+                .iter()
+                .filter(|event| **event == InboxEvent::Changed)
+                .count();
+            cx.run_until_parked();
+            let shown = threads(cx);
+            let queued: Vec<String> = fixture.context.writes.read_with(cx, |writes, _| {
+                writes
+                    .entries()
+                    .into_iter()
+                    .map(|entry| entry.label)
+                    .collect()
+            });
+            // The writes go out at least a second apart.
+            for _ in 0..12 {
+                advance(cx, 1_000);
+            }
+            let sent: Vec<String> = requests(&fixture.transport)
+                .into_iter()
+                .filter(|request| request.starts_with(method))
+                .collect();
+            let failures = events
+                .lock()
+                .iter()
+                .filter(|event| matches!(event, InboxEvent::WriteFailed(_)))
+                .count();
+            (rebuilt, (shown, queued, sent, failures, threads(cx)))
+        };
+        let (_, one_by_one) = run(false, cx);
+        let (rebuilt, together) = run(true, cx);
+        assert_eq!(together, one_by_one, "round {round}");
+        // Marking done also takes the threads out of Saved, which is a change of its own.
+        assert!(
+            rebuilt <= 1 + usize::from(done),
+            "round {round}: rebuilt {rebuilt} times"
+        );
+    }
+}
