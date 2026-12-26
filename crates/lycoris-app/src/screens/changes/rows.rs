@@ -417,19 +417,16 @@ impl Unit<'_> {
 /// directory holding a single file shows that file: one row either way, and the name says
 /// more than "1 file".
 fn collapse<'a>(entries: &[&'a StatusEntry], untracked_dirs: &[BString]) -> Vec<Unit<'a>> {
+    let new_directories: HashSet<&[u8]> = untracked_dirs.iter().map(|dir| dir.as_slice()).collect();
     let mut directories: BTreeMap<&BStr, Vec<&'a StatusEntry>> = BTreeMap::new();
     let mut units = Vec::with_capacity(entries.len());
     for entry in entries {
         let untracked = entry.worktree == Some(Change::Untracked) && entry.index.is_none();
         let directory = untracked
-            .then(|| {
-                untracked_dirs
-                    .iter()
-                    .find(|dir| entry.path.starts_with(dir.as_slice()) && entry.path != **dir)
-            })
+            .then(|| directory_of(entry.path.as_bstr(), &new_directories))
             .flatten();
         match directory {
-            Some(dir) => directories.entry(dir.as_bstr()).or_default().push(entry),
+            Some(dir) => directories.entry(dir).or_default().push(entry),
             None => units.push(Unit::File(entry)),
         }
     }
@@ -443,6 +440,19 @@ fn collapse<'a>(entries: &[&'a StatusEntry], untracked_dirs: &[BString]) -> Vec<
         }
     }
     units
+}
+
+/// The outermost of `directories` (each ending in `/`) that `path` is in. Asks for each folder
+/// of the path, so a thousand new files in a thousand new folders are not a million compares.
+fn directory_of<'a>(path: &'a BStr, directories: &HashSet<&[u8]>) -> Option<&'a BStr> {
+    path.find_iter(b"/")
+        .filter_map(|slash| path.get(..=slash))
+        .inspect(|_| {
+            #[cfg(test)]
+            tests::WALKED.set(tests::WALKED.get() + 1);
+        })
+        .find(|folder| folder.len() < path.len() && directories.contains(folder))
+        .map(BStr::new)
 }
 
 /// The row of a file entry in `section`.
@@ -635,7 +645,7 @@ mod tests {
     use super::*;
 
     thread_local! {
-        /// How many file rows this test's thread has looked at.
+        /// How many file rows, or folders of new files, this test's thread has looked at.
         pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
@@ -799,6 +809,62 @@ mod tests {
         assert!(list.find(before).is_some());
         let looked = WALKED.get();
         assert!(looked < 40, "{looked} rows looked at of 4,000");
+    }
+
+    /// `files` untracked files, each in one of `dirs` or beside them.
+    fn new_files(seed: &mut u64, files: usize, dirs: &[BString]) -> Vec<StatusEntry> {
+        (0..files)
+            .map(|file| {
+                let dir = dirs[next(seed, dirs.len())].to_string();
+                let path = match next(seed, 4) {
+                    0 => format!("{}{file}", dir.trim_end_matches('/')),
+                    1 => format!("{dir}sub/{file}"),
+                    // A nested repository is an entry of its own, named like a directory.
+                    2 => dir,
+                    _ => format!("{dir}{file}"),
+                };
+                entry(&path, None, Some(Change::Untracked))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn new_files_join_the_directory_a_search_of_all_of_them_finds() {
+        let mut seed = 11;
+        for round in 0..200 {
+            // Beside each other, as git reports them: never one inside another.
+            let dirs: Vec<BString> = (0..=next(&mut seed, 12))
+                .map(|dir| format!("{}/d{dir}/", ["a", "a/b", "c"][dir % 3]).into())
+                .collect();
+            let entries = new_files(&mut seed, 40, &dirs);
+            let known: HashSet<&[u8]> = dirs.iter().map(|dir| dir.as_slice()).collect();
+            for entry in &entries {
+                let scanned = dirs
+                    .iter()
+                    .find(|dir| entry.path.starts_with(dir.as_slice()) && entry.path != **dir);
+                assert_eq!(
+                    directory_of(entry.path.as_bstr(), &known),
+                    scanned.map(|dir| dir.as_bstr()),
+                    "round {round}: {}",
+                    entry.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_file_asks_only_for_its_own_folders() {
+        let dirs: Vec<BString> = (0..1_000).map(|dir| format!("d{dir}/").into()).collect();
+        let entries = dirs
+            .iter()
+            .flat_map(|dir| [format!("{dir}one"), format!("{dir}two")])
+            .map(|path| entry(&path, None, Some(Change::Untracked)))
+            .collect();
+        WALKED.set(0);
+        let list = build(&status(entries), &dirs, &simple());
+        assert_eq!((list.rows.len(), list.files), (1_000, 2_000));
+        let looked = WALKED.get();
+        assert!(looked <= 4_000, "{looked} looks for 2,000 new files");
     }
 
     #[test]
