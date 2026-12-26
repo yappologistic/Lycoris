@@ -16,6 +16,7 @@ use bstr::{BStr, BString, ByteSlice};
 
 use crate::diff::EMPTY_TREE;
 use crate::merge_tool::is_tool_name;
+use crate::sparse_index::UNFOLDED;
 use crate::{DiffTarget, GitError, Interrupt, Repository};
 
 /// How a diff tool run ended.
@@ -80,6 +81,7 @@ impl Repository {
         };
         let output = self
             .literal_git()
+            .args(UNFOLDED)
             .args(["difftool", "--no-prompt"])
             .arg(format!("--tool={tool}"))
             .args(sides)

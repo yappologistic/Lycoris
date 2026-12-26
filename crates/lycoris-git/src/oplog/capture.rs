@@ -396,8 +396,13 @@ impl Repository {
         &self,
         capture: IndexCapture,
     ) -> Result<Option<OpRecord>, GitError> {
-        let IndexCapture { mut record, index } = capture;
-        let changed = changed_entries(&index, &self.read_index()?);
+        let IndexCapture {
+            mut record,
+            mut index,
+        } = capture;
+        let mut now = self.read_index()?;
+        self.unfold_differing(&mut index, &mut now)?;
+        let changed = changed_entries(&index, &now);
         if changed.is_empty() {
             return Ok(None);
         }

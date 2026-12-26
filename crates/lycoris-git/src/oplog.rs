@@ -375,6 +375,9 @@ pub enum WorktreeState {
     /// Not looked at: the record is about the index alone ([`OpKind::Stage`]). Undo neither
     /// compares the file with anything nor writes it.
     Unrecorded,
+    /// Nothing at the path because a sparse checkout leaves the file out; the index has it,
+    /// and git does not count it as deleted. Undo takes the file off the disk again.
+    LeftOut,
 }
 
 /// One stash entry.

@@ -69,6 +69,12 @@ pub(crate) struct TreeEntry {
     pub(crate) oid: Oid,
 }
 
+/// The mode the index has for an entry of a tree with `mode`: old trees have others that mean
+/// the same (100664).
+pub(crate) fn index_mode(mode: gix::objs::tree::EntryMode) -> u32 {
+    gix::objs::tree::EntryMode::from(mode.kind()).value().into()
+}
+
 /// Git's mode for a directory in a tree.
 const MODE_TREE: u32 = 0o040_000;
 
@@ -129,11 +135,7 @@ impl<'repo> TreeEntries<'repo> {
             .iter()
             .map(|entry| {
                 let entry = entry.map_err(failed)?;
-                let mode = if entry.mode().is_tree() {
-                    MODE_TREE
-                } else {
-                    u32::from(entry.mode().value())
-                };
+                let mode = index_mode(entry.mode());
                 let oid = entry.oid().to_owned().into();
                 Ok((entry.filename().to_owned(), TreeEntry { mode, oid }))
             })

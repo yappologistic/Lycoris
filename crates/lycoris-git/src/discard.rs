@@ -20,6 +20,7 @@ use bstr::{BStr, BString, ByteSlice as _};
 
 use crate::many_paths::TreeEntries;
 use crate::oplog::paths::{MODE_GITLINK, Store, changed_paths, expand_paths};
+use crate::sparse_index::UNFOLDED;
 use crate::{
     Change, GitError, Interrupt, PatchTarget, PathSnapshot, PathState, Repository, Snapshot,
     WorktreeState,
@@ -104,6 +105,12 @@ impl Repository {
                     .filter(|entry| entry.worktree == Some(Change::Added))
                     .map(|entry| entry.path.as_bstr())
                     .collect();
+                let only_staged: HashSet<&BStr> = status
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.worktree.is_none() && entry.conflict.is_none())
+                    .map(|entry| entry.path.as_bstr())
+                    .collect();
                 let mut to_index = Vec::new();
                 let mut placeholders = Vec::new();
                 for (path, state) in paths.iter().zip(&states) {
@@ -115,7 +122,9 @@ impl Repository {
                     if intent_to_add.contains(path.as_bstr()) {
                         placeholders.push(path.clone());
                     } else if staged {
-                        if state.worktree != WorktreeState::MatchesIndex {
+                        if state.worktree != WorktreeState::MatchesIndex
+                            && !only_staged.contains(path.as_bstr())
+                        {
                             to_index.push(path.clone());
                         }
                     } else if state.index.is_empty() {
@@ -125,7 +134,14 @@ impl Repository {
                 let submodules = states.iter().any(holds_submodule);
                 if !placeholders.is_empty() {
                     self.with_pathspecs(
-                        ["rm", "--cached", "--force", "--quiet", "--ignore-unmatch"],
+                        [
+                            "rm",
+                            "--cached",
+                            "--sparse",
+                            "--force",
+                            "--quiet",
+                            "--ignore-unmatch",
+                        ],
                         &placeholders,
                     )
                     .run(&Interrupt::new())?
@@ -138,7 +154,8 @@ impl Repository {
                     self.check_out_list(&to_index)?;
                     self.refresh_index()?;
                 } else if !to_index.is_empty() {
-                    self.with_pathspecs(["restore", "--worktree"], &to_index)
+                    let restore = ["restore", "--worktree"];
+                    self.with_pathspecs(UNFOLDED.into_iter().chain(restore), &to_index)
                         .run(&Interrupt::new())?
                         .ensure_success()?;
                 }
@@ -207,6 +224,7 @@ impl Repository {
                 [
                     "rm",
                     "--cached",
+                    "--sparse",
                     "--force",
                     "--quiet",
                     "-r",
@@ -228,12 +246,10 @@ impl Repository {
             self.restore_list(&restore, &restored)?;
             self.refresh_index()?;
         } else if !restore.is_empty() {
-            self.with_pathspecs(
-                ["restore", "--source=HEAD", "--staged", "--worktree"],
-                &restore,
-            )
-            .run(&Interrupt::new())?
-            .ensure_success()?;
+            let command = ["restore", "--source=HEAD", "--staged", "--worktree"];
+            self.with_pathspecs(UNFOLDED.into_iter().chain(command), &restore)
+                .run(&Interrupt::new())?
+                .ensure_success()?;
         }
         Ok(())
     }
@@ -241,7 +257,7 @@ impl Repository {
     /// The first file (or symlink, or anything not a directory) under the directory `path`
     /// that is not in `covered`, relative to the working directory; `None` when every file
     /// below is covered. Symbolic links are not followed.
-    fn first_file_not_in(
+    pub(crate) fn first_file_not_in(
         &self,
         path: &BStr,
         covered: &HashSet<&BStr>,

@@ -34,6 +34,8 @@ use lycoris_testkit::TestRepo;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 
+use crate::oplog::oldest_version;
+
 #[expect(
     clippy::disallowed_methods,
     reason = "`PROPTEST_CASES` is proptest's own knob for a longer run, read by its tests"
@@ -86,6 +88,7 @@ fn worktree_state_strategy() -> impl Strategy<Value = WorktreeState> {
         )
             .prop_map(|(mode, oid)| WorktreeState::File { mode, oid }),
         Just(WorktreeState::Directory),
+        Just(WorktreeState::LeftOut),
         Just(WorktreeState::Unrecorded),
     ]
 }
@@ -289,7 +292,7 @@ fn join_lines(lines: &[&str], crlf: bool, trailing_nl: bool) -> Vec<u8> {
 proptest! {
     #![proptest_config(config(64))]
 
-    /// Single records and chains round-trip losslessly, use version 1 iff `made_in.is_none()`,
+    /// Single records and chains round-trip losslessly, use the oldest version that will do,
     /// reject every prefix truncation, reject trailing bytes, and reject empty chains.
     #[test]
     fn oplog_single_and_chain_round_trip_and_reject_every_truncation(
@@ -300,7 +303,7 @@ proptest! {
         for rec in &steps {
             let encoded = rec.encode();
             prop_assert_eq!(&encoded[..4], b"LYOP");
-            let expected_version = if rec.made_in.is_some() { 2 } else { 1 };
+            let expected_version = oldest_version(rec);
             prop_assert_eq!(encoded[4], expected_version);
             prop_assert_eq!(OpRecord::decode(&encoded).unwrap(), rec.clone());
             prop_assert_eq!(OpRecord::decode_chain(&encoded).unwrap(), vec![rec.clone()]);

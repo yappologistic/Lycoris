@@ -1013,10 +1013,10 @@ fn records_from_a_newer_build_or_damaged_bytes_fail_with_typed_errors() {
     let record = sample_record();
     let bytes = record.encode();
     let mut newer = bytes.clone();
-    newer[4] = 3;
+    newer[4] = 4;
     assert_eq!(
         OpRecord::decode(&newer),
-        Err(OplogDecodeError::NewerVersion { version: 3 })
+        Err(OplogDecodeError::NewerVersion { version: 4 })
     );
     assert_eq!(OpRecord::decode(b"nope"), Err(OplogDecodeError::NotARecord));
     for len in 0..bytes.len() {
@@ -1034,6 +1034,44 @@ fn records_from_a_newer_build_or_damaged_bytes_fail_with_typed_errors() {
         OpRecord::decode(&trailing),
         Err(OplogDecodeError::Invalid { .. })
     ));
+}
+
+/// The version a record is written as: 3 with a file left out by a sparse checkout, 2 when it
+/// names the operation it was made in, 1 otherwise.
+pub(crate) fn oldest_version(record: &OpRecord) -> u8 {
+    let left_out = record.snapshots.iter().any(|snapshot| {
+        let Snapshot::Path(path) = snapshot else {
+            return false;
+        };
+        let states = [Some(&path.before), path.after.as_ref()];
+        states
+            .into_iter()
+            .flatten()
+            .any(|state| state.worktree == WorktreeState::LeftOut)
+    });
+    match (left_out, &record.made_in) {
+        (true, _) => 3,
+        (false, Some(_)) => 2,
+        (false, None) => 1,
+    }
+}
+
+/// A build that predates a version refuses the record, so an old version is kept where it will do.
+#[test]
+fn a_record_has_the_oldest_version_that_will_do() {
+    let mut record = sample_record();
+    assert_eq!((record.made_in.as_ref(), record.encode()[4]), (None, 1));
+    let Some(Snapshot::Path(path)) = record
+        .snapshots
+        .iter_mut()
+        .find(|snapshot| matches!(snapshot, Snapshot::Path(_)))
+    else {
+        panic!("a path in the sample");
+    };
+    path.before.worktree = WorktreeState::LeftOut;
+    let bytes = record.encode();
+    assert_eq!(bytes[4], 3);
+    assert_eq!(OpRecord::decode(&bytes).unwrap(), record);
 }
 
 fn sample_record() -> OpRecord {
@@ -1123,6 +1161,7 @@ fn arb_state() -> impl Strategy<Value = PathState> {
         Just(WorktreeState::Missing),
         Just(WorktreeState::MatchesIndex),
         Just(WorktreeState::Directory),
+        Just(WorktreeState::LeftOut),
         Just(WorktreeState::Unrecorded),
         (any::<u32>(), arb_oid()).prop_map(|(mode, oid)| WorktreeState::File { mode, oid }),
     ];

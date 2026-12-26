@@ -25,6 +25,8 @@
 //!   record whose `made_in` is `None` is still written as version 1, byte for byte as before,
 //!   so only resolutions use version 2 and a build that predates it keeps reading every other
 //!   record. Version 1 decodes with `made_in: None`.
+//! - **3**: version 2 with [`WorktreeState::LeftOut`] among the states of a path. Written only
+//!   for a record that has one, so a build that predates it keeps reading every other record.
 //!
 //! The working-tree tag of [`WorktreeState::Unrecorded`] is written only in the record of a
 //! stage action and in the undo of one. Both name the kind `stage`, which a build that
@@ -45,9 +47,12 @@ const MAGIC: &[u8; 4] = b"LYOP";
 const CHAIN_MAGIC: &[u8; 4] = b"LYOC";
 
 /// The newest layout version this build writes and reads (module docs).
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
-/// The layout without [`OpRecord::made_in`], still written for every record that has none.
+/// The layout of a record without [`WorktreeState::LeftOut`].
+const VERSION_WITHOUT_LEFT_OUT: u8 = 2;
+
+/// The layout without [`OpRecord::made_in`] too, still written for every record with neither.
 const VERSION_WITHOUT_OPERATION: u8 = 1;
 
 /// Why bytes could not be decoded as an [`OpRecord`].
@@ -74,13 +79,21 @@ pub enum OplogDecodeError {
 }
 
 impl OpRecord {
-    /// The record as bytes: layout version 2 when it names the operation it was made in,
-    /// version 1 otherwise (module docs).
+    /// The record as bytes, in the oldest layout version that has a place for everything in it
+    /// (module docs).
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Writer(Vec::with_capacity(256));
         out.0.extend_from_slice(MAGIC);
-        out.u8(if self.made_in.is_some() {
+        let left_out = self.snapshots.iter().any(|snapshot| match snapshot {
+            Snapshot::Path(path) => std::iter::once(&path.before)
+                .chain(&path.after)
+                .any(|state| state.worktree == WorktreeState::LeftOut),
+            Snapshot::Stashes { .. } | Snapshot::BranchConfig { .. } => false,
+        });
+        out.u8(if left_out {
             VERSION
+        } else if self.made_in.is_some() {
+            VERSION_WITHOUT_LEFT_OUT
         } else {
             VERSION_WITHOUT_OPERATION
         });
@@ -97,8 +110,8 @@ impl OpRecord {
             out.option(moved.after.as_ref(), |out, oid| out.oid(*oid));
         });
         out.list(&self.snapshots, Writer::snapshot);
-        if let Some(made_in) = &self.made_in {
-            out.option(Some(made_in), Writer::operation);
+        if left_out || self.made_in.is_some() {
+            out.option(self.made_in.as_ref(), Writer::operation);
         }
         out.0
     }
@@ -110,7 +123,7 @@ impl OpRecord {
             return Err(OplogDecodeError::NotARecord);
         }
         let version = match input.u8()? {
-            version @ (VERSION_WITHOUT_OPERATION | VERSION) => version,
+            version @ VERSION_WITHOUT_OPERATION..=VERSION => version,
             version if version > VERSION => {
                 return Err(OplogDecodeError::NewerVersion { version });
             }
@@ -132,7 +145,7 @@ impl OpRecord {
             snapshots: input.list(Reader::snapshot)?,
             made_in: None,
         };
-        if version >= VERSION {
+        if version > VERSION_WITHOUT_OPERATION {
             record.made_in = input.option(Reader::operation)?;
         }
         if !input.0.is_empty() {
@@ -284,6 +297,7 @@ impl Writer {
             }
             WorktreeState::Directory => self.u8(3),
             WorktreeState::Unrecorded => self.u8(4),
+            WorktreeState::LeftOut => self.u8(5),
         }
     }
 
@@ -444,6 +458,7 @@ impl<'a> Reader<'a> {
             },
             3 => WorktreeState::Directory,
             4 => WorktreeState::Unrecorded,
+            5 => WorktreeState::LeftOut,
             _ => return Err(OplogDecodeError::Invalid { what: "worktree" }),
         };
         Ok(PathState { index, worktree })

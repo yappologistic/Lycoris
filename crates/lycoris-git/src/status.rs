@@ -6,6 +6,7 @@ use bstr::{BString, ByteSlice as _};
 use gix::status::index_worktree::Item as WorktreeItem;
 use gix::status::plumbing::index_as_worktree::{Change as WorktreeChange, Conflict, EntryStatus};
 
+use crate::sparse_index::leaves_files_out;
 use crate::{GitError, Interrupt, Oid, Repository};
 
 mod porcelain;
@@ -143,7 +144,8 @@ impl Repository {
     /// Computes the status (gix, in parallel). Never writes the index.
     ///
     /// With `HEAD` on a branch that cannot be decoded the status is asked of git instead
-    /// (one process, no optional locks): there are no commits yet as far as git can tell.
+    /// (one process, no optional locks): there are no commits yet as far as git can tell. So
+    /// is the status of a sparse checkout.
     ///
     /// Cancelled with [`GitError::Cancelled`] when `interrupt` is set.
     #[tracing::instrument(skip_all, fields(repo = %self.work_dir().display()))]
@@ -154,6 +156,13 @@ impl Repository {
         // (see the `porcelain` module). A branch naming a missing object stays an error, as
         // it is fatal for git too.
         if repo.head().is_err() && crate::refs::current_branch(&repo).is_some() {
+            return self.status_from_git(interrupt);
+        }
+        // An index that cannot be read fails below.
+        if repo
+            .index_or_empty()
+            .is_ok_and(|index| leaves_files_out(self, &index))
+        {
             return self.status_from_git(interrupt);
         }
         let mut iter = repo
