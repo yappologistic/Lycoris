@@ -90,10 +90,24 @@ pub(crate) struct ScratchIndex {
 impl ScratchIndex {
     /// Copies `<git_dir>/index` to a new file beside it. Without one the copy is missing too,
     /// which git takes for an empty index.
+    ///
+    /// The copy is as old as the index. git compares a file's content only when its entry is
+    /// not older than the index file, so in a younger copy a file that was changed in the
+    /// instant the index was written, to as many bytes, would pass for unchanged.
     pub(crate) fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
         let scratch = ScratchIndex::empty(git_dir);
-        match std::fs::copy(git_dir.join("index"), &scratch.path) {
-            Ok(_) => Ok(scratch),
+        let index = git_dir.join("index");
+        // The time first: were the index replaced in between, the copy is too old, which only
+        // makes git compare more.
+        let copied = std::fs::metadata(&index)
+            .and_then(|metadata| metadata.modified())
+            .and_then(|modified| {
+                std::fs::copy(&index, &scratch.path)?;
+                let copy = std::fs::File::options().write(true).open(&scratch.path)?;
+                copy.set_modified(modified)
+            });
+        match copied {
+            Ok(()) => Ok(scratch),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(scratch),
             Err(source) => Err(GitError::WriteFile {
                 path: scratch.path.clone(),

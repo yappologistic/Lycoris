@@ -759,6 +759,39 @@ fn stashing_paths_takes_only_those_paths() {
     );
 }
 
+/// A file changed in the instant the index was written, to as many bytes as before, looks
+/// unchanged in a copy of the index that is younger. Beside other staged files the stash is
+/// made from such a copy.
+#[test]
+fn a_change_as_old_as_the_index_is_stashed_beside_other_staged_files() {
+    let repo = TestRepo::script(
+        "write one.txt one\nwrite two.txt x\ncommit base\nwrite two.txt staged\nadd two.txt",
+    );
+    repo.git(&["config", "core.trustctime", "false"]);
+    let then = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let date = |path: &str| {
+        let file = std::fs::File::options()
+            .append(true)
+            .open(repo.path().join(path))
+            .unwrap();
+        file.set_modified(then).unwrap();
+    };
+    date("one.txt");
+    repo.git(&["update-index", "-q", "--refresh"]);
+    let as_many = String::from_utf8(repo.read("one.txt"))
+        .unwrap()
+        .replace("one", "six");
+    repo.write("one.txt", &as_many);
+    date("one.txt");
+    date(".git/index");
+    let stash = open(&repo)
+        .stash_paths(None, &[BString::from("one.txt")])
+        .unwrap();
+    assert!(stash.is_some(), "the change is seen");
+    assert_eq!(repo.git(&["show", "stash:one.txt"]), as_many);
+    assert_eq!(repo.git(&["status", "--porcelain"]), "M  two.txt\n");
+}
+
 #[test]
 fn stashing_staged_changes_leaves_everything_else() {
     let repo = TestRepo::script(CHANGES);
