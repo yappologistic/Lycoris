@@ -32,6 +32,7 @@ mod task_toggle;
 mod warm;
 mod writes;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -320,19 +321,22 @@ impl RepoList {
         let key = repos_key(&self.host);
         let since = logs::clears(cx);
         self.task = Some(cx.spawn(async move |this, cx| {
-            let mut fetched: Vec<RepoSummary> = Vec::new();
+            let mut read = 0;
             let mut cursor = Some(PageCursor::first());
             for _ in 0..MAX_REPO_PAGES {
                 let Some(page) = cursor.take() else { break };
                 match client.my_repos(page).await {
                     Ok(page) => {
-                        fetched.extend(page.items);
                         cursor = page.next;
-                        let streamed = fetched.clone();
-                        let alive = this.update(cx, |list, cx| list.merge_streamed(streamed, cx));
-                        if alive.is_err() {
-                            return;
-                        }
+                        let items = page.items;
+                        let shown = this.update(cx, |list, cx| {
+                            let end =
+                                insert_page(&mut list.repos, read, items, |repo| &repo.full_name);
+                            cx.notify();
+                            end
+                        });
+                        let Ok(end) = shown else { return };
+                        read = end;
                     }
                     Err(error) => {
                         let _ = this.update(cx, |list, cx| list.failed(&error, cx));
@@ -342,30 +346,22 @@ impl RepoList {
             }
             // Signing out meanwhile cleared the cache: this account's list stays out of it.
             if cx.update(|cx| logs::clears(cx) == since) {
-                let stored: Vec<StoredRepo> = fetched.iter().map(StoredRepo::from).collect();
+                let stored = this.update(cx, |list, _| {
+                    let fetched = list.repos.iter().take(read);
+                    fetched.map(StoredRepo::from).collect::<Vec<_>>()
+                });
+                let Ok(stored) = stored else { return };
                 cx.background_spawn(async move { write_cached_repos(&cache, &key, &stored) })
                     .await;
             }
             let _ = this.update(cx, |list, cx| {
-                list.repos = fetched;
+                // What is left of the earlier list is not among the user's repositories now.
+                list.repos.truncate(read);
                 list.task = None;
                 list.session.update(cx, Session::report_success);
                 list.set_state(RepoListState::Loaded(Utc::now()), cx);
             });
         }));
-    }
-
-    /// Shows the pages fetched so far, followed by earlier entries not fetched yet.
-    fn merge_streamed(&mut self, mut fetched: Vec<RepoSummary>, cx: &mut Context<'_, Self>) {
-        let remaining: Vec<RepoSummary> = self
-            .repos
-            .iter()
-            .filter(|old| !fetched.iter().any(|new| new.full_name == old.full_name))
-            .cloned()
-            .collect();
-        fetched.extend(remaining);
-        self.repos = fetched;
-        cx.notify();
     }
 
     fn failed(&mut self, error: &ApiError, cx: &mut Context<'_, Self>) {
@@ -398,6 +394,28 @@ impl RepoList {
         cx.emit(state);
         cx.notify();
     }
+}
+
+/// Puts a `page` just read into `shown`, whose first `read` entries are the pages before it and
+/// whose others were listed earlier and are not read yet: the page follows the ones before, and
+/// what it names leaves the earlier entries. Returns how many entries are read now.
+fn insert_page<T, K: Eq + std::hash::Hash>(
+    shown: &mut Vec<T>,
+    read: usize,
+    page: Vec<T>,
+    key: impl Fn(&T) -> &K,
+) -> usize {
+    let read = read.min(shown.len());
+    let earlier = shown.split_off(read);
+    shown.extend(page);
+    let end = shown.len();
+    let named: HashSet<&K> = shown.iter().skip(read).map(&key).collect();
+    let kept: Vec<T> = earlier
+        .into_iter()
+        .filter(|entry| !named.contains(key(entry)))
+        .collect();
+    shown.extend(kept);
+    end
 }
 
 /// The cache key of the user's repository list.
@@ -535,6 +553,58 @@ pub fn clear_github_memory(host: Option<&str>, cx: &mut gpui::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Page by page, the list is every page read followed by the earlier entries none of
+        /// them names (whatever the case of a name), in their order; in the end the pages are
+        /// its head. Each page looks once at every entry shown, not at every pair of a read
+        /// and an earlier one.
+        #[test]
+        fn pages_lead_and_earlier_entries_follow_until_they_are_read(
+            earlier in proptest::collection::vec((0..24u8, any::<bool>()), 0..24),
+            pages in proptest::collection::vec(
+                proptest::collection::vec((0..24u8, any::<bool>()), 0..8),
+                1..6,
+            ),
+        ) {
+            let repo = |(number, upper): (u8, bool), at: usize| {
+                let name = if upper { "Widget" } else { "widget" };
+                (RepoRef::new("octo", format!("{name}{number}")), at)
+            };
+            let mut at = 0..;
+            let mut list = |names: Vec<(u8, bool)>| -> Vec<(RepoRef, usize)> {
+                names.into_iter().zip(&mut at).map(|(name, at)| repo(name, at)).collect()
+            };
+            let mut shown = list(earlier);
+            let mut expected = shown.clone();
+            let mut fetched: Vec<(RepoRef, usize)> = Vec::new();
+            let mut read = 0;
+            for page in pages {
+                let page = list(page);
+                fetched.extend(page.iter().cloned());
+                let left: Vec<_> = expected
+                    .into_iter()
+                    .filter(|old| !fetched.iter().any(|new| new.0 == old.0))
+                    .collect();
+                expected = fetched.iter().cloned().chain(left).collect();
+
+                let entries = shown.len() + page.len();
+                let looks = Cell::new(0);
+                read = insert_page(&mut shown, read, page, |entry| {
+                    looks.set(looks.get() + 1);
+                    &entry.0
+                });
+                prop_assert_eq!(&shown, &expected);
+                prop_assert_eq!(read, fetched.len());
+                prop_assert!(looks.get() <= entries, "{} looks at {entries}", looks.get());
+            }
+            shown.truncate(read);
+            prop_assert_eq!(shown, fetched);
+        }
+    }
 
     fn remote(name: &str, fetch_url: &str, push_url: &str) -> Remote {
         Remote {
