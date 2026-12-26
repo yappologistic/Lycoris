@@ -139,7 +139,7 @@ fn open_pulls_ask_for_a_small_first_page_then_pages_of_fifty() {
 #[test]
 fn graphql_not_found_maps_to_not_found() {
     let (client, replay) = support::client("graphql_not_found");
-    let error = run(client.pull_template(&RepoRef::new("cli", "does-not-exist-zz"))).unwrap_err();
+    let error = run(client.pull_templates(&RepoRef::new("cli", "does-not-exist-zz"))).unwrap_err();
     assert!(matches!(error, ApiError::NotFound), "{error:?}");
     assert_finished(&replay);
 }
@@ -223,17 +223,20 @@ fn a_reviewer_who_cannot_review_is_a_validation_error() {
 #[test]
 fn the_template_is_read_from_the_default_branch() {
     let (client, replay) = support::client("pull_template");
-    let template = run(client.pull_template(&RepoRef::new("cli", "cli")))
-        .unwrap()
-        .unwrap();
+    let templates = run(client.pull_templates(&RepoRef::new("cli", "cli"))).unwrap();
+    let [template] = templates.as_slice() else {
+        panic!("one template, got {templates:?}");
+    };
     assert!(
-        template.starts_with("<!--\nThank you for contributing to GitHub CLI!"),
-        "{template}"
+        template
+            .body
+            .starts_with("<!--\nThank you for contributing to GitHub CLI!"),
+        "{template:?}"
     );
     assert_finished(&replay);
 
     let (client, replay) = support::client("pull_template_none");
-    assert_eq!(run(client.pull_template(&go_gh())).unwrap(), None);
+    assert_eq!(run(client.pull_templates(&go_gh())).unwrap(), []);
     assert_finished(&replay);
 }
 

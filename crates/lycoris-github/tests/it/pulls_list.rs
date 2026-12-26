@@ -2,8 +2,8 @@
 //! refreshing them, and pull request searches (the dashboard and filters).
 
 use lycoris_github::{
-    ApiError, CheckCounts, DashboardSection, Fetched, FromBody, PullListState, PullProbe, PullRow,
-    PullState, RepoRef, ReviewDecision, RollupState, RowReview,
+    ApiError, CheckCounts, DashboardSection, FromBody, Probe, PullListState, PullRow, PullState,
+    RepoRef, ReviewDecision, RollupState, RowReview,
 };
 
 use crate::support::{self, assert_finished, run};
@@ -121,27 +121,27 @@ fn a_repository_out_of_reach_is_not_found() {
 }
 
 #[test]
-fn the_probe_revalidates_and_reports_the_latest_change() {
+fn the_probe_revalidates_and_sees_the_next_change() {
     let (client, replay) = support::client("pulls_list_probe");
-
-    let Fetched::Fresh { value, etag, body } = run(client.pull_list_probe(&hello(), None)).unwrap()
-    else {
-        panic!("the first probe is fresh");
+    let probe = |etag: Option<&str>| {
+        run(client.probe(
+            &["repos", "octo-org", "hello", "pulls"],
+            &[
+                ("state", "all"),
+                ("sort", "updated"),
+                ("direction", "desc"),
+                ("per_page", "1"),
+            ],
+            etag,
+        ))
+        .unwrap()
     };
-    let latest = value.latest.expect("a pull request");
-    assert_eq!(latest.0, 418);
-    assert_eq!(PullProbe::from_body(&body).unwrap(), value);
 
-    let etag = etag.expect("an ETag");
-    assert_eq!(
-        run(client.pull_list_probe(&hello(), Some(&etag))).unwrap(),
-        Fetched::NotModified
-    );
-    let Fetched::Fresh { value, .. } = run(client.pull_list_probe(&hello(), Some(&etag))).unwrap()
-    else {
-        panic!("the third probe sees a change");
+    let Probe::Changed { etag: Some(etag) } = probe(None) else {
+        panic!("the first probe is fresh and has an ETag");
     };
-    assert_eq!(value.latest.map(|(number, _)| number), Some(420));
+    assert_eq!(probe(Some(&etag)), Probe::Unchanged);
+    assert!(matches!(probe(Some(&etag)), Probe::Changed { .. }));
     assert_finished(&replay);
 }
 

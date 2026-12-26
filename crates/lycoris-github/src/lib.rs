@@ -147,7 +147,7 @@ pub use pulls::{
     ReviewerState, Subscription,
 };
 pub use pulls_list::{
-    CachedRow, ChecksSummary, PullListState, PullPage, PullProbe, PullRow, RowReview, RowReviewer,
+    CachedRow, ChecksSummary, PullListState, PullPage, PullRow, RowReview, RowReviewer,
 };
 pub use rate_limit::{RateLimit, RateResource};
 pub use replay::{Exchange, FixtureError, ReplayTransport};
