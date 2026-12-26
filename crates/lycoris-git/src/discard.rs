@@ -113,10 +113,19 @@ impl Repository {
                     .collect();
                 let mut to_index = Vec::new();
                 let mut placeholders = Vec::new();
+                let mut delete = Vec::new();
+                let mut in_the_way = Vec::new();
                 for (path, state) in paths.iter().zip(&states) {
                     let staged = state.index.iter().any(|entry| entry.stage == 0);
                     let conflicted = state.index.iter().any(|entry| entry.stage != 0);
-                    if conflicted || state.worktree == WorktreeState::Directory {
+                    if conflicted {
+                        continue;
+                    }
+                    if state.worktree == WorktreeState::Directory {
+                        if staged && !holds_submodule(state) {
+                            in_the_way.push(path.clone());
+                            to_index.push(path.clone());
+                        }
                         continue;
                     }
                     if intent_to_add.contains(path.as_bstr()) {
@@ -128,8 +137,15 @@ impl Repository {
                             to_index.push(path.clone());
                         }
                     } else if state.index.is_empty() {
-                        self.remove_file(path.as_ref())?;
+                        delete.push(path.clone());
                     }
+                }
+                self.refuse_kept_files(&in_the_way, &delete)?;
+                for path in &delete {
+                    self.remove_file(path.as_ref())?;
+                }
+                for path in &in_the_way {
+                    self.remove_empty_directories(path.as_bstr())?;
                 }
                 let submodules = states.iter().any(holds_submodule);
                 if !placeholders.is_empty() {
@@ -197,18 +213,7 @@ impl Repository {
                 }
             }
         }
-        // Checked before anything is touched (module docs).
-        let discarded: HashSet<&BStr> = delete.iter().map(|path| path.as_bstr()).collect();
-        for path in &in_the_way {
-            if let Some(kept) = self.first_file_not_in(path.as_bstr(), &discarded)? {
-                return Err(GitError::Refused {
-                    reason: format!(
-                        "Can't discard the changes to {path}: a folder took its place, and \
-                         {kept} in it would be lost. Move the folder away first."
-                    ),
-                });
-            }
-        }
+        self.refuse_kept_files(&in_the_way, &delete)?;
         // One list for both, so that few files go git's own way beside many.
         let plain = !states.iter().any(holds_submodule)
             && !restored
@@ -250,6 +255,27 @@ impl Repository {
             self.with_pathspecs(UNFOLDED.into_iter().chain(command), &restore)
                 .run(&Interrupt::new())?
                 .ensure_success()?;
+        }
+        Ok(())
+    }
+
+    /// Refuses, before anything is touched, when a directory that took the place of one of
+    /// `in_the_way` holds anything but the files of `delete` (module docs).
+    fn refuse_kept_files(
+        &self,
+        in_the_way: &[BString],
+        delete: &[BString],
+    ) -> Result<(), GitError> {
+        let discarded: HashSet<&BStr> = delete.iter().map(|path| path.as_bstr()).collect();
+        for path in in_the_way {
+            if let Some(kept) = self.first_file_not_in(path.as_bstr(), &discarded)? {
+                return Err(GitError::Refused {
+                    reason: format!(
+                        "Can't discard the changes to {path}: a folder took its place, and \
+                         {kept} in it would be lost. Move the folder away first."
+                    ),
+                });
+            }
         }
         Ok(())
     }

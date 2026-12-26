@@ -238,6 +238,44 @@ fn a_folder_of_discarded_files_gives_way_and_comes_back_with_undo() {
     assert_eq!(repo.read("a.txt/deep/x.txt"), b"keep\n");
 }
 
+/// Discarding only what is not staged brings the staged file back in the folder's place, and
+/// is refused in the same way.
+#[test]
+fn a_folder_in_a_staged_files_place_gives_way_when_only_unstaged_changes_go() {
+    let repo = TestRepo::script("write a.txt one\ncommit first\nwrite a.txt two\nadd a.txt");
+    std::fs::remove_file(repo.path().join("a.txt")).unwrap();
+    std::fs::create_dir_all(repo.path().join("a.txt/deep")).unwrap();
+    std::fs::write(repo.path().join("a.txt/deep/x.txt"), "keep\n").unwrap();
+    std::fs::write(repo.path().join("a.txt/secret.env"), "token\n").unwrap();
+    let engine = open(&repo);
+    let only_one = Discard::Unstaged(vec!["a.txt/deep/x.txt".into(), "a.txt".into()]);
+    let what = Discard::Unstaged(vec![
+        "a.txt/deep/x.txt".into(),
+        "a.txt".into(),
+        "a.txt/secret.env".into(),
+    ]);
+
+    std::fs::write(repo.path().join(".git/info/exclude"), "*.env\n").unwrap();
+    let error = engine.discard(&only_one).unwrap_err();
+    assert!(error.to_string().contains("a.txt/secret.env"), "{error}");
+    assert_eq!(repo.read("a.txt/deep/x.txt"), b"keep\n");
+
+    std::fs::write(repo.path().join(".git/info/exclude"), "").unwrap();
+    let index = repo.git(&["ls-files", "--stage"]);
+    let scope = CaptureScope::discard(&what);
+    let mut record = engine.capture(OpKind::Discard, &scope).unwrap();
+    engine.discard(&what).unwrap();
+    engine.finish_capture(&mut record).unwrap();
+    assert_eq!(repo.read("a.txt"), b"two\n");
+    assert_eq!(repo.git(&["ls-files", "--stage"]), index);
+    engine
+        .run_undo(&engine.plan_undo(&record).unwrap())
+        .unwrap();
+    assert_eq!(repo.read("a.txt/deep/x.txt"), b"keep\n");
+    assert_eq!(repo.read("a.txt/secret.env"), b"token\n");
+    assert_eq!(repo.git(&["ls-files", "--stage"]), index);
+}
+
 /// A merge stopped on `f.txt`, hand-edited by the user.
 fn merge_stopped_on_a_hand_edit() -> TestRepo {
     let repo = TestRepo::script(
