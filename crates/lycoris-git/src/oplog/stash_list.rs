@@ -1,10 +1,7 @@
-//! Putting the stash list back to a recorded state, and branch settings back to recorded
-//! entries.
+//! Putting the stash list back to a recorded state.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
-
-use bstr::{BStr, BString};
 
 use super::StashEntry;
 use crate::{GitError, Interrupt, Repository};
@@ -36,36 +33,6 @@ impl Repository {
                 .args(["stash", "store", "--quiet", "-m"])
                 .arg(OsStr::from_bytes(&entry.message))
                 .arg(entry.oid.to_string())
-                .run(&Interrupt::new())?
-                .ensure_success()?;
-        }
-        Ok(())
-    }
-
-    /// Replaces the `branch.<name>.*` section of the repository's config with `entries`
-    /// (`(variable, value)` pairs), removing it when `entries` is empty.
-    pub(crate) fn restore_branch_config(
-        &self,
-        branch: &BStr,
-        entries: &[(BString, BString)],
-    ) -> Result<(), GitError> {
-        let mut section = BString::from("branch.");
-        section.extend_from_slice(branch);
-        if !self.branch_config(branch)?.is_empty() {
-            self.git()
-                .args(["config", "--local", "--remove-section", "--end-of-options"])
-                .arg(OsStr::from_bytes(&section))
-                .run(&Interrupt::new())?
-                .ensure_success()?;
-        }
-        for (variable, value) in entries {
-            let mut key = section.clone();
-            key.push(b'.');
-            key.extend_from_slice(variable);
-            self.git()
-                .args(["config", "--local", "--add", "--end-of-options"])
-                .arg(OsStr::from_bytes(&key))
-                .arg(OsStr::from_bytes(value))
                 .run(&Interrupt::new())?
                 .ensure_success()?;
         }

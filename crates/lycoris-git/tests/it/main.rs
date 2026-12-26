@@ -184,3 +184,6 @@ mod sparse_index;
 // Splitting a commit in two, against git, for every kind of file.
 #[cfg(test)]
 mod split;
+// The settings of many branches, edited at once.
+#[cfg(test)]
+mod branch_settings;

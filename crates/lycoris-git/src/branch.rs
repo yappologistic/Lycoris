@@ -463,9 +463,11 @@ impl Repository {
             }
             return Ok(DeleteBranchesOutcome::Moved { names: moved });
         }
-        for (name, _) in branches {
-            self.remove_branch_settings(name)?;
-        }
+        let names: Vec<BString> = branches
+            .iter()
+            .map(|(name, _)| name.as_str().into())
+            .collect();
+        self.remove_branch_settings(&names)?;
         Ok(DeleteBranchesOutcome::Deleted)
     }
 
@@ -517,25 +519,6 @@ impl Repository {
             })
             .map(|(name, _)| name.clone())
             .collect())
-    }
-
-    /// Removes the `branch.<name>.*` settings of a deleted branch; having none is fine.
-    fn remove_branch_settings(&self, name: &str) -> Result<(), GitError> {
-        let output = self
-            .git()
-            .args(["config", "--local", "--remove-section"])
-            .arg(format!("branch.{name}"))
-            .run(&Interrupt::new())?;
-        if output.success()
-            || output
-                .stderr
-                .to_ascii_lowercase()
-                .as_bstr()
-                .contains_str("no such section")
-        {
-            return Ok(());
-        }
-        Err(output.into_failure())
     }
 
     /// Sets the upstream of the local branch `branch` to `upstream` (a remote-tracking branch

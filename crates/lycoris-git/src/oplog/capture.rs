@@ -94,10 +94,7 @@ impl CaptureScope {
     /// with `--update-refs` moves.
     #[must_use]
     pub fn with_ref(mut self, full_name: impl Into<BString>) -> CaptureScope {
-        let name = full_name.into();
-        if !self.refs.contains(&name) {
-            self.refs.push(name);
-        }
+        self.refs.push(full_name.into());
         self
     }
 
@@ -107,9 +104,7 @@ impl CaptureScope {
     pub fn with_branch(mut self, name: impl Into<BString>) -> CaptureScope {
         let name = name.into();
         self = self.with_ref(branch_ref(name.as_bstr()));
-        if !self.branch_configs.contains(&name) {
-            self.branch_configs.push(name);
-        }
+        self.branch_configs.push(name);
         self
     }
 
@@ -224,9 +219,7 @@ impl CaptureScope {
                 Snapshot::Path(path) => paths.push(path.path.clone()),
                 Snapshot::Stashes { .. } => scope.stashes = true,
                 Snapshot::BranchConfig { branch, .. } => {
-                    if !scope.branch_configs.contains(branch) {
-                        scope.branch_configs.push(branch.clone());
-                    }
+                    scope.branch_configs.push(branch.clone());
                 }
             }
         }
@@ -257,16 +250,8 @@ impl Repository {
             "an undo entry is captured with CaptureScope::undo_of, and only an undo entry"
         );
         let head_before = self.head()?;
-        let mut names: Vec<BString> = Vec::new();
-        if let Some(branch) = head_before.branch_name() {
-            names.push(branch_ref(branch));
-        }
-        for name in &scope.refs {
-            if !names.contains(name) {
-                names.push(name.clone());
-            }
-        }
-        let refs = names
+        let current = head_before.branch_name().map(branch_ref);
+        let refs = distinct(current.iter().chain(&scope.refs))
             .into_iter()
             .map(|name| {
                 Ok(RefMove {
@@ -284,12 +269,14 @@ impl Repository {
                 after: None,
             });
         }
-        for branch in &scope.branch_configs {
-            snapshots.push(Snapshot::BranchConfig {
-                branch: branch.clone(),
-                entries: self.branch_config(branch.as_bstr())?,
-            });
-        }
+        let branches = distinct(&scope.branch_configs);
+        let settings = self.branch_settings(&branches)?;
+        snapshots.extend(
+            branches
+                .into_iter()
+                .zip(settings)
+                .map(|(branch, entries)| Snapshot::BranchConfig { branch, entries }),
+        );
         let before = match &scope.paths {
             PathScope::None => Vec::new(),
             PathScope::Index(paths) => {
@@ -482,34 +469,6 @@ impl Repository {
             .collect())
     }
 
-    /// The `branch.<name>.*` entries of the repository's own config file, in file order, as
-    /// `(variable, value)`.
-    pub(crate) fn branch_config(&self, branch: &BStr) -> Result<Vec<(BString, BString)>, GitError> {
-        let output = self
-            .git()
-            .args(["config", "--local", "--list", "-z"])
-            .background_read()
-            .run(&Interrupt::new())?
-            .ensure_success()?;
-        let mut prefix = BString::from("branch.");
-        prefix.extend_from_slice(branch);
-        prefix.push(b'.');
-        let mut entries = Vec::new();
-        for record in output.stdout.split_str("\0") {
-            // `key\nvalue`, or just `key` for a value-less boolean.
-            let (key, value) = record.split_once_str("\n").unwrap_or((record, b""));
-            let Some(variable) = key.strip_prefix(prefix.as_slice()) else {
-                continue;
-            };
-            // The subsection (branch name) may contain dots; a variable name never does.
-            if variable.is_empty() || variable.contains(&b'.') {
-                continue;
-            }
-            entries.push((BString::from(variable), BString::from(value)));
-        }
-        Ok(entries)
-    }
-
     /// The paths a scope names, expanded against the current status.
     fn scope_paths(&self, scope: &PathScope, status: &Status) -> Result<Vec<BString>, GitError> {
         let mut paths = match scope {
@@ -643,6 +602,15 @@ fn path_groups(index: &gix::index::File) -> impl Iterator<Item = (&BStr, &[gix::
         .entries()
         .chunk_by(|a, b| a.path(index) == b.path(index))
         .filter_map(|group| Some((group.first()?.path(index), group)))
+}
+
+/// `names` in order, each once: a scope may name a ref or a branch twice.
+fn distinct<'a>(names: impl IntoIterator<Item = &'a BString>) -> Vec<BString> {
+    let mut distinct = DistinctPaths::default();
+    for name in names {
+        distinct.push(name.as_bstr());
+    }
+    distinct.into_vec()
 }
 
 /// The non-empty fields of NUL-separated output.

@@ -9,6 +9,7 @@ use bstr::{BStr, BString, ByteSlice as _};
 use super::paths::Store;
 use super::{OpKind, OpRecord, PathState, Snapshot, StashEntry, WorktreeState};
 use crate::branch::branch_ref;
+use crate::branch_settings::Settings;
 use crate::checkout::KEEP_IGNORED;
 use crate::many_paths::DistinctPaths;
 use crate::{GitError, Head, Interrupt, Oid, Operation, Repository};
@@ -119,7 +120,8 @@ enum Step {
     Refs(Vec<(BString, Option<Oid>, Option<Oid>)>),
     /// Point `HEAD` at a branch or detach it, without touching index or files.
     PointHead(Head),
-    BranchConfig(BString, Vec<(BString, BString)>),
+    /// Give these branches the settings beside them.
+    BranchSettings(Vec<(BString, Settings)>),
     Paths(Vec<(BString, PathState)>),
     Stashes(Vec<StashEntry>),
     /// Put the merge this merge commit concluded back in progress, once `HEAD` is on its
@@ -337,10 +339,18 @@ impl Repository {
                 steps.push(Step::Refs(deletions));
             }
         }
-        for snapshot in &record.snapshots {
-            if let Snapshot::BranchConfig { branch, entries } = snapshot {
-                steps.push(Step::BranchConfig(branch.clone(), entries.clone()));
-            }
+        let settings: Vec<_> = record
+            .snapshots
+            .iter()
+            .filter_map(|snapshot| match snapshot {
+                Snapshot::BranchConfig { branch, entries } => {
+                    Some((branch.clone(), entries.clone()))
+                }
+                Snapshot::Path(_) | Snapshot::Stashes { .. } => None,
+            })
+            .collect();
+        if !settings.is_empty() {
+            steps.push(Step::BranchSettings(settings));
         }
         if !paths.is_empty() {
             steps.push(Step::Paths(paths));
@@ -461,9 +471,7 @@ impl Repository {
                 } => self.store_stash_back(before, after, *position)?,
                 Step::Refs(changes) => self.update_refs(&ref_transaction(changes))?,
                 Step::PointHead(head) => self.point_head(head)?,
-                Step::BranchConfig(branch, entries) => {
-                    self.restore_branch_config(branch.as_bstr(), entries)?;
-                }
+                Step::BranchSettings(branches) => self.restore_branch_settings(branches)?,
                 Step::Paths(states) => self.restore_paths(states)?,
                 Step::Stashes(entries) => self.restore_stash_list(entries)?,
                 Step::ResumeMerge(merge) => self.resume_merge(*merge)?,
