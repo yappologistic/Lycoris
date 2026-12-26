@@ -1,6 +1,7 @@
 //! [`ConflictPanel`]: the conflicted files of the active repository with their resolutions
 //! and the controls of the operation in progress.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use gpui::{
 use lycoris_assets::IconName;
 use lycoris_git::{
     CaptureScope, ConflictKind, ConflictSides, GitError, Interrupt, MergeToolOutcome, OpKind,
-    Operation, PathScope, Resolution, ResolutionWork,
+    Operation, PathScope, Repository, Resolution, ResolutionWork,
 };
 use lycoris_state::{Job, NewNotice, RefreshScope, RepositoryModel};
 use lycoris_store::RepoId;
@@ -465,7 +466,7 @@ impl ConflictPanel {
     fn check_resolved_all(
         &mut self,
         operation: &Operation,
-        repository: &Arc<lycoris_git::Repository>,
+        repository: &Arc<Repository>,
         cx: &mut Context<'_, Self>,
     ) {
         if !self.files.is_empty() || matches!(operation, Operation::None | Operation::Bisect) {
@@ -518,27 +519,27 @@ impl ConflictPanel {
             return;
         };
         let repo = self.active.model(cx).map(|model| model.read(cx).id);
-        let mut previous: Vec<ConflictedFile> = std::mem::take(&mut self.files);
+        let mut previous = std::mem::take(&mut self.files);
         if std::mem::replace(&mut self.repo, repo) != repo {
             // A file of the same name in another repository is another file.
             previous.clear();
         }
         let selected_path = previous.get(self.selected).map(|file| file.path.clone());
+        let known: HashMap<&BString, Option<bool>> = previous
+            .iter()
+            .map(|file| (&file.path, file.markers))
+            .collect();
         self.files = snapshot
             .status
             .entries
             .iter()
             .filter_map(|entry| {
                 let kind = entry.conflict?;
-                // Keep what is known until the read below replaces it.
-                let markers = previous
-                    .iter()
-                    .find(|file| file.path == entry.path)
-                    .and_then(|file| file.markers);
                 Some(ConflictedFile {
                     path: entry.path.clone(),
                     kind,
-                    markers,
+                    // What is known, until the read below replaces it.
+                    markers: known.get(&entry.path).copied().flatten(),
                 })
             })
             .collect();
@@ -562,32 +563,26 @@ impl ConflictPanel {
             self.read = None;
             return;
         }
-        let paths: Vec<(BString, bool)> = self
+        let paths: Vec<BString> = self
             .files
             .iter()
-            .map(|file| (file.path.clone(), has_content(file.kind)))
+            .filter(|file| has_content(file.kind))
+            .map(|file| file.path.clone())
             .collect();
+        // Dropped with the task: a newer refresh also stops the reading for this one.
+        let interrupt = Interrupt::new();
+        let superseded = interrupt.on_drop();
         let read = cx.background_spawn(async move {
             let sides = repository.conflict_sides().ok().flatten();
-            let markers: Vec<(BString, Option<bool>)> = paths
-                .into_iter()
-                .map(|(path, content)| {
-                    let markers = content
-                        .then(|| repository.has_conflict_markers(path.as_bstr()).ok())
-                        .flatten();
-                    (path, markers)
-                })
-                .collect();
-            (sides, markers)
+            (sides, read_markers(&repository, &paths, &interrupt))
         });
         self.read = Some(cx.spawn(async move |this, cx| {
+            let _superseded = superseded;
             let (sides, markers) = read.await;
             this.update(cx, |panel, cx| {
                 panel.sides = sides;
-                for (path, found) in markers {
-                    if let Some(file) = panel.files.iter_mut().find(|file| file.path == path) {
-                        file.markers = found;
-                    }
+                for file in &mut panel.files {
+                    file.markers = markers.get(&file.path).copied();
                 }
                 cx.notify();
             })
@@ -934,6 +929,31 @@ impl Render for ConflictPanel {
 fn merge_tool(cx: &App) -> Option<String> {
     let tool = AppState::global(cx)
         .settings
+/// Whether each of `paths` still has conflict markers, asking git once for all of them; without
+/// an entry for a file that could not be read.
+fn read_markers(
+    repository: &Repository,
+    paths: &[BString],
+    interrupt: &Interrupt,
+) -> HashMap<BString, bool> {
+    match repository.files_with_conflict_markers(paths, interrupt) {
+        Ok(marked) => {
+            let marked: HashSet<BString> = marked.into_iter().collect();
+            let answer = |path: &BString| (path.clone(), marked.contains(path));
+            paths.iter().map(answer).collect()
+        }
+        Err(GitError::Cancelled { .. }) => HashMap::new(),
+        // One file that cannot be read fails them all: only its own answer is missing.
+        Err(_) => paths
+            .iter()
+            .filter_map(|path| {
+                let markers = repository.has_conflict_markers(path.as_bstr()).ok()?;
+                Some((path.clone(), markers))
+            })
+            .collect(),
+    }
+}
+
         .read(cx)
         .settings()
         .merge
