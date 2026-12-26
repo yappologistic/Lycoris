@@ -713,11 +713,14 @@ impl RepositoryModel {
         self.refreshing_since.get_or_insert(taken_at);
         let interrupt = Interrupt::new();
         let guard = interrupt.on_drop();
+        let shown = self.snapshot.clone();
         self.refresh = Some(cx.spawn(async move |this, cx| {
             let _interrupt_on_drop = guard;
             let started_with = Arc::clone(&repository);
             let outcome = cx
-                .background_spawn(async move { reread(&repository, scope, &interrupt) })
+                .background_spawn(async move {
+                    reread(&repository, scope, shown.as_deref(), &interrupt)
+                })
                 .await;
             this.update(cx, |model, cx| {
                 model.finish_read(number, scope, taken_at, &started_with, outcome, cx);
@@ -1093,11 +1096,31 @@ fn open(
 
 /// Reads `scope` of an open repository. A scope with [`RefreshScope::CONFIG`] opens the
 /// repository again first: an open [`Repository`] keeps the configuration it read when opened
-/// (upstreams, remotes). Blocks.
-fn reread(repository: &Arc<Repository>, scope: RefreshScope, interrupt: &Interrupt) -> ReadOutcome {
-    if !scope.contains(RefreshScope::CONFIG) {
-        return read(repository, scope, interrupt);
+/// (upstreams, remotes). The lists that are as in `shown` come back as the ones it holds
+/// ([`Parts::share_unchanged`]). Blocks.
+fn reread(
+    repository: &Arc<Repository>,
+    scope: RefreshScope,
+    shown: Option<&RepoSnapshot>,
+    interrupt: &Interrupt,
+) -> ReadOutcome {
+    let mut outcome = if scope.contains(RefreshScope::CONFIG) {
+        read_reopened(repository, scope, interrupt)
+    } else {
+        read(repository, scope, interrupt)
+    };
+    if let (ReadOutcome::Read(parts, _), Some(shown)) = (&mut outcome, shown) {
+        parts.share_unchanged(shown);
     }
+    outcome
+}
+
+/// Opens the repository again and reads `scope` through the new handle. Blocks.
+fn read_reopened(
+    repository: &Repository,
+    scope: RefreshScope,
+    interrupt: &Interrupt,
+) -> ReadOutcome {
     match repository.reopen() {
         Ok(reopened) => match read(&reopened, scope, interrupt) {
             ReadOutcome::Read(parts, _) => ReadOutcome::Read(parts, Some(Arc::new(reopened))),
@@ -1310,6 +1333,49 @@ mod tests {
             commits: page.commits.len(),
             diff_files: diff.files.len(),
         }
+    }
+
+    /// A refresh that finds the refs as they are shown hands the shown lists back, so taking
+    /// it on the UI thread costs the same for ten refs and for a hundred thousand. A list that
+    /// did change comes back as read.
+    #[test]
+    fn a_refresh_hands_back_the_lists_that_did_not_change() {
+        let repo = TestRepo::script("write a.txt one\ncommit first");
+        repo.git(&["branch", "side"]);
+        repo.git(&["tag", "v1"]);
+        let options = RepositoryOptions {
+            env: GitEnv::hermetic(repo.home()),
+            ..RepositoryOptions::default()
+        };
+        let repository = Arc::new(Repository::discover_with(repo.path(), options).unwrap());
+        let refresh = |shown: Option<&RepoSnapshot>, scope| {
+            let outcome = reread(&repository, scope, shown, &Interrupt::new());
+            let ReadOutcome::Read(parts, _) = outcome else {
+                panic!("the read failed");
+            };
+            match shown {
+                Some(shown) => shown.merged(parts, Instant::now()),
+                None => RepoSnapshot::first(parts, Instant::now()).unwrap(),
+            }
+        };
+        let first = refresh(None, RefreshScope::ALL);
+        for scope in [
+            RefreshScope::ALL,
+            RefreshScope::ALL.without(RefreshScope::CONFIG),
+        ] {
+            let ReadOutcome::Read(parts, _) =
+                reread(&repository, scope, Some(&first), &Interrupt::new())
+            else {
+                panic!("the read failed");
+            };
+            assert!(parts.shares_refs_with(&first), "{scope:?}");
+        }
+
+        repo.git(&["branch", "later"]);
+        let second = refresh(Some(&first), RefreshScope::ALL);
+        assert_eq!(second.branches.len(), first.branches.len() + 1);
+        assert_eq!(second.refs_generation, first.refs_generation + 1);
+        assert!(Arc::ptr_eq(&second.tags, &first.tags));
     }
 
     /// Reads never wait for writes, checked with real threads: GPUI's test executor
