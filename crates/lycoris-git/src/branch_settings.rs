@@ -107,9 +107,11 @@ impl Repository {
         {
             return Ok(());
         }
-        let present: HashSet<BString> = present.into_iter().collect();
         for (name, settings) in branches {
-            if present.contains(name) {
+            // Read again: another process may have written some since, which is one reason for
+            // the edit to decline.
+            let present = self.branch_settings(std::slice::from_ref(name))?;
+            if present.iter().any(|settings| !settings.is_empty()) {
                 self.git()
                     .args(["config", "--local", "--remove-section", "--end-of-options"])
                     .arg(OsStr::from_bytes(&section(name)))
