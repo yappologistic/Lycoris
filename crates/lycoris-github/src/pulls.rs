@@ -466,30 +466,6 @@ fn qualified_head(repo: &RepoRef, head: &str) -> String {
     }
 }
 
-/// Picks the template GitHub would prefill (rules on [`Client::pull_template`]).
-fn choose_template(templates: Vec<GraphTemplate>) -> Option<String> {
-    let mut with_body: Vec<GraphTemplate> = templates
-        .into_iter()
-        .filter(|template| {
-            template
-                .body
-                .as_deref()
-                .is_some_and(|body| !body.trim().is_empty())
-        })
-        .collect();
-    let default = with_body.iter().position(|template| {
-        template
-            .filename
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case("pull_request_template.md"))
-    });
-    match default {
-        Some(index) => with_body.swap_remove(index).body,
-        None if with_body.len() == 1 => with_body.pop().and_then(|template| template.body),
-        None => None,
-    }
-}
-
 impl Client {
     /// The most recently updated pull requests (any state, up to 10) whose head is `head`,
     /// revalidated with `etag`. `head` is `branch` in `repo` or `owner:branch` in a fork. The
@@ -536,7 +512,7 @@ impl Client {
         });
         let raw: serde_json::Value = self.graphql_query(&OPEN_PULLS, variables).await?;
         let data: OpenPullsData =
-            serde_json::from_value(raw.clone()).map_err(|source| ApiError::Decode {
+            OpenPullsData::deserialize(&raw).map_err(|source| ApiError::Decode {
                 route: OPEN_PULLS.route,
                 source,
             })?;
@@ -629,20 +605,6 @@ impl Client {
         self.send_ok(request).await.map(drop)
     }
 
-    /// The body template GitHub would prefill from the default branch: the conventional
-    /// `pull_request_template.md` (root, `docs/` or `.github/`, any case) when it exists,
-    /// otherwise the only template. Several templates in a `PULL_REQUEST_TEMPLATE/` directory
-    /// and no default give `None`, as do empty templates.
-    #[tracing::instrument(skip_all)]
-    pub async fn pull_template(&self, repo: &RepoRef) -> Result<Option<String>, ApiError> {
-        let variables = serde_json::json!({ "owner": repo.owner, "name": repo.name });
-        let data: TemplatesData = self.graphql_query(&PULL_TEMPLATES, variables).await?;
-        let templates = data.repository.ok_or(ApiError::NotFound)?;
-        Ok(choose_template(
-            templates.pull_request_templates.unwrap_or_default(),
-        ))
-    }
-
     /// Every non-empty pull request template on the default branch, in GitHub's order, for a
     /// picker when the repository has several (a `PULL_REQUEST_TEMPLATE/` directory).
     #[tracing::instrument(skip_all)]
@@ -712,44 +674,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn template(filename: &str, body: &str) -> GraphTemplate {
-        GraphTemplate {
-            filename: Some(filename.to_owned()),
-            body: Some(body.to_owned()),
-        }
-    }
-
-    #[test]
-    fn the_default_template_wins() {
-        let chosen = choose_template(vec![
-            template("bug.md", "bug"),
-            template("PULL_REQUEST_TEMPLATE.md", "default"),
-            template("feature.md", "feature"),
-        ]);
-        assert_eq!(chosen.as_deref(), Some("default"));
-    }
-
-    #[test]
-    fn a_single_template_is_used_whatever_its_name() {
-        assert_eq!(
-            choose_template(vec![template("feature.md", "feature")]).as_deref(),
-            Some("feature")
-        );
-    }
-
-    #[test]
-    fn several_named_templates_or_empty_ones_give_none() {
-        assert_eq!(
-            choose_template(vec![template("bug.md", "bug"), template("feature.md", "f")]),
-            None
-        );
-        assert_eq!(
-            choose_template(vec![template("pull_request_template.md", " \n")]),
-            None
-        );
-        assert_eq!(choose_template(Vec::new()), None);
-    }
 
     /// A body cached before the listing went light: pages of 100 whose nodes also say their
     /// state and review decision. It still decodes, so the switcher shows it while the first

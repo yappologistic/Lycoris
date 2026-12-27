@@ -776,7 +776,22 @@ impl Inbox {
 
     /// The thread with this key, if listed.
     pub fn thread(&self, key: &ThreadKey) -> Option<&InboxThread> {
-        self.threads.iter().find(|thread| thread.key() == *key)
+        self.threads
+            .iter()
+            .find(|thread| thread.thread.id == key.id && thread.host == key.host)
+    }
+
+    /// The listed threads among `keys`, in the order of `keys`, each found by one lookup.
+    fn listed<'a>(&'a self, keys: &'a [ThreadKey]) -> Vec<(&'a ThreadKey, &'a InboxThread)> {
+        let by_key: HashMap<(&str, &ThreadId), &InboxThread> = self
+            .threads
+            .iter()
+            .rev()
+            .map(|thread| ((thread.host.as_str(), &thread.thread.id), thread))
+            .collect();
+        keys.iter()
+            .filter_map(|key| Some((key, *by_key.get(&(key.host.as_str(), &key.id))?)))
+            .collect()
     }
 
     /// Unread threads, for the sidebar badge.
@@ -908,24 +923,17 @@ impl Inbox {
 
     /// Marks threads read.
     pub fn mark_read(&mut self, keys: &[ThreadKey], cx: &mut Context<'_, Self>) {
-        for key in keys {
-            let Some(title) = self.title(key) else {
-                continue;
-            };
-            let id = key.id.clone();
-            let request = WriteRequest::mark_thread_read(&key.id);
-            self.write(
-                key,
-                format!("Mark as read: {title}"),
-                request,
-                cx,
-                move |threads| {
-                    if let Some(thread) = threads.iter_mut().find(|thread| thread.id == id) {
-                        thread.unread = false;
-                    }
-                },
-            );
-        }
+        self.write(
+            keys,
+            "Mark as read",
+            WriteRequest::mark_thread_read,
+            |threads, id| {
+                if let Some(thread) = threads.iter_mut().find(|thread| thread.id == *id) {
+                    thread.unread = false;
+                }
+            },
+            cx,
+        );
     }
 
     /// Marks threads done: they leave the inbox (and Saved) until new activity.
@@ -936,31 +944,22 @@ impl Inbox {
             .cloned()
             .collect();
         self.set_saved(&saved, false, cx);
-        for key in keys {
-            let Some(title) = self.title(key) else {
-                continue;
-            };
-            let id = key.id.clone();
-            let request = WriteRequest::mark_thread_done(&key.id);
-            self.write(
-                key,
-                format!("Mark as done: {title}"),
-                request,
-                cx,
-                move |threads| {
-                    threads.retain(|thread| thread.id != id);
-                },
-            );
-        }
+        self.write(
+            keys,
+            "Mark as done",
+            WriteRequest::mark_thread_done,
+            |threads, id| threads.retain(|thread| thread.id != *id),
+            cx,
+        );
     }
 
     /// Hides threads now and marks them done after `delay`, unless [`Inbox::release_done`]
     /// takes them back first (the Undo of "Marked 3 as done").
     pub fn hold_done(&mut self, keys: &[ThreadKey], delay: Duration, cx: &mut Context<'_, Self>) {
-        let keys: Vec<ThreadKey> = keys
-            .iter()
-            .filter(|key| self.thread(key).is_some())
-            .cloned()
+        let keys: Vec<ThreadKey> = self
+            .listed(keys)
+            .into_iter()
+            .map(|(key, _)| key.clone())
             .collect();
         if keys.is_empty() {
             return;
@@ -1068,10 +1067,10 @@ impl Inbox {
         for key in &ready {
             self.restored_done.remove(key);
         }
-        let listed: Vec<ThreadKey> = ready
-            .iter()
-            .filter(|key| self.thread(key).is_some())
-            .cloned()
+        let listed: Vec<ThreadKey> = self
+            .listed(&ready)
+            .into_iter()
+            .map(|(key, _)| key.clone())
             .collect();
         self.mark_done(&listed, cx);
         self.store_held(&ready, false, cx);
@@ -1257,28 +1256,48 @@ impl Inbox {
             .map(|account| account.account.clone())
     }
 
-    /// Sends a listing write through the host's scope, with `edit` shown at once. Failures
-    /// come back as [`ScopeEvent::WriteFailed`], so the result needs no waiting.
+    /// Sends one listing write per listed thread among `keys`, in their order, through its
+    /// host's scope: `label` names it before the thread's title, `request` is what is sent and
+    /// `edit` what it does to the listing. The edits show at once, all together: the listing
+    /// is rebuilt once per account, however many threads there are. Failures come back as
+    /// [`ScopeEvent::WriteFailed`], one per write, so the results need no waiting.
     fn write(
-        &mut self,
-        key: &ThreadKey,
-        label: String,
-        request: WriteRequest,
+        &self,
+        keys: &[ThreadKey],
+        label: &str,
+        request: fn(&ThreadId) -> WriteRequest,
+        edit: fn(&mut Vec<NotificationThread>, &ThreadId),
         cx: &mut Context<'_, Self>,
-        edit: impl Fn(&mut Vec<NotificationThread>) + 'static,
     ) {
-        let Some(entry) = self
-            .accounts
-            .iter()
-            .find(|account| account.account.host == key.host)
-        else {
-            return;
-        };
-        let write = NewWrite::new(entry.account.clone(), label, request);
-        entry
-            .scope
-            .update(cx, |scope, cx| scope.write(write, edit, cx))
-            .detach();
+        let mut edited: Vec<&Entity<ScopeSync<NotificationsScope>>> = Vec::new();
+        for (key, thread) in self.listed(keys) {
+            let Some(entry) = self
+                .accounts
+                .iter()
+                .find(|account| account.account.host == key.host)
+            else {
+                continue;
+            };
+            let title = &thread.thread.subject.title;
+            let write = NewWrite::new(
+                entry.account.clone(),
+                format!("{label}: {title}"),
+                request(&key.id),
+            );
+            let id = key.id.clone();
+            entry
+                .scope
+                .update(cx, |scope, cx| {
+                    scope.queue(write, move |threads| edit(threads, &id), cx)
+                })
+                .detach();
+            if !edited.contains(&&entry.scope) {
+                edited.push(&entry.scope);
+            }
+        }
+        for scope in edited {
+            scope.update(cx, ScopeSync::show_queued);
+        }
     }
 
     /// Adds a listing for each host's default account with a usable token, and drops
@@ -1523,10 +1542,10 @@ impl Inbox {
     /// Reads the subject states of `keys` (again: new activity may have changed them), then
     /// emits [`InboxEvent::Arrived`].
     fn announce(&mut self, keys: &[ThreadKey], cx: &mut Context<'_, Self>) {
-        let threads: Vec<InboxThread> = keys
-            .iter()
-            .filter_map(|key| self.thread(key))
-            .cloned()
+        let threads: Vec<InboxThread> = self
+            .listed(keys)
+            .into_iter()
+            .map(|(_, thread)| thread.clone())
             .collect();
         let previous: Vec<Option<SubjectStatus>> = threads
             .iter()

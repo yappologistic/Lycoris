@@ -821,6 +821,22 @@ fn the_changes_tab_lists_what_git_says_the_branch_adds(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_changes_tab_draws_only_the_files_in_view(cx: &mut TestAppContext) {
+    let (repo, _bare) = fixture(false);
+    for file in 0..120 {
+        repo.write(&format!("src/f{file:03}.txt"), "new");
+    }
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-q", "-m", "Add many files"]);
+    let exchanges = vec![repository(), no_templates(), no_collaborators()];
+    let (_app, _transport, cx) = signed_in(repo, exchanges, cx);
+    cx.dispatch_action(Preview);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pr-file-1").is_some());
+    assert!(cx.debug_bounds("pr-file-110").is_none());
+}
+
+#[gpui::test]
 fn the_changes_tab_asks_to_fetch_a_missing_base(cx: &mut TestAppContext) {
     let (repo, _bare) = fixture(false);
     repo.git(&["update-ref", "-d", "refs/remotes/origin/main"]);

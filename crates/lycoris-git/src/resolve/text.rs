@@ -59,6 +59,8 @@ use std::ops::{Range, RangeInclusive};
 
 use bstr::{BStr, BString, ByteSlice as _};
 
+use super::version::Version;
+
 /// One of the three versions a conflict block holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockSide {
@@ -205,13 +207,14 @@ impl ConflictText {
     ) -> Self {
         let source = self.source.clone();
         let section = |range: &Range<usize>| source.get(range.clone()).unwrap_or_default();
+        let [base, ours, theirs] = [base, ours, theirs].map(Version::new);
         let fits = |split: &&Split| {
-            holds_lines(ours, section(&split.ours))
-                && holds_lines(theirs, section(&split.theirs))
+            ours.holds(section(&split.ours))
+                && theirs.holds(section(&split.theirs))
                 && split
                     .base
                     .as_ref()
-                    .is_none_or(|(_, range)| holds_lines(base, section(range)))
+                    .is_none_or(|(_, range)| base.holds(section(range)))
         };
         for block in &mut self.blocks {
             let mut fitting = block.splits.iter().filter(fits);
@@ -548,38 +551,6 @@ impl ConflictBlock {
     }
 }
 
-/// Whether `section` is whole lines of `version` (`None`: not known, so anything fits). git
-/// copies each side's lines as they are, ending a last line that had no newline with the
-/// block's line ending (`\n`, or `\r\n` in a CR LF block).
-fn holds_lines(version: Option<&[u8]>, section: &[u8]) -> bool {
-    let Some(version) = version else {
-        return true;
-    };
-    if section.is_empty() || whole_lines_of(version, section) {
-        return true;
-    }
-    !version.is_empty()
-        && !version.ends_with(b"\n")
-        && [&b"\n"[..], b"\r\n"]
-            .iter()
-            .any(|ending| whole_lines_of(&[version, ending].concat(), section))
-}
-
-/// Whether `section` occurs in `haystack` starting at a line start and ending at a line end.
-/// Every line start is tried (matches of blank lines overlap, so a plain search would miss
-/// some).
-fn whole_lines_of(haystack: &[u8], section: &[u8]) -> bool {
-    let ends_line = |at: usize| section.ends_with(b"\n") || at + section.len() == haystack.len();
-    std::iter::once(0)
-        .chain(haystack.find_iter(b"\n").map(|newline| newline + 1))
-        .any(|at| {
-            haystack
-                .get(at..)
-                .is_some_and(|rest| rest.starts_with(section))
-                && ends_line(at)
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use bstr::ByteSlice as _;
@@ -661,34 +632,6 @@ mod tests {
         assert!(!settled.blocks()[0].ambiguous);
         assert_eq!(side(&settled, 0, BlockSide::Ours), "|||||||\nours\n");
         assert!(!settled.has_base(), "git wrote no base");
-    }
-
-    #[test]
-    fn a_side_line_that_lost_its_newline_or_shares_blank_lines_still_fits() {
-        assert!(
-            super::holds_lines(Some(b"b\n\n\n"), b"\n\n"),
-            "overlapping blank lines"
-        );
-        assert!(
-            super::holds_lines(Some(b"x\nend"), b"end\n"),
-            "git ended the last line"
-        );
-        assert!(
-            super::holds_lines(Some(b"x\r\nend"), b"end\r\n"),
-            "with CR LF in such a block"
-        );
-        assert!(
-            !super::holds_lines(Some(b"xend\n"), b"end\n"),
-            "not from a line start"
-        );
-        assert!(
-            !super::holds_lines(Some(b"end more\n"), b"end"),
-            "not to a line end"
-        );
-        assert!(
-            super::holds_lines(None, b"anything\n"),
-            "an unknown version fits"
-        );
     }
 
     #[test]

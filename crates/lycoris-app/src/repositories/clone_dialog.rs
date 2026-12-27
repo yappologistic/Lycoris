@@ -56,8 +56,8 @@ use lycoris_state::{ForkState, Forking, RepoList};
 use lycoris_store::AccountKey;
 use lycoris_theme::{ActiveTheme as _, metrics};
 use lycoris_ui::{
-    Button, CheckState, Checkbox, Dialog, DialogWidth, ProgressBar, Segmented, StyledExt as _,
-    Surface, TextInput, TextInputEvent, menu_actions,
+    Button, CheckState, Checkbox, Dialog, DialogWidth, LazyRow, ProgressBar, Segmented,
+    StyledExt as _, Surface, TextInput, TextInputEvent, menu_actions,
 };
 
 use super::cloning::{self, CloneEvent, CloneRequest, CloneState, Clones};
@@ -866,16 +866,27 @@ impl CloneDialog {
         let message = repo_list_view::list_message(&state, shown.len(), filtered);
         let now = Utc::now();
         let selected = self.selected.as_ref().map(|repo| repo.full_name.clone());
+        let row_height = cx.theme().list_row_height();
         let rows: Vec<_> = shown
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(index, repo)| {
                 let is_selected = selected.as_ref() == Some(&repo.full_name);
-                let chosen = repo.clone();
-                repo_list_view::repo_row(("clone-repo", index), repo, is_selected, now, cx)
+                let dialog = cx.weak_entity();
+                div()
                     .debug_selector(move || format!("clone-repo-{index}"))
-                    .on_click(cx.listener(move |dialog, _, _, cx| {
-                        dialog.select(Some(chosen.clone()), cx);
+                    .flex_none()
+                    .child(LazyRow::new(row_height, move |_, cx| {
+                        let id = ("clone-repo", index);
+                        let row = repo_list_view::repo_row(id, &repo, is_selected, now, cx)
+                            .debug_selector(|| format!("clone-repo-row-{index}"));
+                        Some(row.on_click(move |_, _, cx| {
+                            let chosen = Some(repo.clone());
+                            // A dialog that is gone has nothing to choose for.
+                            dialog
+                                .update(cx, |dialog, cx| dialog.select(chosen, cx))
+                                .ok();
+                        }))
                     }))
             })
             .collect();

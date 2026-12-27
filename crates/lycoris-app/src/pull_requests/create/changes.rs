@@ -6,10 +6,10 @@ use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use lycoris_git::Oid;
+use lycoris_git::{CommitSummary, Oid};
 use lycoris_state::RepositoryModel;
 use lycoris_theme::{ActiveTheme as _, metrics};
-use lycoris_ui::{ListHeader, ListRow, RowSelection, StatusLetter};
+use lycoris_ui::{LazyRow, ListHeader, ListRow, RowSelection, StatusLetter};
 
 use super::load::Comparison;
 use crate::diff_pane::{DiffFile, DiffPane, DiffSource};
@@ -77,39 +77,55 @@ impl ChangesView {
         self.selected = Some(index);
         cx.notify();
     }
+
+    /// The row of file `index`.
+    fn file_row(&self, index: usize, cx: &mut Context<'_, Self>) -> Option<ListRow> {
+        let file = self.comparison.files.get(index)?;
+        let (directory, name) = match file.path.rsplit_once('/') {
+            Some((directory, name)) => (directory.to_owned(), name.to_owned()),
+            None => (String::new(), file.path.clone()),
+        };
+        let row = ListRow::new(SharedString::from(format!("pr-file-{index}")))
+            .debug_selector(|| format!("pr-file-{index}"))
+            .label(name)
+            .secondary(directory)
+            .trailing(StatusLetter::new(file.change))
+            .selection(if self.selected == Some(index) {
+                RowSelection::Focused
+            } else {
+                RowSelection::None
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx)));
+        Some(row)
+    }
+}
+
+/// The row of one of the commits.
+fn commit_row(commit: &CommitSummary) -> ListRow {
+    ListRow::new(SharedString::from(format!("pr-commit-{}", commit.oid)))
+        .label(commit.summary.to_str_lossy().into_owned())
 }
 
 impl Render for ChangesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let commits = self.comparison.commits.iter().map(|commit| {
-            ListRow::new(SharedString::from(format!("pr-commit-{}", commit.oid)))
-                .label(commit.summary.to_str_lossy().into_owned())
-        });
-        let files = self
-            .comparison
-            .files
-            .iter()
-            .enumerate()
-            .map(|(index, file)| {
-                let (directory, name) = match file.path.rsplit_once('/') {
-                    Some((directory, name)) => (directory.to_owned(), name.to_owned()),
-                    None => (String::new(), file.path.clone()),
-                };
-                ListRow::new(SharedString::from(format!("pr-file-{index}")))
-                    .label(name)
-                    .secondary(directory)
-                    .trailing(StatusLetter::new(file.change))
-                    .selection(if self.selected == Some(index) {
-                        RowSelection::Focused
-                    } else {
-                        RowSelection::None
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx)))
-            })
-            .collect::<Vec<_>>();
+        let row_height = cx.theme().list_row_height();
         let commit_count = self.comparison.commits.len();
-        let file_count = files.len();
+        let file_count = self.comparison.files.len();
+        let view = cx.entity();
+        let commits = (0..commit_count).map(move |index| {
+            let view = view.clone();
+            LazyRow::new(row_height, move |_, cx| {
+                view.read(cx).comparison.commits.get(index).map(commit_row)
+            })
+        });
+        let view = cx.entity();
+        let files = (0..file_count).map(move |index| {
+            let view = view.clone();
+            LazyRow::new(row_height, move |_, cx| {
+                view.update(cx, |this, cx| this.file_row(index, cx))
+            })
+        });
         div()
             .flex()
             .size_full()

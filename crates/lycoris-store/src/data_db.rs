@@ -317,6 +317,17 @@ pub struct DataDb {
     pub(crate) ui_state_at_open: Vec<UiStateEntry>,
 }
 
+/// An `oplog` row read as `id, repo_id, kind, recorded_at, record`.
+fn oplog_entry(row: &Row<'_>) -> rusqlite::Result<OplogEntry> {
+    Ok(OplogEntry {
+        id: OplogId(row.get(0)?),
+        repo: RepoId(row.get(1)?),
+        kind: row.get(2)?,
+        recorded_at: from_millis(row.get(3)?),
+        record: row.get(4)?,
+    })
+}
+
 /// Renames the damaged database `file` to `<name>.bad-<UTC time>` (a counter added when that
 /// name is taken), and its `-wal` and `-shm` files beside it under the same new name, so
 /// SQLite never applies the old log to the new file. Returns the new path of the database, or
@@ -576,16 +587,40 @@ impl DataDb {
                  WHERE repo_id = ?1 ORDER BY id DESC LIMIT ?2",
             )?;
             statement
-                .query_map(params![repo.0, limit], |row| {
-                    Ok(OplogEntry {
-                        id: OplogId(row.get(0)?),
-                        repo: RepoId(row.get(1)?),
-                        kind: row.get(2)?,
-                        recorded_at: from_millis(row.get(3)?),
-                        record: row.get(4)?,
-                    })
-                })?
+                .query_map(params![repo.0, limit], oplog_entry)?
                 .collect()
+        })
+    }
+
+    /// The entries [`DataDb::oplog`] returns, where one whose id is `known` comes without the
+    /// entry: a record of many files is megabytes, and is read only when it is new to the
+    /// caller.
+    pub fn oplog_unless(
+        &self,
+        repo: RepoId,
+        limit: usize,
+        known: impl Fn(OplogId) -> bool,
+    ) -> Result<Vec<(OplogId, Option<OplogEntry>)>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.db.read(|conn| {
+            let mut ids =
+                conn.prepare("SELECT id FROM oplog WHERE repo_id = ?1 ORDER BY id DESC LIMIT ?2")?;
+            let ids: Vec<OplogId> = ids
+                .query_map(params![repo.0, limit], |row| row.get(0).map(OplogId))?
+                .collect::<Result<_, _>>()?;
+            let mut one = conn.prepare(
+                "SELECT id, repo_id, kind, recorded_at, record FROM oplog WHERE id = ?1",
+            )?;
+            let mut entries = Vec::with_capacity(ids.len());
+            for id in ids {
+                if known(id) {
+                    entries.push((id, None));
+                } else if let Some(entry) = one.query_row([id.0], oplog_entry).optional()? {
+                    // Without a row it was deleted since the ids were read.
+                    entries.push((id, Some(entry)));
+                }
+            }
+            Ok(entries)
         })
     }
 

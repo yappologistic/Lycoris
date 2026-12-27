@@ -11,12 +11,14 @@
 //! back. A directory holding anything else (an ignored file, a nested repository, a file the
 //! discard does not cover) is never emptied: the whole discard is refused
 //! ([`GitError::Refused`]) before anything is touched, because `git restore` would delete those
-//! files with no way back.
+//! files with no way back. The same goes for a file or link that took the place of a folder
+//! (`d` where `d/f` was): it is among the paths discarded, or the discard is refused.
 
 use std::collections::HashSet;
 use std::os::unix::ffi::OsStrExt as _;
 
 use bstr::{BStr, BString, ByteSlice as _};
+use gix::index::entry::Flags;
 
 use crate::many_paths::TreeEntries;
 use crate::oplog::paths::{MODE_GITLINK, Store, changed_paths, expand_paths};
@@ -113,10 +115,19 @@ impl Repository {
                     .collect();
                 let mut to_index = Vec::new();
                 let mut placeholders = Vec::new();
+                let mut delete = Vec::new();
+                let mut in_the_way = Vec::new();
                 for (path, state) in paths.iter().zip(&states) {
                     let staged = state.index.iter().any(|entry| entry.stage == 0);
                     let conflicted = state.index.iter().any(|entry| entry.stage != 0);
-                    if conflicted || state.worktree == WorktreeState::Directory {
+                    if conflicted {
+                        continue;
+                    }
+                    if state.worktree == WorktreeState::Directory {
+                        if staged && !holds_submodule(state) {
+                            in_the_way.push(path.clone());
+                            to_index.push(path.clone());
+                        }
                         continue;
                     }
                     if intent_to_add.contains(path.as_bstr()) {
@@ -128,8 +139,25 @@ impl Repository {
                             to_index.push(path.clone());
                         }
                     } else if state.index.is_empty() {
-                        self.remove_file(path.as_ref())?;
+                        delete.push(path.clone());
                     }
+                }
+                // The status calls a placeholder without its file deleted.
+                let index = self.read_index()?;
+                let (empty, content) = to_index.into_iter().partition(|path: &BString| {
+                    index
+                        .entry_by_path(path.as_bstr())
+                        .is_some_and(|entry| entry.flags.contains(Flags::INTENT_TO_ADD))
+                });
+                to_index = content;
+                placeholders.extend::<Vec<BString>>(empty);
+                self.refuse_kept_files(&in_the_way, &delete)?;
+                self.refuse_lost_files(&to_index, &paths)?;
+                for path in &delete {
+                    self.remove_file(path.as_ref())?;
+                }
+                for path in &in_the_way {
+                    self.remove_empty_directories(path.as_bstr())?;
                 }
                 let submodules = states.iter().any(holds_submodule);
                 if !placeholders.is_empty() {
@@ -197,18 +225,8 @@ impl Repository {
                 }
             }
         }
-        // Checked before anything is touched (module docs).
-        let discarded: HashSet<&BStr> = delete.iter().map(|path| path.as_bstr()).collect();
-        for path in &in_the_way {
-            if let Some(kept) = self.first_file_not_in(path.as_bstr(), &discarded)? {
-                return Err(GitError::Refused {
-                    reason: format!(
-                        "Can't discard the changes to {path}: a folder took its place, and \
-                         {kept} in it would be lost. Move the folder away first."
-                    ),
-                });
-            }
-        }
+        self.refuse_kept_files(&in_the_way, &delete)?;
+        self.refuse_lost_files(&restore, paths)?;
         // One list for both, so that few files go git's own way beside many.
         let plain = !states.iter().any(holds_submodule)
             && !restored
@@ -250,6 +268,56 @@ impl Repository {
             self.with_pathspecs(UNFOLDED.into_iter().chain(command), &restore)
                 .run(&Interrupt::new())?
                 .ensure_success()?;
+        }
+        Ok(())
+    }
+
+    /// Refuses, before anything is touched, when a directory that took the place of one of
+    /// `in_the_way` holds anything but the files of `delete` (module docs).
+    fn refuse_kept_files(
+        &self,
+        in_the_way: &[BString],
+        delete: &[BString],
+    ) -> Result<(), GitError> {
+        let discarded: HashSet<&BStr> = delete.iter().map(|path| path.as_bstr()).collect();
+        for path in in_the_way {
+            if let Some(kept) = self.first_file_not_in(path.as_bstr(), &discarded)? {
+                return Err(GitError::Refused {
+                    reason: format!(
+                        "Can't discard the changes to {path}: a folder took its place, and \
+                         {kept} in it would be lost. Move the folder away first."
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses, before anything is touched, when a file or link took the place of a folder of
+    /// one of `restore` and is not among the paths discarded, `recorded` (module docs).
+    fn refuse_lost_files(&self, restore: &[BString], recorded: &[BString]) -> Result<(), GitError> {
+        let recorded: HashSet<&BStr> = recorded.iter().map(|path| path.as_bstr()).collect();
+        let mut folders: HashSet<&BStr> = HashSet::new();
+        for path in restore {
+            for end in path.find_iter(b"/") {
+                let folder = path.get(..end).unwrap_or_default().as_bstr();
+                // It goes, and with a link everything that seems to be below it.
+                if recorded.contains(folder) {
+                    break;
+                }
+                if !folders.insert(folder) {
+                    continue;
+                }
+                let found = std::fs::symlink_metadata(self.worktree_path(folder));
+                if found.is_ok_and(|found| !found.is_dir()) {
+                    return Err(GitError::Refused {
+                        reason: format!(
+                            "Can't discard the changes to {path}: {folder} took the place of \
+                             its folder and would be lost. Move {folder} away first."
+                        ),
+                    });
+                }
+            }
         }
         Ok(())
     }

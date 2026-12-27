@@ -1,15 +1,13 @@
-//! Pull request lists: the row model [`PullRow`], a repository's pull requests
-//! a page at a time ([`Client::pull_list`]), and the cheap REST probe that says whether the
-//! list changed at all ([`Client::pull_list_probe`]). Searches return the same rows
-//! (`search.rs`).
+//! Pull request lists: the row model [`PullRow`] and a repository's pull requests a page at a
+//! time ([`Client::pull_list`]). Searches return the same rows (`search.rs`).
 //!
 //! # Caching
 //!
-//! GraphQL has no ETags, so the list is refetched only when the probe — the most recently
-//! updated pull request of any state, asked with `If-None-Match` — comes back changed; an
-//! authenticated 304 costs no primary rate limit. Each row keeps the
-//! raw JSON of its GraphQL node: callers cache that, and [`PullRow::from_body`] rebuilds the
-//! row on the next start, so the row model can change without a cache migration.
+//! GraphQL has no ETags, so callers refetch the list only when a REST probe for the most
+//! recently updated pull request, asked with `If-None-Match` ([`Client::probe`]), comes back
+//! changed. Each row keeps the raw JSON of its GraphQL node: callers cache that, and
+//! [`PullRow::from_body`] rebuilds the row on the next start, so the row model can change
+//! without a cache migration.
 //!
 //! # Wire format
 //!
@@ -31,10 +29,7 @@ use crate::pulls::{PullHead, PullState, PullSummary, ReviewDecision};
 use crate::repos::RepoRef;
 use crate::stacks::{RowStack, WireRowStack};
 use crate::timeline::Actor;
-use crate::{ApiError, Client, Fetched};
-
-/// The route the probe is logged under.
-const PROBE_ROUTE: &str = "GET /repos/{owner}/{repo}/pulls";
+use crate::{ApiError, Client};
 
 /// One pull request as list rows show it: enough for its row (state, title, number,
 /// author, labels, checks, review state, reviewers, comments, age, diffstat) without the
@@ -201,28 +196,6 @@ pub struct CachedRow {
     pub body: Bytes,
 }
 
-/// What [`Client::pull_list_probe`] saw: the most recently updated pull request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PullProbe {
-    /// Its number and update time; `None` when the repository has no pull requests.
-    pub latest: Option<(u64, DateTime<Utc>)>,
-}
-
-impl FromBody for PullProbe {
-    fn from_body(body: &[u8]) -> Result<PullProbe, ApiError> {
-        let pulls: Vec<ProbePull> = decode(PROBE_ROUTE, body)?;
-        Ok(PullProbe {
-            latest: pulls.first().map(|pull| (pull.number, pull.updated_at)),
-        })
-    }
-}
-
-#[derive(Deserialize)]
-struct ProbePull {
-    number: u64,
-    updated_at: DateTime<Utc>,
-}
-
 impl FromBody for PullRow {
     /// Decodes a cached node (a [`CachedRow::body`]).
     fn from_body(body: &[u8]) -> Result<PullRow, ApiError> {
@@ -345,25 +318,6 @@ impl Client {
             .ok_or(ApiError::NotFound)?
             .pull_requests
             .into_page(PullList::NAME)
-    }
-
-    /// The most recently updated pull request of `repo` in any state, revalidated with `etag`
-    /// (`GET /repos/{owner}/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=1`).
-    /// Any change to any pull request moves it, so a 304 means the cached lists are current;
-    /// a 304 costs no primary rate limit.
-    #[tracing::instrument(skip_all)]
-    pub async fn pull_list_probe(
-        &self,
-        repo: &RepoRef,
-        etag: Option<&str>,
-    ) -> Result<Fetched<PullProbe>, ApiError> {
-        let mut url = self.rest_url(&["repos", &repo.owner, &repo.name, "pulls"]);
-        url.query_pairs_mut()
-            .append_pair("state", "all")
-            .append_pair("sort", "updated")
-            .append_pair("direction", "desc")
-            .append_pair("per_page", "1");
-        self.get_fetched(url, PROBE_ROUTE, etag).await
     }
 }
 

@@ -316,6 +316,23 @@ fn the_oplog_lists_newest_first_per_repository() {
     );
     assert_ne!(a.get(), b.get());
 
+    // Without the records the caller has, the rest is the same.
+    for (limit, known) in [
+        (10, None),
+        (10, Some(second)),
+        (2, Some(third)),
+        (1, Some(first)),
+    ] {
+        let expected: Vec<_> = db
+            .oplog(a, limit)
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.id, (Some(entry.id) != known).then_some(entry)))
+            .collect();
+        let read = db.oplog_unless(a, limit, |id| Some(id) == known).unwrap();
+        assert_eq!(read, expected);
+    }
+
     let latest_two = db.oplog(a, 2).unwrap();
     let ids: Vec<_> = latest_two.iter().map(|entry| entry.id).collect();
     assert_eq!(

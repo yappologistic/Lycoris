@@ -67,27 +67,15 @@ pub(super) fn extension_pattern(path: &BStr) -> Option<BString> {
 impl Changes {
     // Selection and the cursor.
 
-    fn file_keys(&self) -> Vec<RowKey> {
-        self.derived
-            .list
-            .file_rows()
-            .map(|row| row.key.clone())
-            .collect()
-    }
-
     /// Moves the cursor to `key`, selecting only it (or extending from the anchor).
     pub(super) fn select(&mut self, key: RowKey, extend: bool, cx: &mut Context<'_, Self>) {
         if extend {
-            let keys = self.file_keys();
             let anchor = self.anchor.clone().or_else(|| self.cursor.clone());
-            let from = anchor
+            let between = anchor
                 .as_ref()
-                .and_then(|anchor| keys.iter().position(|k| k == anchor));
-            let to = keys.iter().position(|k| *k == key);
-            if let (Some(from), Some(to)) = (from, to)
-                && let Some(range) = keys.get(from.min(to)..=from.max(to))
-            {
-                self.selection = range.iter().cloned().collect();
+                .and_then(|anchor| self.derived.list.between(anchor, &key));
+            if let Some(between) = between {
+                self.selection = between.into_iter().collect();
             }
             self.anchor = anchor;
         } else {
@@ -123,21 +111,16 @@ impl Changes {
 
     /// Moves the cursor one file down or up.
     fn step(&mut self, forward: bool, extend: bool, cx: &mut Context<'_, Self>) {
-        let keys = self.file_keys();
-        if keys.is_empty() {
-            return;
-        }
-        let current = self
-            .cursor
-            .as_ref()
-            .and_then(|cursor| keys.iter().position(|key| key == cursor));
-        let next = match (current, forward) {
-            (None, _) => 0,
-            (Some(index), true) => (index + 1).min(keys.len().saturating_sub(1)),
-            (Some(index), false) => index.saturating_sub(1),
+        let list = &self.derived.list;
+        let next = match &self.cursor {
+            // At either end the cursor stays on its row.
+            Some(cursor) if list.position(cursor).is_some() => {
+                Some(list.neighbour(cursor, forward).unwrap_or(cursor))
+            }
+            _ => list.edge(false),
         };
-        if let Some(key) = keys.get(next) {
-            self.select(key.clone(), extend, cx);
+        if let Some(key) = next.cloned() {
+            self.select(key, extend, cx);
         }
     }
 
@@ -147,15 +130,14 @@ impl Changes {
     }
 
     fn select_edge(&mut self, last: bool, cx: &mut Context<'_, Self>) {
-        let keys = self.file_keys();
-        let key = if last { keys.last() } else { keys.first() };
-        if let Some(key) = key.cloned() {
+        if let Some(key) = self.derived.list.edge(last).cloned() {
             self.select(key, false, cx);
         }
     }
 
     fn select_all(&mut self, cx: &mut Context<'_, Self>) {
-        self.selection = self.file_keys().into_iter().collect();
+        let rows = self.derived.list.file_rows();
+        self.selection = rows.map(|row| row.key.clone()).collect();
         cx.notify();
     }
 
@@ -166,11 +148,8 @@ impl Changes {
             return;
         };
         self.toggle_rows(&rows, cx);
-        let keys = self.file_keys();
-        if let Some(index) = keys.iter().position(|key| *key == last)
-            && let Some(next) = keys.get(index + 1)
-        {
-            self.select(next.clone(), false, cx);
+        if let Some(next) = self.derived.list.neighbour(&last, true).cloned() {
+            self.select(next, false, cx);
         }
     }
 
@@ -203,7 +182,7 @@ impl Changes {
     /// Opens the file of row `key` in the editor, as its menu's "Open in editor" does. A
     /// deleted file has nothing to open, and a collapsed untracked folder is not a file.
     fn open_row_in_editor(&self, key: &RowKey, cx: &mut Context<'_, Self>) {
-        let row = self.derived.list.file_rows().find(|row| row.key == *key);
+        let row = self.derived.list.find(key);
         let Some(row) =
             row.filter(|row| row.change != FileChange::Deleted && row.directory_files.is_none())
         else {
@@ -254,11 +233,7 @@ impl Changes {
 
     fn header_check(&self) -> CheckState {
         let list = &self.derived.list;
-        let fully = list
-            .file_rows()
-            .filter(|row| row.key.section == Section::All)
-            .all(|row| row.check == CheckState::Checked);
-        if list.files > 0 && list.staged == list.files && fully {
+        if list.files > 0 && list.staged == list.files && !list.unstaged_shown {
             CheckState::Checked
         } else if list.staged == 0 {
             CheckState::Unchecked

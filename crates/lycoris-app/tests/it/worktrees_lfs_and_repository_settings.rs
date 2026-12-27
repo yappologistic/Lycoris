@@ -389,6 +389,9 @@ fn the_branch_list_of_a_new_worktree_scrolls_to_the_highlighted_branch(cx: &mut 
         row.top() >= list.top() && row.bottom() <= list.bottom()
     };
     assert!(!in_view("worktree-branch-20", cx));
+    assert!(cx.debug_bounds("worktree-branch-row-0").is_some());
+    let drawn = cx.debug_bounds("worktree-branch-row-20");
+    assert!(drawn.is_none(), "a branch out of view is not drawn");
     // Up from the first row goes to the last.
     cx.simulate_keystrokes("up");
     assert!(in_view("worktree-branch-20", cx));

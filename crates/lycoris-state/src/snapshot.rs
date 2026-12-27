@@ -379,6 +379,22 @@ impl Parts {
         })
     }
 
+    /// Puts `shown`'s own list in place of every branch list, tag list and history basis that
+    /// was read equal to it. [`RepoSnapshot::merged`] then compares two pointers on the UI
+    /// thread instead of every ref, and drops no list there. Call it where the parts were read.
+    pub(crate) fn share_unchanged(&mut self, shown: &RepoSnapshot) {
+        fn share<T: Eq>(read: &mut Option<Arc<T>>, shown: &Arc<T>) {
+            if let Some(read) = read
+                && read == shown
+            {
+                *read = Arc::clone(shown);
+            }
+        }
+        share(&mut self.branches, &shown.branches);
+        share(&mut self.tags, &shown.tags);
+        share(&mut self.history_basis, &shown.history_basis);
+    }
+
     /// What this read asked for and could not read, taken out of the parts (a second call
     /// returns nothing).
     pub(crate) fn take_unread(&mut self) -> Unread {
@@ -394,6 +410,18 @@ impl Parts {
             .iter()
             .position(|(part, _)| *part == RefreshScope::HEAD)?;
         Some(self.unread.parts.swap_remove(index).1)
+    }
+
+    /// Whether the branches, the tags and the history basis were read and are the very ones
+    /// `shown` holds.
+    #[cfg(test)]
+    pub(crate) fn shares_refs_with(&self, shown: &RepoSnapshot) -> bool {
+        fn same<T>(read: Option<&Arc<T>>, shown: &Arc<T>) -> bool {
+            read.is_some_and(|read| Arc::ptr_eq(read, shown))
+        }
+        same(self.branches.as_ref(), &shown.branches)
+            && same(self.tags.as_ref(), &shown.tags)
+            && same(self.history_basis.as_ref(), &shown.history_basis)
     }
 
     /// Whether any part asked for could not be read.
@@ -555,6 +583,7 @@ mod tests {
     use std::thread::ThreadId;
     use std::time::Duration;
 
+    use lycoris_git::Oid;
     use parking_lot::Mutex;
 
     use super::*;
@@ -822,6 +851,61 @@ mod tests {
         assert!(!filled.status_pending);
         assert_eq!(filled.status_generation, 1);
         assert_eq!(filled.refs_generation, 0, "the refs were not read again");
+    }
+
+    proptest::proptest! {
+        /// Sharing the lists that did not change is invisible: the snapshots of any run of
+        /// refreshes hold the same refs and advance `refs_generation` at the same reads, also
+        /// when the lists were compared with a snapshot older than the one merged into.
+        #[test]
+        fn shared_lists_merge_as_the_lists_that_were_read(
+            reads in proptest::collection::vec(
+                (proptest::option::of(0..3u8), proptest::option::of(0..3u8), 0..3usize),
+                1..12,
+            ),
+        ) {
+            let oid: Oid = "0123456789012345678901234567890123456789".parse().unwrap();
+            let branches = |count: u8| -> Arc<Vec<Branch>> {
+                let branch = |index: u8| Branch {
+                    name: format!("b{index}").into(),
+                    full_name: format!("refs/heads/b{index}").into(),
+                    kind: BranchKind::Local,
+                    oid,
+                    is_head: false,
+                    upstream: None,
+                    last_commit_time: 0,
+                };
+                Arc::new((0..count).map(branch).collect())
+            };
+            let tags = |count: u8| -> Arc<Vec<Tag>> {
+                let tag = |index: u8| Tag {
+                    name: format!("t{index}").into(),
+                    target: oid,
+                    annotation: None,
+                };
+                Arc::new((0..count).map(tag).collect())
+            };
+            let read = |(branch, tag): (Option<u8>, Option<u8>)| Parts {
+                branches: branch.map(branches),
+                tags: tag.map(tags),
+                ..Parts::default()
+            };
+            let now = Instant::now();
+            let whole = Parts::read(&Probe::default(), RefreshScope::ALL, &Interrupt::new());
+            let first = RepoSnapshot::first(whole, now).unwrap();
+            let mut plain = first.clone();
+            let mut shared = vec![first];
+            for (branch, tag, behind) in reads {
+                plain = plain.merged(read((branch, tag)), now);
+                let mut parts = read((branch, tag));
+                parts.share_unchanged(&shared[shared.len().saturating_sub(behind + 1)]);
+                let next = shared.last().unwrap().merged(parts, now);
+                proptest::prop_assert_eq!(&next.branches, &plain.branches);
+                proptest::prop_assert_eq!(&next.tags, &plain.tags);
+                proptest::prop_assert_eq!(next.refs_generation, plain.refs_generation);
+                shared.push(next);
+            }
+        }
     }
 
     /// Without `HEAD` there is no first snapshot, and the failure can be taken out to say why.

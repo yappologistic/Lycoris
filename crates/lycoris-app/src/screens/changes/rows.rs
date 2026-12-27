@@ -190,9 +190,36 @@ pub(crate) struct ChangeList {
     pub(crate) hidden_staged: usize,
     /// Conflicted paths, which the conflicts panel lists.
     pub(crate) conflicts: usize,
+    /// Whether a shown row of the simple list is not fully staged.
+    pub(crate) unstaged_shown: bool,
+    /// The indices among `rows` of the file rows, in display order.
+    files_at: Vec<usize>,
+    /// The same indices in the order of the rows' keys, to look a key up.
+    by_key: Vec<usize>,
 }
 
 impl ChangeList {
+    /// A list of `rows` with nothing counted yet. Everything a key press or a frame asks is
+    /// prepared here, off the UI thread: neither then walks the rows.
+    fn new(rows: Vec<Row>) -> Self {
+        let files_at: Vec<usize> = (0..rows.len())
+            .filter(|&index| rows.get(index).and_then(Row::file).is_some())
+            .collect();
+        let mut by_key = files_at.clone();
+        by_key.sort_by_key(|&index| rows.get(index).and_then(Row::file).map(|file| &file.key));
+        let unstaged_shown = rows
+            .iter()
+            .filter_map(Row::file)
+            .any(|row| row.key.section == Section::All && row.check != CheckState::Checked);
+        ChangeList {
+            rows,
+            unstaged_shown,
+            files_at,
+            by_key,
+            ..ChangeList::default()
+        }
+    }
+
     /// The file rows in display order.
     pub(crate) fn file_rows(&self) -> impl Iterator<Item = &FileRow> {
         let rows = self.rows.iter().filter_map(Row::file);
@@ -227,16 +254,61 @@ impl ChangeList {
             .copied()
     }
 
-    /// The file row with `key`.
-    pub(crate) fn find(&self, key: &RowKey) -> Option<&FileRow> {
-        self.file_rows().find(|row| &row.key == key)
+    /// The file row at `index` of [`ChangeList::rows`].
+    fn file_at(&self, index: usize) -> Option<&FileRow> {
+        #[cfg(test)]
+        tests::WALKED.set(tests::WALKED.get() + 1);
+        self.rows.get(index).and_then(Row::file)
     }
 
-    /// The index of the file row with `key` among [`ChangeList::rows`].
+    /// The file row with `key`.
+    pub(crate) fn find(&self, key: &RowKey) -> Option<&FileRow> {
+        self.position(key).and_then(|index| self.file_at(index))
+    }
+
+    /// The index of the file row with `key` among [`ChangeList::rows`]: the first one, as a
+    /// deleted file and a new folder of its name have the same key.
     pub(crate) fn position(&self, key: &RowKey) -> Option<usize> {
-        self.rows
-            .iter()
-            .position(|row| row.file().is_some_and(|file| &file.key == key))
+        let key_at = |index: usize| self.file_at(index).map(|row| &row.key);
+        let first = self
+            .by_key
+            .partition_point(|&index| key_at(index) < Some(key));
+        let index = *self.by_key.get(first)?;
+        (key_at(index) == Some(key)).then_some(index)
+    }
+
+    /// Which file row `key` is, counted among the file rows.
+    fn file_number(&self, key: &RowKey) -> Option<usize> {
+        self.files_at.binary_search(&self.position(key)?).ok()
+    }
+
+    /// The first file row's key, or the last one's.
+    pub(crate) fn edge(&self, last: bool) -> Option<&RowKey> {
+        let index = if last {
+            self.files_at.last()
+        } else {
+            self.files_at.first()
+        };
+        self.file_at(*index?).map(|row| &row.key)
+    }
+
+    /// The key of the file row after `key`, or before it; `None` past either end.
+    pub(crate) fn neighbour(&self, key: &RowKey, forward: bool) -> Option<&RowKey> {
+        let from = self.file_number(key)?;
+        let to = if forward {
+            from + 1
+        } else {
+            from.checked_sub(1)?
+        };
+        self.file_at(*self.files_at.get(to)?).map(|row| &row.key)
+    }
+
+    /// The keys of the file rows from `from` to `to`, both included, whichever comes first.
+    pub(crate) fn between(&self, from: &RowKey, to: &RowKey) -> Option<Vec<RowKey>> {
+        let (from, to) = (self.file_number(from)?, self.file_number(to)?);
+        let between = self.files_at.get(from.min(to)..=from.max(to))?;
+        let rows = between.iter().filter_map(|&index| self.file_at(index));
+        Some(rows.map(|row| row.key.clone()).collect())
     }
 }
 
@@ -290,11 +362,11 @@ pub(crate) fn build(
         }
     }
     ChangeList {
-        rows,
         files,
         staged: staged_units,
         hidden_staged: staged_units.saturating_sub(visible_staged),
         conflicts,
+        ..ChangeList::new(rows)
     }
 }
 
@@ -348,19 +420,16 @@ impl Unit<'_> {
 /// directory holding a single file shows that file: one row either way, and the name says
 /// more than "1 file".
 fn collapse<'a>(entries: &[&'a StatusEntry], untracked_dirs: &[BString]) -> Vec<Unit<'a>> {
+    let new_directories: HashSet<&[u8]> = untracked_dirs.iter().map(|dir| dir.as_slice()).collect();
     let mut directories: BTreeMap<&BStr, Vec<&'a StatusEntry>> = BTreeMap::new();
     let mut units = Vec::with_capacity(entries.len());
     for entry in entries {
         let untracked = entry.worktree == Some(Change::Untracked) && entry.index.is_none();
         let directory = untracked
-            .then(|| {
-                untracked_dirs
-                    .iter()
-                    .find(|dir| entry.path.starts_with(dir.as_slice()) && entry.path != **dir)
-            })
+            .then(|| directory_of(entry.path.as_bstr(), &new_directories))
             .flatten();
         match directory {
-            Some(dir) => directories.entry(dir.as_bstr()).or_default().push(entry),
+            Some(dir) => directories.entry(dir).or_default().push(entry),
             None => units.push(Unit::File(entry)),
         }
     }
@@ -374,6 +443,19 @@ fn collapse<'a>(entries: &[&'a StatusEntry], untracked_dirs: &[BString]) -> Vec<
         }
     }
     units
+}
+
+/// The outermost of `directories` (each ending in `/`) that `path` is in. Asks for each folder
+/// of the path, so a thousand new files in a thousand new folders are not a million compares.
+fn directory_of<'a>(path: &'a BStr, directories: &HashSet<&[u8]>) -> Option<&'a BStr> {
+    path.find_iter(b"/")
+        .filter_map(|slash| path.get(..=slash))
+        .inspect(|_| {
+            #[cfg(test)]
+            tests::WALKED.set(tests::WALKED.get() + 1);
+        })
+        .find(|folder| folder.len() < path.len() && directories.contains(folder))
+        .map(BStr::new)
 }
 
 /// The row of a file entry in `section`.
@@ -566,7 +648,7 @@ mod tests {
     use super::*;
 
     thread_local! {
-        /// How many file rows this test's thread has walked over.
+        /// How many file rows, or folders of new files, this test's thread has looked at.
         pub(super) static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
@@ -638,6 +720,178 @@ mod tests {
         assert_eq!(WALKED.get(), 500, "rows walked for 600 selected files");
         assert_eq!(selection.len(), 500, "files that left the list are dropped");
         assert!(selection.iter().all(|key| now.find(key).is_some()));
+    }
+
+    /// The next number of a fixed sequence, below `below`.
+    fn next(seed: &mut u64, below: usize) -> usize {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(*seed >> 33).unwrap() % below
+    }
+
+    /// A list of up to 60 files in a few folders, in any state, presented in any way.
+    fn any_list(seed: &mut u64) -> ChangeList {
+        let changes = [None, Some(Change::Modified), Some(Change::Added)];
+        let mut entries = BTreeMap::new();
+        for _ in 0..next(seed, 60) {
+            let depth = next(seed, 4);
+            let folders: String = (0..depth)
+                .map(|_| ["a/", "b/", "new/"][next(seed, 3)])
+                .collect();
+            let path = format!("{folders}f{}", next(seed, 40));
+            let untracked = next(seed, 4) == 0;
+            let entry = if untracked {
+                entry(&path, None, Some(Change::Untracked))
+            } else {
+                entry(&path, changes[next(seed, 3)], changes[next(seed, 3)])
+            };
+            entries.insert(path, entry);
+        }
+        let options = ListOptions {
+            mode: [StagingMode::Simple, StagingMode::Split][next(seed, 2)],
+            tree: next(seed, 2) == 0,
+            text: ["", "", "a", "f1"][next(seed, 4)].to_owned(),
+            status: [None, None, Some(StatusFilter::Staged)][next(seed, 3)],
+        };
+        let entries = entries.into_values().collect();
+        build(
+            &status(entries),
+            &["new/".into(), "a/new/".into()],
+            &options,
+        )
+    }
+
+    #[test]
+    fn looking_up_and_stepping_agree_with_a_walk_over_the_rows() {
+        let mut seed = 7;
+        for _ in 0..400 {
+            let list = any_list(&mut seed);
+            let files: Vec<(usize, &FileRow)> = list
+                .rows
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| Some((index, row.file()?)))
+                .collect();
+            assert_eq!(list.edge(false), files.first().map(|(_, row)| &row.key));
+            assert_eq!(list.edge(true), files.last().map(|(_, row)| &row.key));
+            for (number, (index, row)) in files.iter().enumerate() {
+                assert_eq!(list.position(&row.key), Some(*index));
+                assert_eq!(list.find(&row.key), Some(*row));
+                let key = |number: usize| files.get(number).map(|(_, row)| &row.key);
+                assert_eq!(list.neighbour(&row.key, true), key(number + 1));
+                let before = number.checked_sub(1).and_then(key);
+                assert_eq!(list.neighbour(&row.key, false), before);
+                let other = next(&mut seed, files.len());
+                let range = files[number.min(other)..=number.max(other)].iter();
+                let between: Vec<RowKey> = range.map(|(_, row)| row.key.clone()).collect();
+                assert_eq!(list.between(&row.key, key(other).unwrap()), Some(between));
+            }
+            for section in [Section::All, Section::Staged, Section::Unstaged] {
+                let gone = RowKey {
+                    section,
+                    path: "gone".into(),
+                };
+                assert_eq!(list.find(&gone), None);
+                assert_eq!(list.neighbour(&gone, true), None);
+            }
+            let unstaged = files.iter().any(|(_, row)| {
+                row.key.section == Section::All && row.check != CheckState::Checked
+            });
+            assert_eq!(list.unstaged_shown, unstaged);
+        }
+    }
+
+    #[test]
+    fn a_deleted_file_is_found_before_the_new_folder_that_took_its_name() {
+        for others in 0..12 {
+            let mut entries = vec![
+                entry("out", None, Some(Change::Deleted)),
+                entry("out/1", None, Some(Change::Untracked)),
+                entry("out/2", None, Some(Change::Untracked)),
+            ];
+            for other in 0..others {
+                let path = format!("{}{other}", ["a", "z"][other % 2]);
+                entries.push(entry(&path, None, Some(Change::Modified)));
+            }
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+            let list = build(&status(entries), &["out/".into()], &simple());
+            let named: Vec<&FileRow> = list
+                .file_rows()
+                .filter(|row| row.key.path == "out")
+                .collect();
+            assert_eq!(named.len(), 2);
+            assert_eq!(named[0].change, FileChange::Deleted);
+            assert_eq!(list.find(&named[0].key), Some(named[0]), "{others} others");
+        }
+    }
+
+    #[test]
+    fn a_step_in_a_long_list_looks_at_a_few_rows() {
+        let list = modified(4_000);
+        let key = list.edge(true).unwrap().clone();
+        WALKED.set(0);
+        let before = list.neighbour(&key, false).unwrap();
+        assert_eq!(before.path, "3998");
+        assert!(list.find(before).is_some());
+        let looked = WALKED.get();
+        assert!(looked < 40, "{looked} rows looked at of 4,000");
+    }
+
+    /// `files` untracked files, each in one of `dirs` or beside them.
+    fn new_files(seed: &mut u64, files: usize, dirs: &[BString]) -> Vec<StatusEntry> {
+        (0..files)
+            .map(|file| {
+                let dir = dirs[next(seed, dirs.len())].to_string();
+                let path = match next(seed, 4) {
+                    0 => format!("{}{file}", dir.trim_end_matches('/')),
+                    1 => format!("{dir}sub/{file}"),
+                    // A nested repository is an entry of its own, named like a directory.
+                    2 => dir,
+                    _ => format!("{dir}{file}"),
+                };
+                entry(&path, None, Some(Change::Untracked))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn new_files_join_the_directory_a_search_of_all_of_them_finds() {
+        let mut seed = 11;
+        for round in 0..200 {
+            // Beside each other, as git reports them: never one inside another.
+            let dirs: Vec<BString> = (0..=next(&mut seed, 12))
+                .map(|dir| format!("{}/d{dir}/", ["a", "a/b", "c"][dir % 3]).into())
+                .collect();
+            let entries = new_files(&mut seed, 40, &dirs);
+            let known: HashSet<&[u8]> = dirs.iter().map(|dir| dir.as_slice()).collect();
+            for entry in &entries {
+                let scanned = dirs
+                    .iter()
+                    .find(|dir| entry.path.starts_with(dir.as_slice()) && entry.path != **dir);
+                assert_eq!(
+                    directory_of(entry.path.as_bstr(), &known),
+                    scanned.map(|dir| dir.as_bstr()),
+                    "round {round}: {}",
+                    entry.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_file_asks_only_for_its_own_folders() {
+        let dirs: Vec<BString> = (0..1_000).map(|dir| format!("d{dir}/").into()).collect();
+        let entries = dirs
+            .iter()
+            .flat_map(|dir| [format!("{dir}one"), format!("{dir}two")])
+            .map(|path| entry(&path, None, Some(Change::Untracked)))
+            .collect();
+        WALKED.set(0);
+        let list = build(&status(entries), &dirs, &simple());
+        assert_eq!((list.rows.len(), list.files), (1_000, 2_000));
+        let looked = WALKED.get();
+        assert!(looked <= 4_000, "{looked} looks for 2,000 new files");
     }
 
     #[test]

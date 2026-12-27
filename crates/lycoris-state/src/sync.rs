@@ -50,9 +50,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
+use futures::future::BoxFuture;
 use gpui::{AppContext as _, AsyncApp, Context, Entity, EventEmitter, Subscription, Task};
 use lycoris_git::RemoteRepo;
 use lycoris_github::{
@@ -465,7 +468,11 @@ impl SyncService {
             // Shared by every page of this refresh, so its requests stay bounded.
             let mut retries = UNAVAILABLE_RETRIES.iter().copied();
             loop {
-                let page = match client.open_pulls_page(&followed.1, after.as_deref()).await {
+                let asking = {
+                    let (client, repo, after) = (client.clone(), followed.1.clone(), after.clone());
+                    async move { client.open_pulls_page(&repo, after.as_deref()).await }
+                };
+                let page = match off_ui_thread(asking, cx).await {
                     Ok(page) => page,
                     Err(error) => {
                         let retry = is_unavailable(&error).then(|| retries.next()).flatten();
@@ -494,18 +501,17 @@ impl SyncService {
                 after = page.next.filter(|_| pages.len() < MAX_OPEN_PULL_PAGES);
                 let last = after.is_none();
                 if last {
-                    match OpenPulls::cache_body(&pages) {
-                        Ok(body) => {
-                            let (cache, key) = (cache.clone(), key.clone());
-                            cx.background_spawn(async move {
-                                put_response(&cache, &key, None, body);
-                            })
-                            .await;
+                    let (cache, key) = (cache.clone(), key.clone());
+                    let pages = std::mem::take(&mut pages);
+                    cx.background_spawn(async move {
+                        match OpenPulls::cache_body(&pages) {
+                            Ok(body) => put_response(&cache, &key, None, body),
+                            Err(error) => {
+                                tracing::warn!(%error, "could not cache the open pull requests");
+                            }
                         }
-                        Err(error) => {
-                            tracing::warn!(%error, "could not cache the open pull requests");
-                        }
-                    }
+                    })
+                    .await;
                 }
                 let wanted = this.update(cx, |sync, cx| {
                     sync.show_open_pulls(&followed, &read, last.then_some(more), cx)
@@ -871,7 +877,7 @@ impl SyncService {
                 self.pull_as_before = false;
                 match fetched {
                     Fetched::Fresh { value, etag, body } => {
-                        self.store(key, etag.clone(), body.to_vec(), cx);
+                        self.store(key, etag.clone(), body, cx);
                         self.current.pull = choose_pull(value);
                         self.current.pull_etag = etag;
                     }
@@ -915,7 +921,7 @@ impl SyncService {
                 self.current.checks_as_before = false;
                 match fetched {
                     Fetched::Fresh { value, etag, body } => {
-                        self.store(key, etag.clone(), body.to_vec(), cx);
+                        self.store(key, etag.clone(), body, cx);
                         self.current.checks = Some(value);
                         self.current.checks_etag = etag;
                         Self::changed(cx);
@@ -1150,9 +1156,9 @@ impl SyncService {
         }
     }
 
-    fn store(&self, key: String, etag: Option<String>, body: Vec<u8>, cx: &mut Context<'_, Self>) {
+    fn store(&self, key: String, etag: Option<String>, body: Bytes, cx: &mut Context<'_, Self>) {
         let cache = self.cache.clone();
-        cx.background_spawn(async move { put_response(&cache, &key, etag, body) })
+        cx.background_spawn(async move { put_response(&cache, &key, etag, body.to_vec()) })
             .detach();
     }
 
@@ -1180,18 +1186,32 @@ impl SyncService {
     }
 }
 
+/// Sends `request` now, as awaiting it here would, and waits for its answer on the background
+/// executor, which so decodes it: the checks of a commit or a page of repositories can be a
+/// megabyte or more, and some are asked for every few seconds.
+pub(crate) async fn off_ui_thread<T: Send + 'static>(
+    request: impl Future<Output = T> + Send + 'static,
+    cx: &AsyncApp,
+) -> T {
+    let mut request = Box::pin(request);
+    match futures::poll!(&mut request) {
+        Poll::Ready(answer) => answer,
+        Poll::Pending => cx.background_spawn(request).await,
+    }
+}
+
 /// A request one poll step is about to await.
 enum PendingRequest {
     /// The rate budget is nearly spent: wait this long first.
     Wait(Duration),
     Pull {
         target: BranchTarget,
-        request: futures::future::BoxFuture<'static, Result<Fetched<Vec<PullSummary>>, ApiError>>,
+        request: BoxFuture<'static, Result<Fetched<Vec<PullSummary>>, ApiError>>,
     },
     Checks {
         target: BranchTarget,
         commit: String,
-        request: futures::future::BoxFuture<'static, Result<Fetched<CheckRollup>, ApiError>>,
+        request: BoxFuture<'static, Result<Fetched<CheckRollup>, ApiError>>,
     },
 }
 
@@ -1214,7 +1234,7 @@ async fn poll(this: gpui::WeakEntity<SyncService>, scope: Scope, cx: &mut AsyncA
         let next = match pending {
             PendingRequest::Wait(wait) => Ok(Some(wait)),
             PendingRequest::Pull { target, request } => {
-                let result = request.await;
+                let result = off_ui_thread(request, cx).await;
                 this.update(cx, |sync, cx| {
                     let next = sync.apply_pull(&target, result, cx);
                     if next.is_none() {
@@ -1228,7 +1248,7 @@ async fn poll(this: gpui::WeakEntity<SyncService>, scope: Scope, cx: &mut AsyncA
                 commit,
                 request,
             } => {
-                let result = request.await;
+                let result = off_ui_thread(request, cx).await;
                 this.update(cx, |sync, cx| {
                     let next = sync.apply_checks(&target, &commit, result, cx);
                     if next.is_none() {

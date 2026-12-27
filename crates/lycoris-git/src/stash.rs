@@ -8,6 +8,7 @@
 //! when the entry is gone.
 
 use std::collections::HashSet;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -90,10 +91,27 @@ pub(crate) struct ScratchIndex {
 impl ScratchIndex {
     /// Copies `<git_dir>/index` to a new file beside it. Without one the copy is missing too,
     /// which git takes for an empty index.
+    ///
+    /// The copy is as old as the index. git compares a file's content only when its entry is
+    /// not older than the index file, so in a younger copy a file that was changed in the
+    /// instant the index was written, to as many bytes, would pass for unchanged.
     pub(crate) fn copy_of(git_dir: &Path) -> Result<ScratchIndex, GitError> {
         let scratch = ScratchIndex::empty(git_dir);
-        match std::fs::copy(git_dir.join("index"), &scratch.path) {
-            Ok(_) => Ok(scratch),
+        let index = git_dir.join("index");
+        // Its own mode: the index may be read-only, as git replaces it and never writes to it.
+        let copied = std::fs::File::open(&index).and_then(|mut index| {
+            let modified = index.metadata()?.modified()?;
+            let mut copy = std::fs::File::options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&scratch.path)?;
+            std::io::copy(&mut index, &mut copy)?;
+            copy.set_modified(modified)
+        });
+        match copied {
+            Ok(()) => Ok(scratch),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(scratch),
             Err(source) => Err(GitError::WriteFile {
                 path: scratch.path.clone(),

@@ -256,8 +256,9 @@ impl Repository {
             if state.worktree == WorktreeState::Missing
                 || state.worktree == WorktreeState::LeftOut && left_out.contains(path.as_bstr())
             {
-                let existed = std::fs::symlink_metadata(self.worktree_path(path.as_bstr()))
-                    .is_ok_and(|metadata| !metadata.is_dir());
+                let existed = !self.is_behind_link(path.as_bstr())
+                    && std::fs::symlink_metadata(self.worktree_path(path.as_bstr()))
+                        .is_ok_and(|metadata| !metadata.is_dir());
                 self.remove_file(path.as_bstr())?;
                 if existed {
                     self.prune_empty_parents(path.as_bstr());
@@ -277,17 +278,12 @@ impl Repository {
                         || state.index.iter().any(|entry| entry.mode == MODE_GITLINK) => {}
                 WorktreeState::MatchesIndex | WorktreeState::LeftOut => {
                     self.make_room(path.as_bstr(), &restored)?;
-                    from_index.extend_from_slice(path);
-                    from_index.push(0);
+                    from_index.push(path.clone());
                 }
             }
         }
         if !from_index.is_empty() {
-            self.git()
-                .args(["checkout-index", "--force", "-z", "--stdin"])
-                .stdin(from_index)
-                .run(&Interrupt::new())?
-                .ensure_success()?;
+            self.check_out_list(&from_index)?;
         }
         Ok(())
     }
@@ -394,9 +390,22 @@ impl Repository {
         self.work_dir().join(OsStr::from_bytes(path))
     }
 
+    /// Whether a link stands in the place of a folder above `path`. As for git, nothing is at
+    /// `path` then: what is found there is a file of the folder the link leads to, which can
+    /// be outside the repository.
+    fn is_behind_link(&self, path: &BStr) -> bool {
+        self_and_parents(path).skip(1).any(|parent| {
+            std::fs::symlink_metadata(self.worktree_path(parent))
+                .is_ok_and(|metadata| metadata.is_symlink())
+        })
+    }
+
     /// Deletes the file or symbolic link at `path`, if any. A directory there is left alone;
-    /// a path below a file holds nothing to delete.
+    /// a path below a file or a link holds nothing to delete.
     pub(crate) fn remove_file(&self, path: &BStr) -> Result<(), GitError> {
+        if self.is_behind_link(path) {
+            return Ok(());
+        }
         let absolute = self.worktree_path(path);
         match std::fs::symlink_metadata(&absolute) {
             Ok(metadata) if metadata.is_dir() => Ok(()),
@@ -429,13 +438,6 @@ impl Repository {
     /// file or symbolic link standing where one of its parent directories goes, when that
     /// file is one of `restored` (never anything else).
     fn make_room(&self, path: &BStr, restored: &HashSet<&BStr>) -> Result<(), GitError> {
-        let absolute = self.worktree_path(path);
-        if std::fs::symlink_metadata(&absolute).is_ok_and(|metadata| metadata.is_dir()) {
-            std::fs::remove_dir(&absolute).map_err(|source| GitError::WriteFile {
-                path: absolute,
-                source,
-            })?;
-        }
         let mut ancestor = BString::default();
         let components: Vec<&[u8]> = path.split_str("/").collect();
         for component in components.iter().take(components.len().saturating_sub(1)) {
@@ -458,6 +460,14 @@ impl Repository {
                     source,
                 })?;
             }
+        }
+        // After the parents: through a link among them this would be another folder.
+        let absolute = self.worktree_path(path);
+        if std::fs::symlink_metadata(&absolute).is_ok_and(|metadata| metadata.is_dir()) {
+            std::fs::remove_dir(&absolute).map_err(|source| GitError::WriteFile {
+                path: absolute,
+                source,
+            })?;
         }
         Ok(())
     }
@@ -503,6 +513,7 @@ impl Repository {
         }
         let absolute = self.worktree_path(path);
         let metadata = match std::fs::symlink_metadata(&absolute) {
+            Ok(_) if self.is_behind_link(path) => return Ok(WorktreeState::Missing),
             Ok(metadata) => metadata,
             Err(error) if is_absent(&error) => return Ok(WorktreeState::Missing),
             Err(source) => {

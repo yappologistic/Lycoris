@@ -114,7 +114,9 @@
 //!
 //! The history itself ([`RepositoryModel::undo_history`]) is kept in memory: read from the
 //! data database when the repository opens and again, inside the job, whenever a job
-//! changes the log. Showing it reads nothing.
+//! changes the log. Showing it reads nothing. A finished entry stays as it is (but for a
+//! stage action folding into it), so each record, megabytes for an action on thousands of
+//! files, is read and decoded once per session, not again after every job.
 //!
 //! Its "pushed" marks cost git calls (each branch's upstream and which tips it reaches:
 //! about 10 ms on a 56k-commit repository), so they are worked out only while something
@@ -129,7 +131,7 @@
 //! executor. The redo stack is shared with those jobs behind a lock that is never held across
 //! I/O; jobs of one repository run one at a time, so they never interleave on it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -241,6 +243,9 @@ pub(crate) struct UndoService {
 struct UndoState {
     /// The undo history as last read (module docs), newest first.
     history: Arc<Vec<UndoHistoryEntry>>,
+    /// What the history shows of each finished entry, so a record is decoded once: a finished
+    /// entry never changes, except by a stage action folding into it, which forgets it here.
+    summaries: HashMap<OplogId, Arc<Summary>>,
     /// How many times the history was read from the data database.
     history_reads: Arc<AtomicUsize>,
     /// Undo entries made by `Ctrl+Z`, oldest first; redo takes the last.
@@ -260,6 +265,59 @@ struct UndoState {
     marks_wanted: usize,
     /// The marks were left out by the last read.
     marks_stale: bool,
+}
+
+/// What the undo history shows of one finished entry, whatever the session's redo stack, the
+/// operation in progress and the upstreams say about it ([`refresh_history`] adds those).
+#[derive(Debug)]
+struct Summary {
+    /// The row, not marked pushed, and `redid` set when the entry is an undo.
+    row: UndoHistoryEntry,
+    /// The entry is a resolution, made in the operation `made_in`.
+    resolution: bool,
+    /// The operation a resolution was made in, when its record has it.
+    made_in: Option<OperationId>,
+    /// The branches undoing the entry moves back ([`moved_branches`]), over every step.
+    rewinds: Vec<(String, Oid, Option<Oid>)>,
+}
+
+impl Summary {
+    /// Reads `entry`; `None` when its record cannot be read, or is unfinished: the operation
+    /// in progress (held), or one a crash interrupted.
+    fn read(entry: &OplogEntry) -> Option<Summary> {
+        let steps = OpRecord::decode_chain(&entry.record).ok()?;
+        let (first, last) = (steps.first()?, steps.last()?);
+        let head_after = last.head_after.as_ref()?;
+        let jump = steps.len() > 1;
+        Some(Summary {
+            row: UndoHistoryEntry {
+                id: entry.id,
+                kind: OpKind::from_name(&entry.kind).unwrap_or(OpKind::Undo),
+                redid: (entry.kind == OpKind::Undo.name()).then(|| {
+                    if jump {
+                        OpKind::Restore
+                    } else {
+                        last.recipe_kind()
+                    }
+                }),
+                steps: steps.len(),
+                recorded_at: entry.recorded_at,
+                branch: head_after.branch_name().map(ToString::to_string),
+                head_before: first.head_before.oid(),
+                head_after: head_after.oid(),
+                pushed: false,
+            },
+            resolution: !jump && last.recipe_kind() == OpKind::Resolve,
+            made_in: last.made_in.clone(),
+            // Every step a Ctrl+Z would take back: one, or each step of a jump, which
+            // `reverse_jump` checks one by one.
+            rewinds: steps
+                .iter()
+                .filter(|step| REWINDS.contains(&step.recipe_kind()))
+                .flat_map(moved_branches)
+                .collect(),
+        })
+    }
 }
 
 /// Whether an entry is held for an operation in progress.
@@ -998,22 +1056,24 @@ pub(crate) fn refresh_history(
     repo: RepoId,
     undo: &UndoService,
 ) {
-    let (redone, reads, marks) = {
-        let state = undo.state.lock();
+    let (redone, reads, marks, mut known) = {
+        let mut state = undo.state.lock();
         (
             state.redone.clone(),
             Arc::clone(&state.history_reads),
             state.marks_wanted > 0,
+            std::mem::take(&mut state.summaries),
         )
     };
     reads.fetch_add(1, Ordering::Relaxed);
-    let entries = match db.oplog(repo, HISTORY_DEPTH) {
+    let entries = match db.oplog_unless(repo, HISTORY_DEPTH, |id| known.contains_key(&id)) {
         Ok(entries) => entries,
         Err(error) => {
             tracing::warn!(%error, "couldn't read the undo history");
             return;
         }
     };
+    let mut summaries = HashMap::with_capacity(entries.len());
     let mut history = Vec::new();
     let mut rewinds = Vec::new();
     // A resolution whose operation ended can never be undone (module docs); one left from
@@ -1023,56 +1083,25 @@ pub(crate) fn refresh_history(
         .operation()
         .ok()
         .map(|operation| operation.identity());
-    for entry in entries {
-        let undo_kind = entry.kind == OpKind::Undo.name();
-        if undo_kind && !redone.contains(&entry.id) {
-            continue;
-        }
-        let Ok(steps) = OpRecord::decode_chain(&entry.record) else {
+    for (id, entry) in entries {
+        let summary = match entry {
+            Some(entry) => Summary::read(&entry).map(Arc::new),
+            None => known.remove(&id),
+        };
+        let Some(summary) = summary else {
             continue;
         };
-        let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
-            continue;
-        };
-        // Unfinished: the operation in progress (held), or one a crash interrupted.
-        let Some(head_after) = &last.head_after else {
-            continue;
-        };
-        let jump = steps.len() > 1;
-        if !jump
-            && last.recipe_kind() == OpKind::Resolve
-            && current.is_some()
-            && last.made_in != current
-        {
+        summaries.insert(id, Arc::clone(&summary));
+        if summary.row.redid.is_some() && !redone.contains(&id) {
             continue;
         }
-        // Every step a Ctrl+Z would take back: one, or each step of a jump, which
-        // `reverse_jump` checks one by one.
-        for step in steps
-            .iter()
-            .filter(|step| REWINDS.contains(&step.recipe_kind()))
-        {
-            for (branch, tip, before) in moved_branches(step) {
-                rewinds.push((history.len(), branch, tip, before));
-            }
+        if summary.resolution && current.is_some() && summary.made_in != current {
+            continue;
         }
-        history.push(UndoHistoryEntry {
-            id: entry.id,
-            kind: OpKind::from_name(&entry.kind).unwrap_or(OpKind::Undo),
-            redid: undo_kind.then(|| {
-                if jump {
-                    OpKind::Restore
-                } else {
-                    last.recipe_kind()
-                }
-            }),
-            steps: steps.len(),
-            recorded_at: entry.recorded_at,
-            branch: head_after.branch_name().map(ToString::to_string),
-            head_before: first.head_before.oid(),
-            head_after: head_after.oid(),
-            pushed: false,
-        });
+        for (branch, tip, before) in &summary.rewinds {
+            rewinds.push((history.len(), branch.clone(), *tip, *before));
+        }
+        history.push(summary.row.clone());
     }
     // The marks only while wanted (module docs); otherwise they are left stale.
     if !marks {
@@ -1112,6 +1141,7 @@ pub(crate) fn refresh_history(
     }
     let mut state = undo.state.lock();
     state.history = Arc::new(history);
+    state.summaries = summaries;
     state.marks_stale = !marks;
 }
 
@@ -1417,6 +1447,8 @@ fn fold_stage(
         undo.state.lock().last_stage = None;
         return Ok(Fold::Away);
     }
+    // The one change a finished entry ever sees.
+    undo.state.lock().summaries.remove(&last);
     if !db
         .update_op(last, &folded.encode())
         .map_err(RecordError::Store)?
@@ -1707,4 +1739,152 @@ fn changed_nothing(record: &OpRecord) -> bool {
             Snapshot::Stashes { before, after } => after.as_ref() == Some(before),
             Snapshot::BranchConfig { .. } => true,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use lycoris_git::{CommitRequest, Discard, GitEnv, RepositoryOptions};
+    use lycoris_store::Paths;
+    use lycoris_testkit::TestRepo;
+
+    use super::*;
+
+    /// The history kept from what was read before is the history read anew, after every one of
+    /// a random run of edits, stage actions (folding or not), commits, discards, undos, redos
+    /// and jumps; and an entry that stays is decoded only once, however often the history is
+    /// read.
+    #[test]
+    fn the_kept_history_equals_one_read_anew_and_decodes_an_entry_once() {
+        // A fixed generator (xorshift): the same runs every time.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % u64::try_from(limit).unwrap()).unwrap()
+        };
+        let mut kinds = HashSet::new();
+        let mut folds = 0;
+        for round in 0..2 {
+            let fixture = TestRepo::script("write a.txt 0\nwrite b.txt 0\ncommit first");
+            let options = RepositoryOptions {
+                env: GitEnv::hermetic(fixture.home()),
+                ..RepositoryOptions::default()
+            };
+            let repository = Repository::discover_with(fixture.path(), options).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let db = DataDb::open(&Paths::under(root.path())).unwrap();
+            let repo = db.add_repo(fixture.path(), Utc::now()).unwrap();
+            let undo = UndoService::default();
+            undo.state.lock().held = Held::Nothing;
+            let mut now = Instant::now();
+            for step in 0..40 {
+                let path = ["a.txt", "b.txt"][below(2)];
+                let before = undo.state.lock().summaries.clone();
+                let mut newest = db.oplog(repo, 1).unwrap().first().map(|entry| entry.id);
+                let record = |kind: OpKind, scope, run: &dyn Fn()| {
+                    let capture = Capture {
+                        kind,
+                        scope,
+                        staged_at: (kind == OpKind::Stage).then_some(now),
+                    };
+                    let started = start_record(&repository, &db, repo, &capture).unwrap();
+                    run();
+                    finish_record(&repository, &db, repo, &undo, started).unwrap()
+                };
+                // The entry a stage action folded into, if one did.
+                let mut folded = None;
+                match below(9) {
+                    0 | 1 => {
+                        std::fs::write(fixture.path().join(path), format!("{round} {step}\n"))
+                            .unwrap();
+                        continue;
+                    }
+                    2..=4 => {
+                        // Once or twice in a row, the second time often folding into the first.
+                        for _ in 0..=below(2) {
+                            let unstage = below(3) == 0;
+                            let entry = record(OpKind::Stage, CaptureScope::new(), &|| {
+                                let paths = [path.into()];
+                                if unstage {
+                                    repository.unstage(&paths).unwrap();
+                                } else {
+                                    repository.stage(&paths).unwrap();
+                                }
+                            });
+                            if entry.is_some() && entry == newest {
+                                folded = entry;
+                            }
+                            newest = entry.or(newest);
+                        }
+                    }
+                    5 => {
+                        let text = format!("commit {round} {step}\n");
+                        std::fs::write(fixture.path().join(path), text).unwrap();
+                        repository.stage(&[path.into()]).unwrap();
+                        record(OpKind::Commit, CaptureScope::new(), &|| {
+                            let request = CommitRequest {
+                                message: format!("commit {step}"),
+                                ..CommitRequest::default()
+                            };
+                            repository.create_commit(&request).unwrap();
+                        });
+                    }
+                    6 => {
+                        let what = Discard::All;
+                        record(OpKind::Discard, CaptureScope::discard(&what), &|| {
+                            repository.discard(&what).unwrap();
+                        });
+                    }
+                    7 => {
+                        let directions = [Direction::Undo, Direction::Redo];
+                        for direction in &directions[..=below(2)] {
+                            reverse(&repository, &db, repo, &undo, *direction, false).unwrap();
+                        }
+                        refresh_history(&repository, &db, repo, &undo);
+                    }
+                    _ => {
+                        let history = undo.state.lock().history.clone();
+                        if !history.is_empty() {
+                            let target = history[below(history.len().min(4))].id;
+                            restore(&repository, &db, repo, &undo, target, false).unwrap();
+                            refresh_history(&repository, &db, repo, &undo);
+                        }
+                    }
+                }
+                // Some stage actions come too late to fold into the one before.
+                now += [STAGE_FOLD_WINDOW / 4, STAGE_FOLD_WINDOW * 2][below(2)];
+
+                let anew = UndoService::default();
+                let kept = undo.state.lock();
+                anew.state.lock().redone = kept.redone.clone();
+                refresh_history(&repository, &db, repo, &anew);
+                assert_eq!(
+                    kept.history,
+                    anew.state.lock().history,
+                    "round {round}, step {step}"
+                );
+                kinds.extend(kept.history.iter().map(|row| (row.kind, row.redid)));
+                folds += usize::from(folded.is_some());
+                for (id, summary) in &kept.summaries {
+                    if let Some(earlier) = before.get(id)
+                        && folded != Some(*id)
+                    {
+                        assert!(Arc::ptr_eq(earlier, summary), "{id:?} was read twice");
+                    }
+                }
+            }
+        }
+        // The runs did meet every kind of entry.
+        for kind in [
+            (OpKind::Stage, None),
+            (OpKind::Commit, None),
+            (OpKind::Discard, None),
+            (OpKind::Restore, None),
+        ] {
+            assert!(kinds.contains(&kind), "{kind:?} in {kinds:?}");
+        }
+        assert!(kinds.iter().any(|(kind, _)| *kind == OpKind::Undo));
+        assert!(folds > 0);
+    }
 }

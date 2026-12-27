@@ -9,7 +9,7 @@ use gpui::{Entity, Focusable as _, Keystroke, Modifiers, TestAppContext, VisualT
 use lycoris_app::operations::run_history_edit;
 use lycoris_app::stashes::{BranchFromStashDialog, StashesScreen};
 use lycoris_app::{Shell, changes::Changes};
-use lycoris_git::Resolution;
+use lycoris_git::{Resolution, command_log};
 use lycoris_state::Workspace;
 use lycoris_store::RepoId;
 use lycoris_testkit::TestRepo;
@@ -449,6 +449,64 @@ fn control_a_conflicts_panel_whose_rows_fit_shows_no_scrollbar(cx: &mut TestAppC
     let (_app, cx) = TestApp::with_repo(&many_conflicts(2), cx);
     assert!(cx.debug_bounds("conflict-rows").is_some());
     assert!(cx.debug_bounds("conflict-scrollbar").is_none());
+}
+
+/// The answers of the panel's one read are those of the engine asked file by file, and the
+/// read starts one git process however many files there are.
+#[gpui::test]
+fn the_panel_asks_git_once_which_files_still_have_markers(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (app, cx) = TestApp::with_repo(&many_conflicts(24), cx);
+    let panel = conflict_panel(cx);
+    let repo = app.repo();
+    for i in (0..24).step_by(3) {
+        repo.write(&format!("f{i:02}.txt"), "edited by hand\n");
+    }
+    repo.write(".gitattributes", "f01.txt conflict-marker-size=9\n");
+    std::fs::remove_file(repo.path().join("f04.txt")).unwrap();
+    let check = |cx: &mut VisualTestContext| {
+        let since = command_log().recorded();
+        panel.update(cx, |_, cx| cx.notify());
+        refresh(cx);
+        let asked = command_log()
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.sequence > since && entry.line.contains("check-attr"))
+            .count();
+        let engine = active_model(cx)
+            .and_then(|model| model.read_with(cx, |model, _| model.repository().cloned()))
+            .expect("a repository is open");
+        let files = panel.read_with(cx, |panel, _| panel.files().to_vec());
+        assert_eq!(files.len(), 24);
+        for file in files {
+            let alone = engine.has_conflict_markers(file.path.as_ref()).ok();
+            assert_eq!(file.markers, alone, "{}", file.path);
+        }
+        asked
+    };
+    let asked = check(cx);
+    // This panel's and the Changes screen's own, for each of the refreshes that ran.
+    assert!((1..=8).contains(&asked), "{asked} processes for 24 files");
+
+    // A file that cannot be read (unless root runs this) leaves the others their answers.
+    let locked = repo.path().join("f05.txt");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    check(cx);
+}
+
+/// Rows below the view keep their place without being built.
+#[gpui::test]
+fn only_the_conflicts_in_view_are_drawn(cx: &mut TestAppContext) {
+    let (_app, cx) = TestApp::with_repo(&many_conflicts(80), cx);
+    assert!(cx.debug_bounds("conflict-row-1").is_some());
+    assert!(cx.debug_bounds("conflict-row-70").is_none());
+    for _ in 0..70 {
+        cx.simulate_keystrokes("down");
+    }
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("conflict-row-1").is_none());
+    assert!(cx.debug_bounds("conflict-row-69").is_some());
 }
 
 #[gpui::test]

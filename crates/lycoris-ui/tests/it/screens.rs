@@ -43,6 +43,8 @@ mod diff;
 mod diff_annotations;
 // The GitHub chips, on a page of their own.
 mod github;
+// Lazy rows against ordinary ones.
+mod lazy_row;
 // The log viewer, on a page of its own.
 mod log_view;
 // C and C++ diffs, for the highlighting of languages beyond Rust.

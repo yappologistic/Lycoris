@@ -148,6 +148,7 @@
 
 mod askpass;
 mod branch;
+mod branch_settings;
 mod changed_files;
 mod checkout;
 mod cherry_pick;
