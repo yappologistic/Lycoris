@@ -142,17 +142,15 @@ impl Repository {
                         delete.push(path.clone());
                     }
                 }
-                if !in_the_way.is_empty() {
-                    // The status calls a placeholder with a folder in its place deleted.
-                    let index = self.read_index()?;
-                    let (empty, content) = to_index.into_iter().partition(|path: &BString| {
-                        index
-                            .entry_by_path(path.as_bstr())
-                            .is_some_and(|entry| entry.flags.contains(Flags::INTENT_TO_ADD))
-                    });
-                    to_index = content;
-                    placeholders.extend::<Vec<BString>>(empty);
-                }
+                // The status calls a placeholder without its file deleted.
+                let index = self.read_index()?;
+                let (empty, content) = to_index.into_iter().partition(|path: &BString| {
+                    index
+                        .entry_by_path(path.as_bstr())
+                        .is_some_and(|entry| entry.flags.contains(Flags::INTENT_TO_ADD))
+                });
+                to_index = content;
+                placeholders.extend::<Vec<BString>>(empty);
                 self.refuse_kept_files(&in_the_way, &delete)?;
                 self.refuse_lost_files(&to_index, &paths)?;
                 for path in &delete {

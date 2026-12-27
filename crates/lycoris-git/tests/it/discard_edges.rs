@@ -300,6 +300,92 @@ fn a_folder_in_the_place_of_a_file_only_marked_to_be_added_leaves_nothing_behind
     assert_eq!(repo.read("a/child"), b"keep\n");
 }
 
+/// The same without anything in its place: no empty file is written.
+#[test]
+fn a_deleted_file_only_marked_to_be_added_leaves_nothing_behind() {
+    let repo = TestRepo::script("write b.txt one\ncommit first\nwrite a new");
+    repo.git(&["add", "-N", "a"]);
+    std::fs::remove_file(repo.path().join("a")).unwrap();
+    open(&repo)
+        .discard(&Discard::Unstaged(vec!["a".into()]))
+        .unwrap();
+    assert!(!repo.path().join("a").exists());
+    assert_eq!(repo.git(&["status", "--porcelain"]), "");
+}
+
+/// A link in the place of a folder of new files: the files behind the link are others, of the
+/// folder it leads to, here outside the repository. A discard never deletes them, and undo
+/// brings a discarded link back.
+#[test]
+fn files_behind_a_link_in_the_place_of_a_folder_are_never_deleted() {
+    for (marked, discard) in [
+        (false, Discard::All),
+        (false, Discard::Paths(vec!["d/x".into()])),
+        (true, Discard::All),
+        (
+            true,
+            Discard::Unstaged(vec!["d/x".into(), "c".into(), "c/y".into()]),
+        ),
+    ] {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("x"), "theirs\n").unwrap();
+        let repo = TestRepo::script("write b.txt one\nwrite c one\ncommit first\nwrite d/x new");
+        repo.git(if marked {
+            &["add", "-N", "d/x"]
+        } else {
+            &["add", "d/x"]
+        });
+        std::fs::remove_dir_all(repo.path().join("d")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), repo.path().join("d")).unwrap();
+        std::fs::remove_file(repo.path().join("c")).unwrap();
+        std::fs::create_dir(repo.path().join("c")).unwrap();
+        std::fs::write(repo.path().join("c/y"), "new\n").unwrap();
+        let theirs = || std::fs::read(outside.path().join("x")).ok();
+        let engine = open(&repo);
+        let mut record = engine
+            .capture(OpKind::Discard, &CaptureScope::discard(&discard))
+            .unwrap();
+        engine.discard(&discard).unwrap();
+        assert_eq!(theirs().as_deref(), Some(&b"theirs\n"[..]), "{discard:?}");
+        engine.finish_capture(&mut record).unwrap();
+        // A link that was not discarded is in the way of the folder, and undo says so.
+        let undone = engine
+            .plan_undo(&record)
+            .is_ok_and(|plan| engine.run_undo(&plan).is_ok());
+        assert_eq!(undone, discard == Discard::All, "{discard:?}");
+        assert_eq!(theirs().as_deref(), Some(&b"theirs\n"[..]), "{discard:?}");
+        let link = std::fs::symlink_metadata(repo.path().join("d")).unwrap();
+        assert!(link.is_symlink(), "{discard:?}");
+    }
+}
+
+/// Undo takes the link away before it looks for an empty folder in the place of the file, or
+/// it would remove one behind the link.
+#[test]
+fn undo_leaves_an_empty_folder_behind_a_link_alone() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir(outside.path().join("x")).unwrap();
+    let repo = TestRepo::script("write b.txt one\ncommit first");
+    let place = repo.path().join("d");
+    std::os::unix::fs::symlink(outside.path(), &place).unwrap();
+    repo.git(&["add", "d"]);
+    repo.git(&["commit", "-qm", "a link"]);
+    std::fs::remove_file(&place).unwrap();
+    repo.write("d/x", "mine\n");
+    let engine = open(&repo);
+    let mut record = engine
+        .capture(OpKind::Discard, &CaptureScope::discard(&Discard::All))
+        .unwrap();
+    engine.discard(&Discard::All).unwrap();
+    engine.finish_capture(&mut record).unwrap();
+    assert!(std::fs::symlink_metadata(&place).unwrap().is_symlink());
+    engine
+        .run_undo(&engine.plan_undo(&record).unwrap())
+        .unwrap();
+    assert_eq!(repo.read("d/x"), b"mine\n");
+    assert!(outside.path().join("x").is_dir());
+}
+
 /// A new file or link where the folder of a deleted file was is recorded and gives way, or
 /// the discard is refused; it is never deleted unseen. The link leads to a folder with a file
 /// where the lost file's folder was, which is not in the way.
